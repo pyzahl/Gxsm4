@@ -84,10 +84,26 @@ MonitorControl::MonitorControl (Gxsm4app *app, gint loglevel, gint maxlines):App
 
         set_window_geometry ("monitor");
         LogEvent ("MonitorControl", "Gxsm4 startup");
+
+        // data session log follows the current AutoSave folder (own settings handle: independent of gapp init order)
+        as_settings_mon = g_settings_new (GXSM_RES_BASE_PATH_DOT".gui.as");
+        auto_save_folder_changed (as_settings_mon, (gchar*)"auto-save-folder", this);
+        g_signal_connect (as_settings_mon, "changed::auto-save-folder", G_CALLBACK (MonitorControl::auto_save_folder_changed), this);
 }
 
 MonitorControl::~MonitorControl (){
         LogEvent ("MonitorControl", "End of Session Log. Exit OK.");
+        if (as_settings_mon){
+                g_signal_handlers_disconnect_by_data (as_settings_mon, this);
+                g_object_unref (as_settings_mon);
+        }
+}
+
+void MonitorControl::auto_save_folder_changed (GSettings *settings, gchar *key, MonitorControl *self){
+        gchar *folder = g_settings_get_string (settings, "auto-save-folder");
+        if (folder && *folder && g_file_test (folder, G_FILE_TEST_IS_DIR))
+                self->set_session_log_folder (folder);
+        g_free (folder);
 }
 
 

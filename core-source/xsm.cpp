@@ -152,6 +152,7 @@ Xsm::Xsm(){
 
 	file_counter = 0;
 	vp_file_counter = 0;
+	file_counter_ec = NULL;
 
         file_open_mode = xsm::open_mode::append_time; // default -- please keep matched to menu init
         
@@ -176,6 +177,18 @@ Xsm::Xsm(){
 
 	XSM_DEBUG (DBG_L2, "Xsm::Xsm : Init done");
         main_get_gapp ()->monitorcontrol->LogEvent("Xsm object", "destructor completed", 3);
+}
+
+// Persist the auto save file counter to GSettings at once.
+// The counter is bound to the PCS entry "auto-save-counter-i" (main window, "#" after Basename), which only wrote
+// GSettings when the user edited it or at a clean exit -- not when the code advanced it. After a crash the next start
+// then re-used old numbers and the auto save (update mode) overwrote existing files. Now every code side advance
+// stores via the entry itself (same schema path/key as a manual edit) and flushes, making the counter crash safe.
+void Xsm::StoreFileCounter (){
+        if (!file_counter_ec)
+                return; // main window entry not built yet (startup) -- nothing to store
+        file_counter_ec->update_value_in_settings ();
+        g_settings_sync (); // flush now -- the point is to survive a crash
 }
 
 Xsm::~Xsm(){

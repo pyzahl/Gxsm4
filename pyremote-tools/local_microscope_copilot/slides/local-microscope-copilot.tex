@@ -170,4 +170,56 @@
 \end{frame}
 }
 
+\begin{frame}{The plan: an SPM agent that learns from experience}
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.49\textwidth}
+      \textbf{What it learns from}
+      \begin{itemize}
+        \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
+        \item \textbf{History:} 300 reviewed sessions from 18 projects since 2012 ---
+          $\sim$45\,000 scans and $\sim$11\,600 operator tip-shaping dips, each with
+          tip state before, action, state after, and outcome.
+        \item \textbf{Live sessions:} scans, tip actions, head temperature and
+          drift --- every new session adds experience.
+        \item \textbf{Operator knowledge:} notes, corrections, rules of thumb and
+          procedures, e.g.\ tip quality from the frequency shift at a reference
+          gap (100\,mV, 10\,pA), STM$\leftrightarrow$AFM switching macros.
+      \end{itemize}
+      \textbf{A first look at the data}
+      \begin{itemize}
+        \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
+        \item Deep dips ($>$20\,\AA) sharpened the tip in 77\,\% of cases;
+          shallow ones rarely changed anything --- but deep dips also use up clean area.
+        \item 73\,\% of scan time is repeats; mosaic surveys rarely lead straight to a zoom-in.
+      \end{itemize}
+    \column{0.49\textwidth}
+      \textbf{How it thinks: like a strategy game}
+      \begin{itemize}
+        \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
+        \item \textbf{Map:} explored areas, clean terraces, molecules, CO.
+        \item \textbf{Health:} the tip state, tracked over the session.
+        \item \textbf{Hazards and resources:} step edges, debris, drift;
+          clean ``playground'', CO, time, cryostat hold.
+        \item \textbf{Moves:} scans, patches, zooms, Z-dips, CO pickup ---
+          each with measured risk and payoff in context.
+        \item \textbf{Goal:} the science --- e.g.\ bond-resolved molecular features.
+      \end{itemize}
+      \vspace{2pt}
+      \textbf{Roadmap}
+      \begin{enumerate}
+        \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
+        \item \textbf{Experience dataset} --- first version built from the history.
+        \item \textbf{Advisor} --- suggests the next move with reasons and similar past cases; read-only.
+        \item \textbf{Supervised assistant} --- carries out bounded moves with stop conditions, after operator approval.
+        \item \textbf{Smart night runs} --- overview, detect, patch and zoom, keep the tip healthy --- instead of blind repeats.
+      \end{enumerate}
+  \end{columns}
+  \vspace{2pt}
+  \begin{block}{Every operator decision is a training example}
+    \scriptsize
+    Small, calculated steps instead of fixed rules: the agent weighs trade-offs the way an expert does --- and the expert stays in control.
+  \end{block}
+\end{frame}
+
 \end{document}

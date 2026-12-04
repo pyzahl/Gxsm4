@@ -1,4 +1,4 @@
-project('gxsm4', ['c','cpp'], version : '4.4.1', meson_version: '>=1.1')
+project('gxsm4', ['c','cpp'], version : '4.5.0', meson_version: '>=1.1')
 version_name = 'Warp Speed Gxsm4RPSPMC'
 
 as_version = meson.project_version() # set in project() below

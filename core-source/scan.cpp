@@ -956,7 +956,9 @@ int Scan::World2Pixel (double wx, double wy, double &ix, double &iy, SCAN_COORD_
 int Scan::Save(gboolean overwrite, gboolean check_file_exist){
         Dataio *Dio = NULL;
 
-        if(g_strrstr (data.ui.originalname,"(in progress)"))
+        // a scan in progress may re-save (overwrite) only its own file written earlier in this run -- never a file
+        // that merely has the same name (e.g. after a file counter reset by a crash/restart)
+        if(g_strrstr (data.ui.originalname,"(in progress)") && storage_manager.owns_current ())
                 overwrite = true;
 
         CpyUserEntries(main_get_gapp ()->xsm->data);
@@ -982,6 +984,7 @@ int Scan::Save(gboolean overwrite, gboolean check_file_exist){
                 }
                 else{
                         Saved();
+                        storage_manager.set_owned_current (); // this scan wrote this file: later updates/re-saves allowed
                         main_get_gapp ()->monitorcontrol->LogEvent("*Save", storage_manager.get_filename());
                         main_get_gapp ()->SetStatus(N_("Saving done "), storage_manager.get_name());
                         data.ui.SetOriginalName (storage_manager.get_name ("(*saved)")); // update without path
@@ -1002,6 +1005,15 @@ int Scan::Update_ZData_NcFile(){
                 return -1;
         }
         
+        if (g_file_test(storage_manager.get_filename(), G_FILE_TEST_EXISTS) && !storage_manager.owns_current ()){
+                // existing file NOT written by this scan in this run (e.g. file counter reset after a crash):
+                // never update/overwrite it -- caller advances the file counter to a free name (App::auto_update_scans)
+                g_warning (" Scan::Update_ZData_NcFile(): >%s< exists but was not written by this scan -- not touching it.",
+                           storage_manager.get_filename());
+                main_get_gapp ()->monitorcontrol->LogEvent ("*Skip-Update foreign file", storage_manager.get_filename());
+                return -2;
+        }
+
         if (g_file_test(storage_manager.get_filename(), G_FILE_TEST_EXISTS)){
                 try {
                         // open in write mode

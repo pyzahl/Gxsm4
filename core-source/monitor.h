@@ -62,12 +62,20 @@ public:
         void set_logging_level (gint lv=1) { logging_level=lv; };
         void SetLogName (char *name);
         void PutLogEvent (const gchar *Action, const gchar *Entry, gint r=0);
-        gint AppLine ();
-        
+        gint AppLine (const gchar *fname=NULL);
+
+        // Data session log: the data-analysis relevant events (scan start/end, save, GVP execute + vector
+        // programs, tip moves, startup/shutdown, warnings/errors) are additionally appended to
+        // <folder>/gxsm-session-events.log -- folder = current AutoSave folder (set by MonitorControl).
+        void set_session_log_folder (const gchar *folder);
+        const gchar *get_session_log_name () { return session_logname; };
+        virtual gboolean is_session_event (const gchar *Action);
+
 protected:
         gint logging_level;
         double dt;
         char   *logname;
+        gchar  *session_logname;
 private:
         gchar *Fields[MAXMONITORFIELDS];
         guint vmem_auto_log_interval_seconds;

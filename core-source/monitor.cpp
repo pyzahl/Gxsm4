@@ -121,7 +121,8 @@ Monitor::Monitor(gint loglevel){
 #endif
         
         set_logging_level (loglevel);
-        
+        session_logname = NULL;
+
         char buf[64];
         time_t t;
         time(&t);               // 012345678901234567890123456789
@@ -143,6 +144,7 @@ Monitor::Monitor(gint loglevel){
 Monitor::~Monitor(){
         if(logname)
                 g_free(logname);
+        g_free (session_logname);
         for(gchar **field = Fields; *field; ++field)
                 g_free(*field);
 }
@@ -151,6 +153,41 @@ void Monitor::SetLogName(char *name){
         if(logname)
                 g_free(logname);
         logname = g_strdup(name);
+}
+
+// Data session log in the current AutoSave folder (only the data-analysis relevant events, see is_session_event)
+void Monitor::set_session_log_folder (const gchar *folder){
+        gchar *name = (folder && *folder) ? g_build_filename (folder, "gxsm-session-events.log", NULL) : NULL;
+        if (!g_strcmp0 (name, session_logname)){
+                g_free (name);
+                return;
+        }
+        g_free (session_logname);
+        session_logname = name;
+        if (session_logname){
+                gchar *info = g_strdup_printf ("session log: %s", session_logname);
+                PutLogEvent ("Monitor", info, 1); // marks the switch in the main log and (as Monitor event) in the session log
+                g_free (info);
+        }
+}
+
+// filter: events relevant for data analysis / session review
+gboolean Monitor::is_session_event (const gchar *Action){
+        if (!Action)
+                return FALSE;
+        static const gchar *prefixes[] = {
+                "*",                                    // *StartScan, *EndOfScan, *Save, *Update, *Error Saving, *ProbePFn, *StartHSCapture
+                "VectorProbe", "ProbeVector",           // GVP execute (+T) and the vector programs (scan + probe)
+                "MovetoSXY", "Start Scan",              // tip moves, scan start (other HwI)
+                "RemoteLogEv",                          // script / remote driven events
+                "Monitor", "MonitorControl", "GXSM",    // startup, session log switch, shutdown
+                "WARNING", "Warning", "ERROR", "Critical",
+                NULL
+        };
+        for (const gchar **p = prefixes; *p; ++p)
+                if (g_str_has_prefix (Action, *p))
+                        return TRUE;
+        return FALSE;
 }
 
 void Monitor::Messung(double val, gchar *txt){
@@ -177,6 +214,8 @@ void Monitor::PutLogEvent(const gchar *Action, const gchar *Entry, gint r){
         Fields[6] = NULL;
 
         AppLine();
+        if (session_logname && is_session_event (Action))
+                AppLine (session_logname);   // same line format as the Ev_<Mon><YYYY>.log
 
 #ifdef GXSM_MONITOR_VMEMORY_USAGE
         if (r==0){ // only if no recursion
@@ -188,13 +227,14 @@ void Monitor::PutLogEvent(const gchar *Action, const gchar *Entry, gint r){
 #endif
 }
 
-gint Monitor::AppLine(){
-        // Autologging
-        if(logname){
+gint Monitor::AppLine(const gchar *fname){
+        // Autologging (main Ev_ log, or the given file e.g. the session log)
+        const gchar *fn = fname ? fname : logname;
+        if(fn){
                 std::ofstream f;
-                f.open(logname, std::ios::out | std::ios::app);
+                f.open(fn, std::ios::out | std::ios::app);
                 if(!f.good()){
-                        std::cerr << ERR_SORRY << "\n" << ERR_FILEWRITE << ": " << logname << std::endl;
+                        std::cerr << ERR_SORRY << "\n" << ERR_FILEWRITE << ": " << fn << std::endl;
                         return 1;
                 }
     
