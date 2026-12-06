@@ -171,6 +171,10 @@ public:
                 zpos_ref = 0;
                 zpos_mon = 0;
 
+                for (int i=0; i<32; ++i)
+                        for (int j=0; j<5; ++j)
+                                graphs_matrix[j][i]=NULL;
+
                 for (int i=0; i<6; ++i){
                         scan_source[i]  = i;
                         probe_source[i] = i;
@@ -326,8 +330,10 @@ public:
                 DSP_vpdata_ij[1]=0;
 
                 memset (&program_vector, 0, sizeof(program_vector));
-
+                
+                g_message ("RPSPMC_Control::RPSPMC_Control ** Building Control Window ** ");
                 create_folder ();
+                g_message ("RPSPMC_Control::RPSPMC_Control ** Building Control Window ** DONE ");
         };
 	virtual ~RPSPMC_Control() {
                 delete Unity;
@@ -432,6 +438,9 @@ public:
 
         static int auto_probe_callback(GtkWidget *widget, RPSPMC_Control *self);
 	static int Probing_graph_callback(GtkWidget *widget, RPSPMC_Control *self, int finish_flag=0);
+	// GTK "clicked" handler wrapper: a button signal passes only (widget, user_data) -- never connect Probing_graph_callback directly,
+	// finish_flag would be undefined (random register content) and may trigger event creation without data -> crash
+	static void Probing_graph_button_callback(GtkWidget *widget, RPSPMC_Control *self) { Probing_graph_callback (widget, self, 0); };
         static int Probing_event_setup_scan (int ch, const gchar *titleprefix, const gchar *name, const gchar *unit, const gchar *label, double d2u, int nvalues);
 	static int Probing_eventcheck_callback(GtkWidget *widget, RPSPMC_Control *self);
 	static int Probing_exec_ABORT_callback(GtkWidget *widget, RPSPMC_Control *self);
@@ -450,6 +459,7 @@ public:
         
         static int callback_change_LCK_mode (GtkWidget *widget, RPSPMC_Control *self);
         static int callback_change_RF_mode (GtkWidget *widget, RPSPMC_Control *self);
+	static int callback_auto_LCK_phase(GtkWidget *widget, RPSPMC_Control *self);
 
         static int callback_change_GVP_vpc_option_flags (GtkWidget *widget, RPSPMC_Control *self);
 	static int callback_update_GVP_vpc_option_checkbox (GtkWidget *widget, RPSPMC_Control *self);
@@ -814,10 +824,14 @@ public:
         int LCK_Target;
 	double    LCK_Volume[LCK_NUM_TARGETS];
         GtkWidget *LCK_VolumeEntry[LCK_NUM_TARGETS];
+        GtkWidget *LCK_VolumeLabel[LCK_NUM_TARGETS];
         Param_Control *LCK_ModFrq;
+        Param_Control *LCK_Phase;
         Param_Control *LCK_Sens;
         Param_Control *LCK_Reading;
+        Param_Control *LCK_ReadingXY[2];
         double lck_gain;
+        double lck_reading_w_gain;
         
         int BQ_decimation;
 

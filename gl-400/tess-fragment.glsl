@@ -16,13 +16,17 @@ in block {
 out vec4 FragColor;
 
 
-subroutine vec4 shadeModelType(vec3 vertex, vec3 vertexEye, 
-                               vec3 normal, vec4 color);
 
-subroutine uniform shadeModelType shadeModel;
 
 float saturate(float v) {
     return clamp( v, 0.0, 1.0);
+}
+
+// specular term: pow(x,y) is undefined in GLSL for x == 0 and y <= 0 (NaN on some GPUs);
+// shininess 0 means "no highlight falloff" -> exactly 1.
+float specular_pow(float x, float s)
+{
+        return s > 0.0 ? pow (x, s) : 1.0;
 }
 
 // cheaper than smoothstep
@@ -32,6 +36,42 @@ float linearstep(float a, float b, float x)
 }
 
 #define smoothstep linearstep
+
+// == Value noise =====================================================
+// Replacement for the GLSL built-ins noise2()/noise3(): deprecated and
+// returning 0 on current drivers. Smooth value noise on a unit lattice,
+// components in [-1, 1].
+float gxsm_hash12 (vec2 p)
+{
+        vec3 p3 = fract (vec3 (p.xyx) * 0.1031);
+        p3 += dot (p3, p3.yzx + 33.33);
+        return fract ((p3.x + p3.y) * p3.z);
+}
+
+float gxsm_value_noise (vec2 p)
+{
+        vec2 i = floor (p);
+        vec2 f = fract (p);
+        vec2 u = f*f*(3.0 - 2.0*f); // hermite fade
+        float a = gxsm_hash12 (i);
+        float b = gxsm_hash12 (i + vec2 (1.0, 0.0));
+        float c = gxsm_hash12 (i + vec2 (0.0, 1.0));
+        float d = gxsm_hash12 (i + vec2 (1.0, 1.0));
+        return 2.0*mix (mix (a, b, u.x), mix (c, d, u.x), u.y) - 1.0;
+}
+
+vec2 gxsm_noise2 (vec2 p)
+{
+        return vec2 (gxsm_value_noise (p),
+                     gxsm_value_noise (p + vec2 (17.31, 41.73)));
+}
+
+vec3 gxsm_noise3 (vec2 p)
+{
+        return vec3 (gxsm_value_noise (p),
+                     gxsm_value_noise (p + vec2 (17.31, 41.73)),
+                     gxsm_value_noise (p + vec2 (63.17, 29.53)));
+}
 
 
 // terrain defaults
@@ -66,7 +106,6 @@ vec3 map_xyz_values(vec2 position)
 
 
 // terrain level shader
-subroutine( shadeModelType )
 vec4 shadeTerrain(vec3 vertex, vec3 vertexEye, 
                   vec3 normal, vec4 color)
 {
@@ -85,7 +124,7 @@ vec4 shadeTerrain(vec3 vertex, vec3 vertexEye,
   
         //vec3 noisePos = vertex.xyz + vec3(translate.x, 0.0, translate.y);
         vec3 noisePos = vertex.xyz;
-        float nois = length(noise2(noisePos.xz))*0.5+0.5;
+        float nois = length(gxsm_noise2(64.0*noisePos.xz))*0.5+0.5;
 
         float height = vertex.y;
 
@@ -104,7 +143,7 @@ vec4 shadeTerrain(vec3 vertex, vec3 vertexEye,
         //float diffuse = saturate( dot(n, -lightDir));
         float diffuse = saturate( (dot(n, -lightDirWorld.xyz) + Cwrap) / (1.0 + Cwrap));   // wrap
         //float diffuse = dot(n, -lightDir)*0.5+0.5;
-        float specular = pow( saturate(dot(h, n)), shininess);
+        float specular = specular_pow (saturate(dot(h, n)), shininess);
 
 #if 1
         // add some noise variation to colors
@@ -157,7 +196,6 @@ vec4 shadeTerrain(vec3 vertex, vec3 vertexEye,
 }
 
 // vertex,... surface color
-subroutine( shadeModelType )
 vec4 shadeDebugMode(vec3 vertex, vec3 vertexEye, 
                     vec3 normal, vec4 color)
 {
@@ -173,13 +211,13 @@ vec4 shadeDebugMode(vec3 vertex, vec3 vertexEye,
         //float diffuse = saturate( dot(n, -lightDir));
         float diffuse = saturate( (dot(n, -lightDirWorld.xyz) + wrap) / (1.0 + wrap));   // wrap
         //float diffuse = dot(n, -lightDir)*0.5+0.5;
-        float specular = pow( saturate(dot(h, n)), shininess);
+        float specular = specular_pow (saturate(dot(h, n)), shininess);
 
         vec3 SpecularColor = specular*specularColor.xyz;
         vec3 DiffuseColor  = diffuse*diffuseColor.xyz;
         vec3 LambertianColor = ambientColor.xyz + SpecularColor + DiffuseColor;
 
-        vec3 nois = noise3(100.*vertex.xz)*0.5+vec3(0.5);
+        vec3 nois = gxsm_noise3(100.*vertex.xz)*0.5+vec3(0.5);
         float dist = length (eyePosWorld.xyz);
 
         // if spot light -- not for far far away sun
@@ -214,7 +252,6 @@ vec4 shadeDebugMode(vec3 vertex, vec3 vertexEye,
 
 
 // Lambertian light model for surface
-subroutine( shadeModelType )
 vec4 shadeLambertian(vec3 vertex, vec3 vertexEye, 
                      vec3 normal, vec4 color)
 {
@@ -226,7 +263,7 @@ vec4 shadeLambertian(vec3 vertex, vec3 vertexEye,
         //float diffuse = saturate( dot(n, -lightDir));
         float diffuse = saturate( (dot(n, -lightDirWorld.xyz) + wrap) / (1.0 + wrap));   // wrap
         //float diffuse = dot(n, -lightDir)*0.5+0.5;
-        float specular = pow( saturate(dot(h, n)), shininess);
+        float specular = specular_pow (saturate(dot(h, n)), shininess);
 
         vec3 LambertianColor = ambientColor.xyz + specular*specularColor.xyz + diffuse*diffuseColor.xyz;
 
@@ -234,7 +271,6 @@ vec4 shadeLambertian(vec3 vertex, vec3 vertexEye,
 }
 
 // Lambertian light model for surface
-subroutine( shadeModelType )
 vec4 shadeLambertianXColor(vec3 vertex, vec3 vertexEye, 
                            vec3 normal, vec4 color)
 {
@@ -246,7 +282,7 @@ vec4 shadeLambertianXColor(vec3 vertex, vec3 vertexEye,
         //float diffuse = saturate( dot(n, -lightDir));
         float diffuse = saturate( (dot(n, -lightDirWorld.xyz) + wrap) / (1.0 + wrap));   // wrap
         //float diffuse = dot(n, -lightDir)*0.5+0.5;
-        float specular = pow( saturate(dot(h, n)), shininess);
+        float specular = specular_pow (saturate(dot(h, n)), shininess);
 
         vec3 LambertianColor = ambientColor.xyz + specular*specularColor.xyz + diffuse*diffuseColor.xyz;
 
@@ -256,7 +292,6 @@ vec4 shadeLambertianXColor(vec3 vertex, vec3 vertexEye,
 }
 
 // Lambertian light model for surface, use homogenious surface color = material_color
-subroutine( shadeModelType )
 vec4 shadeLambertianMaterialColor(vec3 vertex, vec3 vertexEye, 
                                   vec3 normal, vec4 color)
 {
@@ -268,14 +303,13 @@ vec4 shadeLambertianMaterialColor(vec3 vertex, vec3 vertexEye,
         //float diffuse = saturate( dot(n, -lightDir));
         float diffuse = saturate( (dot(n, -lightDirWorld.xyz) + wrap) / (1.0 + wrap));   // wrap
         //float diffuse = dot(n, -lightDir)*0.5+0.5;
-        float specular = pow (saturate(dot(h, n)), shininess);
+        float specular = specular_pow (saturate(dot(h, n)), shininess);
         vec3 LambertianColor = ambientColor.xyz + specular*specularColor.xyz + diffuse*diffuseColor.xyz;
 
         return vec4 (lightness * LambertianColor * materialColor.xyz, materialColor.a);
 }
 
 // Lambertian light model for surface, use homogenious surface color = material_color
-subroutine( shadeModelType )
 vec4 shadeLambertianMaterialColorFog(vec3 vertex, vec3 vertexEye, 
                                      vec3 normal, vec4 color)
 {
@@ -287,7 +321,7 @@ vec4 shadeLambertianMaterialColorFog(vec3 vertex, vec3 vertexEye,
         //float diffuse = saturate( dot(n, -lightDir));
         float diffuse = saturate( (dot(n, -lightDirWorld.xyz) + wrap) / (1.0 + wrap));   // wrap
         //float diffuse = dot(n, -lightDir)*0.5+0.5;
-        float specular = pow( saturate(dot(h, n)), shininess);
+        float specular = specular_pow (saturate(dot(h, n)), shininess);
         vec3 LambertianColor = ambientColor.xyz + specular*specularColor.xyz + diffuse*diffuseColor.xyz;
         vec3 finalColor = LambertianColor * materialColor.xyz;
 
@@ -304,7 +338,6 @@ vec3 volumecoord(vec3 position){
 }
 
 // Volume shade model for 3D cube interior -- tracing eye vector
-subroutine( shadeModelType )
 vec4 shadeVolume(vec3 vertex, vec3 vertexEye, 
                  vec3 normal, vec4 color)
 {
@@ -326,14 +359,22 @@ vec4 shadeVolume(vec3 vertex, vec3 vertexEye,
 
 }
 
+vec4 shade(vec3 vertex, vec3 vertexEye, vec3 normal, vec4 color)
+{
+        switch (shadeModel){
+        case SHADE_TERRAIN:            return shadeTerrain (vertex, vertexEye, normal, color);
+        case SHADE_MATERIAL_COLOR:     return shadeLambertianMaterialColor (vertex, vertexEye, normal, color);
+        case SHADE_MATERIAL_COLOR_FOG: return shadeLambertianMaterialColorFog (vertex, vertexEye, normal, color);
+        case SHADE_LAMBERTIAN_XCOLOR:  return shadeLambertianXColor (vertex, vertexEye, normal, color);
+        case SHADE_VOLUME:             return shadeVolume (vertex, vertexEye, normal, color);
+        case SHADE_DEBUG:              return shadeDebugMode (vertex, vertexEye, normal, color);
+        default:                       return shadeLambertian (vertex, vertexEye, normal, color);
+        }
+}
+
 void main()
 {
-        if (gl_FrontFacing) {
-                // shade fragment, use model as selected via shaderFunction pointer
-                FragColor = shadeModel (In.Vertex, In.VertexEye,
-                                        In.Normal, In.Color);
-        } else {
-                FragColor = shadeModel (In.Vertex, In.VertexEye,
-                                        In.Normal, backsideColor);
-        }
+        // shade fragment with the model selected via uniform shadeModel (same for all fragments: no divergence)
+        FragColor = shade (In.Vertex, In.VertexEye, In.Normal,
+                           gl_FrontFacing ? In.Color : backsideColor);
 }

@@ -117,8 +117,45 @@ void App::file_set_probepath_callback (GSimpleAction *simple, GVariant *paramete
 }
 
 
+// TRUE if any auto-save (AS) channel's current file name exists but was NOT written by that scan in this run
+// (foreign file, e.g. after a file counter reset by a crash/restart)
+static gboolean as_foreign_file_present (Surface *xsm){
+        for (GSList* tmp = xsm->GetActiveScanList(); tmp; tmp = g_slist_next (tmp)){
+                Scan *sc = (Scan*)tmp->data;
+                if (sc->get_channel_id () >= 0 && xsm->ChannelASflag[sc->get_channel_id ()])
+                        if (sc->storage_manager.get_filename () && g_file_test (sc->storage_manager.get_filename (), G_FILE_TEST_EXISTS)
+                            && !sc->storage_manager.owns_current ())
+                                return TRUE;
+        }
+        return FALSE;
+}
+
+// advance the file counter (persisted) until no AS channel's file name is a foreign existing file, apply it to all scans.
+// Checked for ALL channels before anything is written, so all channels of a scan keep one common number
+// (test 2026-12-04: per-channel checking left a stray 365-Current next to the foreign 365 Topo/dF files).
+static void advance_file_counter_to_free_name (Surface *xsm){
+        for (int tries=0; tries < 1000; ++tries){
+                if (!as_foreign_file_present (xsm)){
+                        if (tries)
+                                g_message ("Auto Save/Update: file counter advanced to %d (next non existing file name).", xsm->GetFileCounter ());
+                        return;
+                }
+                xsm->FileCounterInc (); // try next counter (also persisted)
+                for (GSList* tmp = xsm->GetActiveScanList(); tmp; tmp = g_slist_next (tmp))
+                        ((Scan*)tmp->data)->storage_manager.set_dataset_counter (xsm->GetFileCounter ());
+        }
+        g_warning ("Auto Save/Update: no free file name found within 1000 counts -- giving up.");
+}
+
 void App::auto_save_scans (){ // auto save or update scan(s) in progress or completed. No overwrite question, auto counter advance!
 	if(!gapp) return;
+
+        // first make sure no AS channel would hit a foreign existing file: advance the common counter before writing anything
+        if (as_foreign_file_present (xsm)){
+                advance_file_counter_to_free_name (xsm);
+                if (!main_get_gapp ()->is_thread_safe_no_gui_mode())
+                        spm_update_all();
+        }
 
         // use new auto safe
         int maxcounter_until_ask = xsm->GetFileCounter()+100;
@@ -126,7 +163,8 @@ void App::auto_save_scans (){ // auto save or update scan(s) in progress or comp
                 if (((Scan*)tmp->data)->get_channel_id () >= 0){
                         if (main_get_gapp ()->xsm->ChannelASflag[((Scan*)tmp->data)->get_channel_id ()]){ // if maked for autos save (AS)
                                 // full save, no user interaction -- no overwrite, but auto couter advance until clear to go. But with prev. updated file, do overwrite!
-                                while (((Scan*)tmp->data)->Save (main_get_gapp ()->auto_update_all)){
+                                // overwrite only a file this scan wrote itself in this run (prev. update) -- never a foreign file with the same name
+                                while (((Scan*)tmp->data)->Save (main_get_gapp ()->auto_update_all && ((Scan*)tmp->data)->storage_manager.owns_current ())){
                                         xsm->FileCounterInc (); // try next counter
                                         if (!main_get_gapp ()->is_thread_safe_no_gui_mode())
                                                 spm_update_all();
@@ -157,10 +195,17 @@ void App::auto_save_scans (){ // auto save or update scan(s) in progress or comp
 void App::auto_update_scans (){ // auto save or update scan(s) in progress or completed.
 	if(!gapp) return;
 
+        // never overwrite: if ANY AS channel's file name is a foreign existing file, advance the common counter to the
+        // next free name BEFORE writing any channel (all channels keep one number)
+        if (as_foreign_file_present (xsm)){
+                advance_file_counter_to_free_name (xsm);
+                if (!main_get_gapp ()->is_thread_safe_no_gui_mode())
+                        spm_update_all();
+        }
 	for (GSList* tmp = main_get_gapp ()->xsm->GetActiveScanList(); tmp; tmp = g_slist_next (tmp)) // for all current scans in progress or completed last
 		if (((Scan*)tmp->data)->get_channel_id () >= 0)
                         if (main_get_gapp ()->xsm->ChannelASflag[((Scan*)tmp->data)->get_channel_id ()]) // if maked for autos save (AS)
-                                ((Scan*)tmp->data)->Update_ZData_NcFile ();
+                                ((Scan*)tmp->data)->Update_ZData_NcFile (); // still refuses foreign files itself (-2) as last safety
 
         main_get_gapp ()->set_toolbar_autosave_button (true);
         return;

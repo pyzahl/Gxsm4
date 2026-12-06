@@ -478,15 +478,17 @@ DSPControlUserTabs::DSPControlUserTabs (Gxsm4app *app):AppBase(app)
 
         PI_DEBUG (DBG_L5, "DSPControlUserTabs::DSPControlUserTabs");
 
-	AppWindowInit (tmp);
-
+	//AppWindowInit (tmp);
+	AppWindowInit ("DSP Control 1", tmp);
+        set_window_geometry ("dsp-control-1");
+        g_free (tmp);
+        
         notebook = gtk_notebook_new ();
 	DSPControlContainerClass->add_notebook (notebook, NOTEBOOK_SR_CRTL_USER);
 	gtk_grid_attach (GTK_GRID (v_grid), notebook, 1,1, 1,1);
 	gtk_widget_show (notebook);
         gtk_widget_set_size_request  (notebook, 400, 300);
 
-	set_window_geometry ("dsp-control-1");
 }
 
 DSPControlUserTabs::~DSPControlUserTabs ()
@@ -662,9 +664,11 @@ void DSPControl::AppWindowInit(const gchar *title, const gchar *sub_title){
                 
                 PI_DEBUG (DBG_L2,  "VC::VC setup titlbar" );
 
-                gtk_window_set_title (GTK_WINDOW (window), title);
-                gtk_window_set_titlebar (GTK_WINDOW (window), header_bar);
-        
+                SetTitle (title, sub_title);
+
+                //gtk_window_set_title (GTK_WINDOW (window), title);
+                //gtk_window_set_titlebar (GTK_WINDOW (window), header_bar);
+
                 v_grid = gtk_grid_new ();
                 gtk_window_set_child (GTK_WINDOW (window), v_grid);
                 g_object_set_data (G_OBJECT (window), "v_grid", v_grid);
@@ -1358,8 +1362,10 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
 	probe_findex = 0;
 
 	gchar *tmp = g_strdup_printf ("SR DSP Control %s [%s]", (DSPPACClass)? "MK3-PLL/A810":"MK2/A810", xsmres.DSPDev);
-
-	AppWindowInit (tmp); // call one, setup window
+       
+	AppWindowInit ("DSP Control 0", tmp); // call one, setup window
+        set_window_geometry ("dsp-control-0");
+        g_free (tmp);
 
 	// update some from DSP -- new!!
 	sranger_common_hwi->read_dsp_feedback ();
@@ -1924,7 +1930,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
 						      outconfig
 						      );
 
-			main_get_gapp()->alert (N_("Warning"), N_("GXSM4->InstSPM Offset settings verification with DSP settings failed"), msg, 1);
+			main_get_gapp()->alert (N_("Warning"), N_("GXSM4->InstSPM Offset settings verification with DSP settings failed"), msg, -1);
                         main_get_gapp()->monitorcontrol->LogEvent ("GXSM4 startup MK3 DSP signal verification", "WARNING SITUATION FOUND!");
                         main_get_gapp()->monitorcontrol->LogEvent ("WARNING", msg);
 			g_free (msg);
@@ -1947,7 +1953,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
 					      "\nelse set GXSM4 Preferences as desired..",
 					      main_get_gapp()->xsm->Inst->OffsetMode() == OFM_ANALOG_OFFSET_ADDING ? "Analog via DAC0/1":"digital (DSP), offset outputs not used!",
 					      dsp_state_mode & MD_OFFSETADDING ? "digital adding":"external/analog adding of ADC0/1_o to ADC3/4_s" );
-		main_get_gapp()->alert (N_("Warning"), N_("GXSM4->InstSPM Offset settings verification with DSP settings failed"), msg, 1);
+		main_get_gapp()->alert (N_("Warning"), N_("GXSM4->InstSPM Offset settings verification with DSP settings failed"), msg, -1);
                 main_get_gapp()->monitorcontrol->LogEvent ("GXSM4 startup MK2 DSP configuration verification", "WARNING SITUATION FOUND!");
                 main_get_gapp()->monitorcontrol->LogEvent ("WARNING", msg);
 		g_free (msg);
@@ -2183,7 +2189,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          IV_auto_flags,  GCallback (callback_change_IV_auto_flags),
                                          GCallback (DSPControl::Probing_exec_IV_callback),
                                          GCallback (DSPControl::Probing_write_IV_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "IV");
@@ -2236,7 +2242,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          FZ_auto_flags,  GCallback (callback_change_FZ_auto_flags),
                                          GCallback (DSPControl::Probing_exec_FZ_callback),
                                          GCallback (DSPControl::Probing_write_FZ_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "FZ");
@@ -2296,7 +2302,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          PL_auto_flags,  GCallback (callback_change_PL_auto_flags),
                                          GCallback (DSPControl::Probing_exec_PL_callback),
                                          GCallback (DSPControl::Probing_write_PL_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "PL");
@@ -2344,7 +2350,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          LP_auto_flags,  GCallback (callback_change_LP_auto_flags),
                                          GCallback (DSPControl::Probing_exec_LP_callback),
                                          GCallback (DSPControl::Probing_write_LP_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "LP");
@@ -2383,7 +2389,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          SP_auto_flags,  GCallback (callback_change_SP_auto_flags),
                                          GCallback (DSPControl::Probing_exec_SP_callback),
                                          GCallback (DSPControl::Probing_write_SP_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "SP");
@@ -2423,7 +2429,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          TS_auto_flags,  GCallback (callback_change_TS_auto_flags),
                                          GCallback (DSPControl::Probing_exec_TS_callback),
                                          GCallback (DSPControl::Probing_write_TS_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "TS");
@@ -2685,7 +2691,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          GVP_auto_flags,  GCallback (callback_change_GVP_auto_flags),
                                          GCallback (DSPControl::Probing_exec_GVP_callback),
                                          GCallback (DSPControl::Probing_write_GVP_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "GVP");
@@ -2757,7 +2763,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          TK_auto_flags,  GCallback (callback_change_TK_auto_flags),
                                          GCallback (DSPControl::Probing_exec_TK_callback),
                                          GCallback (DSPControl::Probing_write_TK_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "TK");
@@ -2880,7 +2886,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          AC_auto_flags,  GCallback (callback_change_AC_auto_flags),
                                          GCallback (DSPControl::LockIn_exec_callback),
                                          GCallback (DSPControl::LockIn_write_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "AC");
@@ -2928,7 +2934,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          AX_auto_flags,  GCallback (callback_change_AX_auto_flags),
                                          GCallback (DSPControl::Probing_exec_AX_callback),
                                          GCallback (DSPControl::Probing_write_AX_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "AX");
@@ -2956,7 +2962,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
                                          ABORT_auto_flags,  GCallback (callback_change_ABORT_auto_flags),
                                          GCallback (DSPControl::Probing_exec_ABORT_callback),
                                          GCallback (DSPControl::Probing_write_ABORT_callback),
-                                         GCallback (DSPControl::Probing_graph_callback),
+                                         GCallback (DSPControl::Probing_graph_button_callback),
                                          GCallback (DSPControl::Probing_abort_callback),
                                          this,
                                          "ABORT");
@@ -3149,7 +3155,7 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
 
 	dsp_bp->grid_add_button ("Plot");
 	g_signal_connect (G_OBJECT (dsp_bp->button), "clicked",
-                          G_CALLBACK (DSPControl::Probing_graph_callback), this);
+                          G_CALLBACK (DSPControl::Probing_graph_button_callback), this);
 	
         save_button = dsp_bp->grid_add_button ("Save");
 	g_signal_connect (G_OBJECT (dsp_bp->button), "clicked",
@@ -3182,7 +3188,6 @@ DSPControl::DSPControl (Gxsm4app *app):AppBase(app) {
 	AppWindowInit (NULL); // call two, setup header bar menu, confiugure mode needs to operate on default show/hide
         configure_callback (NULL, NULL, this);
         
-	set_window_geometry ("dsp-control-0");
 }
 
 
@@ -4697,20 +4702,24 @@ int DSPControl::choice_mixsource_callback (GtkWidget *widget, DSPControl *dspc){
 	if (!strncmp (sranger_common_hwi->dsp_signal_lookup_managed[signal].label, "In ", 3))
 		scale_extra = 256.*256; // In 0..7 are scaled up for MIXER0-3, else raw 32bit number.
 
+        guint64 mask=0; // ***!!*** fix-me if required
+        
 	if (mix_ch == 0){
                 gchar *tmp = g_strdup_printf ("Mix-%s-ITunnel", sranger_common_hwi->dsp_signal_lookup_managed[signal].label);
               PI_DEBUG_GP (DBG_L3, "MIX[0] =>> %s\n", tmp);
 	      main_get_gapp()->channelselector->SetModeChannelSignal (6+3, tmp, tmp, // "nA", 1.);  //-- fix ??? -- adjusting signal lookup at startup now!
-                                                           sranger_common_hwi->dsp_signal_lookup_managed[signal].unit,
-                                                           sranger_common_hwi->dsp_signal_lookup_managed[signal].scale*scale_extra);
+                                                                      mask,
+                                                                      sranger_common_hwi->dsp_signal_lookup_managed[signal].unit,
+                                                                      sranger_common_hwi->dsp_signal_lookup_managed[signal].scale*scale_extra);
 	      g_free (tmp);
 	} else {
 	      gchar *tmp = g_strdup_printf ("Mix-%s", sranger_common_hwi->dsp_signal_lookup_managed[signal].label);
               PI_DEBUG_GP (DBG_L3, "MIX[%d) ->> >> %s\n", mix_ch, tmp);
 	      main_get_gapp()->channelselector->SetModeChannelSignal (6+mix_ch-1, tmp, tmp,
-                                                           sranger_common_hwi->dsp_signal_lookup_managed[signal].unit,
-                                                           sranger_common_hwi->dsp_signal_lookup_managed[signal].scale*scale_extra
-                                                           );
+                                                                      mask,
+                                                                      sranger_common_hwi->dsp_signal_lookup_managed[signal].unit,
+                                                                      sranger_common_hwi->dsp_signal_lookup_managed[signal].scale*scale_extra
+                                                                      );
 	      g_free (tmp);
 	}
         return 0;
@@ -4740,6 +4749,8 @@ void DSPControl::update_sourcesignals_from_DSP_callback (){
 		if (!strncmp (sranger_common_hwi->lookup_dsp_signal_managed (si)->label, "In ", 3))
 			scale_extra = 256.*256; // In 0..7 are scaled up for MIXER0-3, else raw 32bit number.
 
+                guint64 mask=0; // ***!!*** fix-me if required
+
 		if (i == 0){
                         g_message ("UPDATE SigSrc DSP: [%d] >%s< in (%s) x %g x se=%g {%g}",
                                    si,
@@ -4751,16 +4762,18 @@ void DSPControl::update_sourcesignals_from_DSP_callback (){
                                    );
 		        gchar *tmp = g_strdup_printf ("Mix-%s-ITunnel", sranger_common_hwi->lookup_dsp_signal_managed (si)->label);
 			main_get_gapp()->channelselector->SetModeChannelSignal(6+3, tmp, tmp, // fix: ?? "nA", 1. ); // now adjusted for IN0 at startup in DSP signal table
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->scale*scale_extra
-								    );
+                                                                               mask,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->scale*scale_extra
+                                                                               );
 			g_free (tmp);
 		} else {
 		        gchar *tmp = g_strdup_printf ("Mix-%s", sranger_common_hwi->lookup_dsp_signal_managed (si)->label);
 			main_get_gapp()->channelselector->SetModeChannelSignal(6+i-1, tmp, tmp,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->scale*scale_extra
-								    );
+                                                                               mask,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->scale*scale_extra
+                                                                               );
 			g_free (tmp);
 		}
 	}
@@ -4770,6 +4783,7 @@ void DSPControl::update_sourcesignals_from_DSP_callback (){
 		// Channelselector
 		const gchar *vjfixedlab[] = { "Counter 0", "Counter 1", "NULL", "NULL" };
 		int si = sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_SCAN_CHANNEL_MAP0_ID+i);
+                guint64 mask=0;
 		if (sranger_common_hwi->lookup_dsp_signal_managed (si)->index >= 0){ // so far ONLY "VP SecV" signal is vector!
 			int vi=sranger_common_hwi->lookup_dsp_signal_managed (si)->index/8;
 			int vj=sranger_common_hwi->lookup_dsp_signal_managed (si)->index - 8*vi;
@@ -4780,9 +4794,10 @@ void DSPControl::update_sourcesignals_from_DSP_callback (){
 						     : vjfixedlab[vj-4]
 						     );
 			main_get_gapp()->channelselector->SetModeChannelSignal(17+i, tmp, tmp, 
-								    sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].unit,
-								    sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].scale
-								    );
+                                                                               mask,
+                                                                               sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].unit,
+                                                                               sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].scale
+                                                                               );
 			
 			// Scan Input Source Selection update
 
@@ -4807,11 +4822,12 @@ void DSPControl::update_sourcesignals_from_DSP_callback (){
 			g_free(tmp);
 		} else
 			main_get_gapp()->channelselector->SetModeChannelSignal(17+i,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
-								    sranger_common_hwi->lookup_dsp_signal_managed (si)->scale
-								    );
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
+                                                                               mask,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
+                                                                               sranger_common_hwi->lookup_dsp_signal_managed (si)->scale
+                                                                               );
 	}
 	// VPsig selection menu -- OK, no dependency.
 }
@@ -4839,6 +4855,8 @@ int DSPControl::choice_scansource_callback (GtkWidget *widget, DSPControl *dspc)
 	// verify and update:
 	int si = sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_SCAN_CHANNEL_MAP0_ID+channel);
 
+        guint64 mask=0;
+        
 	if (sranger_common_hwi->lookup_dsp_signal_managed (si)->index >= 0){
 		const gchar *vjfixedlab[] = { "Counter 0", "Counter 1", "NULL", "NULL" };
 		int vi=sranger_common_hwi->lookup_dsp_signal_managed (si)->index/8;
@@ -4849,10 +4867,11 @@ int DSPControl::choice_scansource_callback (GtkWidget *widget, DSPControl *dspc)
 					     ? sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].label
 					     : vjfixedlab[vj-4]
 					     );
-		main_get_gapp()->channelselector->SetModeChannelSignal(17+channel, tmp, tmp, 
-							    sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].unit,
-							    sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].scale
-							    );
+		main_get_gapp()->channelselector->SetModeChannelSignal(17+channel, tmp, tmp,
+                                                                       mask,
+                                                                       sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].unit,
+                                                                       sranger_common_hwi->dsp_signal_lookup_managed[sranger_common_hwi->query_module_signal_input(DSP_SIGNAL_VECPROBE0_INPUT_ID+vj)].scale
+                                                                       );
 
 		// ****		gtk_combo_box_set_label (GTK_COMBO_BOX (widget), si, tmp);
 
@@ -4875,11 +4894,12 @@ int DSPControl::choice_scansource_callback (GtkWidget *widget, DSPControl *dspc)
 		g_free(tmp);
 	} else
 	        main_get_gapp()->channelselector->SetModeChannelSignal(17+channel, 
-							    sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
-							    sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
-							    sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
-							    sranger_common_hwi->lookup_dsp_signal_managed (si)->scale
-							    );
+                                                                       sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
+                                                                       sranger_common_hwi->lookup_dsp_signal_managed (si)->label,
+                                                                       mask,
+                                                                       sranger_common_hwi->lookup_dsp_signal_managed (si)->unit,
+                                                                       sranger_common_hwi->lookup_dsp_signal_managed (si)->scale
+                                                                       );
         return 0;
 }
 

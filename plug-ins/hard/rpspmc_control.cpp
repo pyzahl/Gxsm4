@@ -249,20 +249,23 @@ GtkWidget* GUI_Builder::grid_add_modulation_target_options (gint channel, gint p
         gtk_widget_set_size_request (cbtxt, 50, -1); 
         g_object_set_data(G_OBJECT (cbtxt), "mod_channel", GINT_TO_POINTER (channel)); 
 
-
         for (int jj=0;  modulation_targets[jj].label; ++jj){
                 gchar *id = g_strdup_printf ("%d", jj); gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (cbtxt), id, modulation_targets[jj].label); g_free (id);
         }
+
+        grid_add_widget (cbtxt);
 
         if (preset >= 0)
                 gtk_combo_box_set_active (GTK_COMBO_BOX (cbtxt), preset); 
         else
                 gtk_combo_box_set_active (GTK_COMBO_BOX (cbtxt), 4); // NULL SIGNAL [TESTING FALLBACK for -1/error]
                 
+
         g_signal_connect (G_OBJECT (cbtxt), "changed",	
                           G_CALLBACK (RPSPMC_Control::choice_mod_target_callback), 
                           ref);				
-        grid_add_widget (cbtxt);
+
+
         return cbtxt;
 };
 
@@ -609,6 +612,13 @@ void RPSPMC_Control::GVP_restore_vp (const gchar *key){
         double *GVPd[] = { GVP_du, GVP_dx, GVP_dy, GVP_dz, GVP_da, GVP_db, GVP_dam, GVP_dfm, GVP_ts, NULL };
         gint32 *GVPi[] = { GVP_points, GVP_opt, GVP_vnrep, GVP_vpcjr, NULL };
         gint32 vp_program_length=0;
+
+
+        while (g_main_context_pending (NULL)){
+                g_message (" RPSPMC_Control::GVP_restore_vp -- waiting for SPM Control window ready.");
+                g_main_context_iteration (NULL, FALSE);
+        }
+
         
         for (int i=0; vckey_i[i]; ++i){
                 gchar *m_vckey = g_strdup_printf ("%s-%s", vckey_i[i], key);
@@ -678,13 +688,15 @@ void RPSPMC_Control::GVP_restore_vp (const gchar *key){
 
         Source = GVP_glock_data[0]; XSource = GVP_glock_data[1]; PSource = GVP_glock_data[2]; XJoin = GVP_glock_data[3]; PlotAvg = GVP_glock_data[4];  PlotSec = GVP_glock_data[5];
         // update Graphs
-        for (int i=0; graphs_matrix[0][i]; ++i)
+        for (int i=0; i < 32 && graphs_matrix[0][i]; ++i)
                 if (graphs_matrix[0][i]){
+                        g_message ("Restore Graphs [%d]", i);
                         gtk_check_button_set_active (GTK_CHECK_BUTTON (graphs_matrix[0][i]),  Source & rpspmc_source_signals[i].mask?true:false);
                         gtk_check_button_set_active (GTK_CHECK_BUTTON (graphs_matrix[1][i]), XSource & rpspmc_source_signals[i].mask?true:false);
                         gtk_check_button_set_active (GTK_CHECK_BUTTON (graphs_matrix[2][i]), PSource & rpspmc_source_signals[i].mask?true:false);
                         // ..
                  }
+                else g_message ("Not available/valid ** Restore Graphs [%d]", i);
 
 
         
@@ -1613,17 +1625,34 @@ void RPSPMC_Control::create_folder (){
         bp->start_notebook_tab (notebook, "Lock-In", "rpspmc-tab-lockin", hwi_settings);
 
         bp->set_default_ec_change_notice_fkt (RPSPMC_Control::lockin_adjust_callback, this);
- 	bp->new_grid_with_frame ("Lock-In Control and Routing");
+ 	bp->new_grid_with_frame ("Lock-In Readings and Setup");
 
         LCK_unit = new UnitAutoMag ("V","V");
         LCK_unit->add_ref ();
-        bp->grid_add_ec ("Magnitude Reading", LCK_unit, &spmc_parameters.lck1_bq2_mag_monitor, -10.0, 10.0, ".03g", 0.1, 1., "LCK-MAG-MONITOR");
+
+        bp->new_line ();
+        // XY Monitor
+        bp->grid_add_ec ("X", LCK_unit, &spmc_parameters.lck1_X_monitor, -10.0, 10.0, ".03g", 0.1, 1., "LCK-X-MONITOR");
+        LCK_ReadingXY[0] = bp->ec;
+        EC_MONITORS_list = g_slist_prepend( EC_MONITORS_list, bp->ec);
+        bp->ec->Freeze ();
+        bp->new_line ();
+
+        bp->grid_add_ec ("Y", LCK_unit, &spmc_parameters.lck1_Y_monitor, -10.0, 10.0, ".03g", 0.1, 1., "LCK-Y-MONITOR");
+        LCK_ReadingXY[1] = bp->ec;
+        EC_MONITORS_list = g_slist_prepend( EC_MONITORS_list, bp->ec);
+        bp->ec->Freeze ();
+        bp->new_line ();
+        // Magnitude Monitor
+        bp->grid_add_ec ("Magnitude", LCK_unit, &spmc_parameters.lck1_bq2_mag_monitor, -10.0, 10.0, ".03g", 0.1, 1., "LCK-MAG-MONITOR");
+        // currently computed at RP level
+        //bp->grid_add_ec ("Magnitude Reading", LCK_unit, &lck_reading_w_gain, -10.0, 10.0, ".03g", 0.1, 1., "LCK-MAG-MONITOR");
         LCK_Reading = bp->ec;
         EC_MONITORS_list = g_slist_prepend( EC_MONITORS_list, bp->ec);
         bp->ec->Freeze ();
         bp->new_line ();
 
-        bp->grid_add_ec ("Phase Reading", Deg, &spmc_parameters.lck1_bq2_ph_monitor, -180.0, 180.0, ".03g", 0.1, 1., "LCK-PH-MONITOR");
+        bp->grid_add_ec ("Phase", Deg, &spmc_parameters.lck1_bq2_ph_monitor, -180.0, 180.0, ".03g", 0.1, 1., "LCK-PH-MONITOR");
         EC_MONITORS_list = g_slist_prepend( EC_MONITORS_list, bp->ec);
         bp->ec->Freeze ();
         bp->new_line ();
@@ -1643,16 +1672,19 @@ void RPSPMC_Control::create_folder (){
         bp->ec->Freeze ();
         bp->new_line ();
 
+        BQ_decimation = 0; // no BQ internal decimation
+        spmc_parameters.lck_bq_dec_monitor = 1024; // fixed CIC FIR before BQ stage
+
         bp->grid_add_ec ("BQDec#", Unity, &spmc_parameters.lck_bq_dec_monitor, 0.0, 1e6, "6.0f", 0.1, 1., "LCK-BQDEC-MONITOR");
         EC_MONITORS_list = g_slist_prepend( EC_MONITORS_list, bp->ec);
         bp->ec->Freeze ();
         bp->new_line ();
 
-	bp->grid_add_ec ("Modulation Frequency", new UnitObj("Hz","Hz"), &spmc_parameters.lck_frequency, 0.0, 10e6, "5g", 1.0, 100.0, "SPMC-LCK-FREQ");
+	bp->grid_add_ec ("Ref. Frequency", new UnitObj("Hz","Hz"), &spmc_parameters.lck_frequency, 0.0, 10e6, "5g", 1.0, 100.0, "SPMC-LCK-FREQ");
         LCK_ModFrq = bp->ec;
         
         bp->new_line ();
-        bp->grid_add_label ("Modulation on");
+        bp->grid_add_label ("Modulate");
         bp->grid_add_modulation_target_options (0, (int)spmc_parameters.lck_target, this);
 
         LCK_Volume[0]=0.0; // #0 is not used
@@ -1665,17 +1697,31 @@ void RPSPMC_Control::create_folder (){
                 g_free (lab);
                 g_free (id);
                 LCK_VolumeEntry[jj]=bp->input;
+                LCK_VolumeLabel[jj]=bp->label;
                 gtk_widget_set_sensitive (bp->input, false);
         }
 
         bp->new_line ();
+
         lck_gain=1.;
 	bp->grid_add_ec ("Lck Sens.", new UnitObj("mV","mV"), &spmc_parameters.lck_sens, 0.001, 5000., "5g", 1.0, 10.0, "SPMC-LCK-SENS");
         LCK_Sens = bp->ec;
         bp->new_line ();
-        bp->grid_add_check_button ("CorrS PH Aligned", bp->PYREMOTE_CHECK_HOOK_KEY_FUNC("Lock-In Corr Phase Aligned","dsp-lck-phaligned"), 1,
+	bp->grid_add_ec ("Phase", Deg, &spmc_parameters.lck_phase, 0.0, 90.0, "5g", 1.0, 100.0, "SPMC-LCK-PHASE");
+        LCK_Phase = bp->ec;
+
+        bp->new_line ();
+        bp->grid_add_check_button ("Integrate & Dump Mode", bp->PYREMOTE_CHECK_HOOK_KEY_FUNC("Lock-In Corr Phase Aligned","dsp-lck-phaligned"), 2,
                                    GCallback (callback_change_LCK_mode), this,
                                    &spmc_parameters.lck_mode, 4);
+        bp->new_line ();
+        
+        bp->grid_add_button ("Auto Phase" );
+	g_signal_connect (G_OBJECT (bp->button), "clicked",
+                          GCallback (RPSPMC_Control::callback_auto_LCK_phase), this);
+        bp->grid_add_check_button ("Sin/Cos-Ref", bp->PYREMOTE_CHECK_HOOK_KEY_FUNC("Select Sin or Cos Reference","dsp-lck-sincosref"), 1,
+                                   GCallback (callback_change_LCK_mode), this,
+                                   &spmc_parameters.lck_mode, 1);
 
         // ***
         bp->pop_grid (); bp->set_xy (2,2);
@@ -1685,7 +1731,9 @@ void RPSPMC_Control::create_folder (){
 
         bp->grid_add_label ("Filter type");
 
-        const gchar *filter_types[] = { "None/Pass", "--", "--", "From AB", "Stop", "By-Pass", "Disable", NULL };
+        const gchar *filter_types[] = { "Pass", "BiQuad-AB", "Stop", "By-Pass", "Disable",
+                                        "RFTest-Pass", "RFTest-BiQ-AB", "RFTest-Stop", "RFTest-By-Pass", "RFTest-Disable",
+                                        NULL };
 
         GtkWidget *combo_bqfilter_type = gtk_combo_box_text_new ();
         for (int jj=0; filter_types[jj]; ++jj){
@@ -1693,7 +1741,7 @@ void RPSPMC_Control::create_folder (){
                 gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (combo_bqfilter_type), id, filter_types[jj]);
                 g_free (id);
         }
-        gtk_combo_box_set_active (GTK_COMBO_BOX (combo_bqfilter_type), 3);
+        gtk_combo_box_set_active (GTK_COMBO_BOX (combo_bqfilter_type), 1);
         update_bq_filterS1_widget = combo_bqfilter_type;
 
         g_object_set_data (G_OBJECT (combo_bqfilter_type), "section", GINT_TO_POINTER (1)); 
@@ -1752,7 +1800,8 @@ void RPSPMC_Control::create_folder (){
         
         //
         bp->pop_grid (); bp->set_xy (4,2);
- 	bp->new_grid_with_frame ("Z Servo Input BiQuad Filter");
+ 	//bp->new_grid_with_frame ("Z Servo Input BiQuad Filter");
+ 	bp->new_grid_with_frame ("Input Filter");
 
         bp->set_default_ec_change_notice_fkt (RPSPMC_Control::zs_input_filter_adjust_callback, this);
        
@@ -1763,7 +1812,7 @@ void RPSPMC_Control::create_folder (){
                 gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (combo_bqfilter_type), id, filter_types[jj]);
                 g_free (id);
         }
-        gtk_combo_box_set_active (GTK_COMBO_BOX (combo_bqfilter_type), 5);
+        gtk_combo_box_set_active (GTK_COMBO_BOX (combo_bqfilter_type), 3);
         update_bq_filterZS_widget = combo_bqfilter_type;
         g_object_set_data (G_OBJECT (combo_bqfilter_type), "section", GINT_TO_POINTER (3)); 
         g_signal_connect (G_OBJECT (combo_bqfilter_type), "changed",
@@ -1942,7 +1991,7 @@ void RPSPMC_Control::create_folder (){
                                          IV_auto_flags,  GCallback (callback_change_IV_auto_flags),
                                          GCallback (RPSPMC_Control::Probing_exec_IV_callback),
                                          GCallback (RPSPMC_Control::Probing_write_IV_callback),
-                                         GCallback (RPSPMC_Control::Probing_graph_callback),
+                                         GCallback (RPSPMC_Control::Probing_graph_button_callback),
                                          GCallback (RPSPMC_Control::Probing_abort_callback),
                                          this,
                                          "IV");
@@ -2375,7 +2424,7 @@ void RPSPMC_Control::create_folder (){
                                          GVP_auto_flags,  GCallback (callback_change_GVP_auto_flags),
                                          GCallback (RPSPMC_Control::Probing_exec_GVP_callback),
                                          GCallback (RPSPMC_Control::Probing_write_GVP_callback),
-                                         GCallback (RPSPMC_Control::Probing_graph_callback),
+                                         GCallback (RPSPMC_Control::Probing_graph_button_callback),
                                          GCallback (RPSPMC_Control::Probing_abort_callback),
                                          this,
                                          "VP");
@@ -2443,7 +2492,6 @@ void RPSPMC_Control::create_folder (){
         gint y = bp->y;
         gint mm=0;
 
-        for (int i=0; i<32; ++i) for (int j=0; j<5; ++j) graphs_matrix[j][i]=NULL;
         restore_graphs_values ();
 
         int ii=0;
@@ -2589,7 +2637,7 @@ void RPSPMC_Control::create_folder (){
 
 	bp->grid_add_button ("Plot");
 	g_signal_connect (G_OBJECT (bp->button), "clicked",
-                          G_CALLBACK (RPSPMC_Control::Probing_graph_callback), this);
+                          G_CALLBACK (RPSPMC_Control::Probing_graph_button_callback), this);
 	
         save_button = bp->grid_add_button ("Save");
 	g_signal_connect (G_OBJECT (bp->button), "clicked",
@@ -2759,17 +2807,17 @@ void RPSPMC_Control::Init_SPMC_on_connect (){
 void RPSPMC_Control::Init_SPMC_after_cold_start (){
         // init filter sections
         if (rpspmc_pacpll && rpspmc_hwi){
-                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS1_widget), 0);
+                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS1_widget), 1);
                 rpspmc_hwi->status_append (" * INIT-BQS1...\n"); for (int i=0; i<10; ++i){ while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE); usleep(20000); }
-                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS1_widget), 3);
+                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS1_widget), 1);
                 rpspmc_hwi->status_append (" * INIT-BQS1 to AB.\n"); for (int i=0; i<10; ++i){ while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE); usleep(20000); }
-                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS2_widget), 0);
+                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS2_widget), 3);
                 rpspmc_hwi->status_append (" * INIT-BQS2...\n"); for (int i=0; i<10; ++i){ while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE); usleep(20000); }
                 gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterS2_widget), 3);
                 rpspmc_hwi->status_append (" * INIT-BQS2 to AB.\n"); for (int i=0; i<10; ++i){ while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE); usleep(20000); }
-                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterZS_widget), 0);
+                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterZS_widget), 3);
                 rpspmc_hwi->status_append (" * INIT-BQZS...\n"); for (int i=0; i<10; ++i){ while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE); usleep(20000); }
-                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterZS_widget), 5);
+                gtk_combo_box_set_active (GTK_COMBO_BOX (update_bq_filterZS_widget), 3);
                 rpspmc_hwi->status_append (" * INIT-BQZS to ByPass.\n"); for (int i=0; i<10; ++i){ while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE); usleep(20000); }
         }
 }
@@ -3059,6 +3107,7 @@ int RPSPMC_Control::choice_scansource_callback (GtkWidget *widget, RPSPMC_Contro
         main_get_gapp()->channelselector->SetModeChannelSignal(13+channel,
                                                                rpspmc_swappable_signals[selection].label,
                                                                rpspmc_swappable_signals[selection].label,
+                                                               1<<(channel+8), // SWP**00 [channel=0] mask=0x00000100, 0x0200, ... 0x2000
                                                                rpspmc_swappable_signals[selection].unit,
                                                                1.0 //rpspmc_swappable_signals[selection].scale_factor // ** data is scaled to unit at transfer time
                                                                );
@@ -3358,7 +3407,41 @@ int RPSPMC_Control::callback_change_LCK_mode (GtkWidget *widget, RPSPMC_Control 
                 spmc_parameters.lck_mode &= ~msk;
 
         PI_DEBUG_GP (DBG_L1, "RPSPMC_Control::callback_change_LCK_mode %d", spmc_parameters.lck_mode);
+
+        self->lockin_adjust_callback(NULL, self);
         
+        return 0;
+}
+
+int RPSPMC_Control::callback_auto_LCK_phase(GtkWidget *widget, RPSPMC_Control *self){
+        PI_DEBUG_GP (DBG_L1, "RPSPMC_Control::callback_auto_LCK_phase\n");
+        // get a few readings
+        // Read Phase, interprete, move to 0..90
+        double phase = spmc_parameters.lck1_bq2_ph_monitor;
+        PI_DEBUG_GP (DBG_L0, "RPSPMC_Control::callback_auto_LCK_phase phase readings with phase=0: %g\n", phase);
+        int n=1;
+        for (int i=0; i<10; ++i){
+                while (g_main_context_iteration(NULL, FALSE));
+                usleep (50000);
+                phase += spmc_parameters.lck1_bq2_ph_monitor; ++n;
+        }
+        phase /= n;
+
+        phase += spmc_parameters.lck_phase;
+        
+        while (phase < 0.)
+                phase += 360.;
+        while (phase > 90.)
+                phase -= 90.;
+        
+        // Set Phase
+        spmc_parameters.lck_phase = phase;
+        //rpspmc_pacpll->write_parameter ("SPMC_LCK_PHASE", phase);
+        self->LCK_Phase->Put_Value ();
+
+        self->lockin_adjust_callback(NULL, self);
+        
+        PI_DEBUG_GP (DBG_L1, "RPSPMC_Control::callback_auto_LCK_phase done.\n");
         return 0;
 }
 
@@ -3669,9 +3752,9 @@ void RPSPMC_Control::configure_filter(int id, int mode, double sos[6], int decim
                 "SPMC_SC_BQ_COEF_A2",
                 NULL };
 
-        int jdata_i[2] = { mode & 0xffff | (decimation << 16), id };
+        int jdata_i[2] = { mode & 0xffff | (decimation << 16), id }; // id: mode and test config (msk 0x10)
                 
-        PI_DEBUG_GP (DBG_L1, "Config BQ Filter #%d (SOS AB coef)", id);
+        PI_DEBUG_GP (DBG_L1, "Config BQ Filter #%02x (SOS AB coef)", id);
         rpspmc_pacpll->write_array (SPMC_SET_BQ_COMPONENTS, 2, jdata_i,  6, sos);
 }
 
@@ -3689,12 +3772,9 @@ static guint RPSPMC_Control::delayed_filter_update_callback (RPSPMC_Control *sel
 }
 
 void RPSPMC_Control::bq_filter_adjust_callback(Param_Control* pcs, RPSPMC_Control *self){
-        self->BQ_decimation = 128; //1 + (int)round(8 * 5000. / spmc_parameters.lck_frequency);
-        spmc_parameters.lck_bq_dec_monitor = self->BQ_decimation;
+        self->BQ_decimation = 0; // no BQ internal dec
+        spmc_parameters.lck_bq_dec_monitor = 1024; // FIXED CIC FIR LENGTH before BQ = 1024
         PI_DEBUG_GP (DBG_L1, "BQ Filter Deciamtion: #%d",  self->BQ_decimation);
-        //self->configure_filter (1, spmc_parameters.sc_bq1mode, spmc_parameters.sc_bq1_coef, decimation);
-        //self->configure_filter (2, spmc_parameters.sc_bq2mode, spmc_parameters.sc_bq2_coef, decimation);
-
         // if not already scheduled, schedule delayed
 
         if (self->delayed_filter_update_timer_id) // if scheduled, remove and reset timeout next
@@ -3708,6 +3788,9 @@ void RPSPMC_Control::bq_filter_adjust_callback(Param_Control* pcs, RPSPMC_Contro
 }
 
 void RPSPMC_Control::delayed_zsfilter_update (){
+        // LockIn Input Filter
+        configure_filter (5, spmc_parameters.sc_zs_bqmode, spmc_parameters.sc_zs_bq_coef, 50); // ZS / Notch DECIMATION
+        // ZS potch Filter (obsoleted)
         configure_filter (10, spmc_parameters.sc_zs_bqmode, spmc_parameters.sc_zs_bq_coef, 50); // ZS / Notch DECIMATION
         delayed_zsfilter_update_timer_id = 0; // done.
 }
@@ -3741,6 +3824,22 @@ void RPSPMC_Control::lockin_adjust_callback(Param_Control* pcs, RPSPMC_Control *
 
                 int decii2_max = 12;
 
+
+                /*
+                  int decii2_max   = 12;
+                  int max_gain_out = 10;
+                  int gain_in  =  gain      & 0xff; // 1x : == decii2
+                  int gain_out = (gain>>8)  & 0xff; // 1x : == 
+                  
+                  gain_in  = gain_in  > decii2 ? 0 : decii2-gain_in;
+                  gain_out = gain_out > max_gain_out ? max_gain_out : gain_out;
+                  
+                  lck_gain_setting = (1 << gain_in) * (1 << gain_out);
+                */
+
+
+
+                
                 // calculate decii2
                 while (fn > 20. && decii2 < decii2_max){
                         decii2++;
@@ -3748,68 +3847,52 @@ void RPSPMC_Control::lockin_adjust_callback(Param_Control* pcs, RPSPMC_Control *
                 }
 
                 PI_DEBUG_GP (DBG_L1, "LCK Adjust Calc: RP-Fs: %g Hz, AD-NACLKs: %d, FLCK/BQ: %g Hz, Fnorm: %g @ decii2: %d", rp_fs, naclks, rp_fs/naclks/(1<<decii2), fn, decii2);
-
                 
                 const gchar *SPMC_LCK_COMPONENTS[] = {
                         "SPMC_LCK_MODE",      // INT
                         "SPMC_LCK_GAIN",      // INT (SHIFT) IN, OUT
                         "SPMC_LCK_FREQUENCY",
+                        "SPMC_LCK_PHASE",
                         "SPMC_LCK_VOLUME",
                         NULL };
                 int jdata_i[2];
-                double jdata[2];
+                double jdata[3];
                 jdata_i[0] = spmc_parameters.lck_mode;
                 if (spmc_parameters.lck_sens <= 0.){
                         PI_DEBUG_GP (DBG_L1, "LCK Gain defaulting to 1x (0)");
                         jdata_i[1] = 0;
                 } else {
-                        /* on RP:
-                          int decii2_max   = 12;
-                          int max_gain_out = 10;
-                          int gain_in  =  gain      & 0xff; // 1x : == decii2
-                          int gain_out = (gain>>8)  & 0xff; // 1x : == 
-                          
-                          gain_in  = gain_in  > decii2 ? 0 : decii2-gain_in;
-                          gain_out = gain_out > max_gain_out ? max_gain_out : gain_out;
-
-                          on FPGA:
-                          ampl2_norm_shr <= 2*LCK_CORRSUM_Q_WIDTH - AM2_DATA_WIDTH - gain_out[10-1:0];
-                          ... signal     <= signal_dec >>> gain_in[DECII2_MAX-1:0]; // custom reduced norm, MAX, full norm: decii2  ***** correleation producst/sums will overrun for large siganls if not at FULL NORM!!
-                          ... ampl2 <= ab2 >>> ampl2_norm_shr; // Q48 for SQRT:   Norm Square, reduce to AM2 WIDTH
-
-
-                        */
-                        
                         double s = 1e-3*spmc_parameters.lck_sens; // mV to V
                         double g = 5.0/s; // to gain. I.e. gain 1x for 5V (5000mV)
                         if (g < 1.) g=1.;
                         int  gl2 = int(log2(g));
-                        int  gain_in = gl2 <= decii2_max ? gl2 : decii2_max;
+                        int  gain_in  = gl2 <= 8 ? gl2 : 8;
+                        int  gain_out = 0;
                         PI_DEBUG_GP (DBG_L1, "LCK Gain request: %g -> shift#: %d ", g, gain_in);
-                        int gain_out=0;
 
-        
-                        if (gain_out == 0 && gain_in > decii2)
-                                gain_out = gain_in - decii2;
-
-                        self->lck_gain = (1<<gain_in) * (1<<gain_out);
-                        self->LCK_unit->set_gain (1./(double)((1<<gain_in) * (1<<gain_out)));
-                        gchar *tmp = g_strdup_printf ("[%d x %d] %d", 1<<gain_in, 1<<gain_out, (1<<gain_in) * (1<<gain_out));
+                        self->lck_gain = 1 << gain_in;
+                        self->LCK_unit->set_gain (1./(double)self->lck_gain);
+                        gchar *tmp = g_strdup_printf (" x %g", self->lck_gain);
                         self->LCK_Sens->set_info (tmp);
                         self->LCK_Sens->Put_Value ();
                         g_free (tmp);
                         
-                        jdata_i[1] = (decii2<<16) | (gain_out<<8) | gain_in;
+                        jdata_i[1] = (decii2<<16) | (gain_out<<8) | gain_in; // gain_out currently not used
                 }
                 jdata[0] =  spmc_parameters.lck_frequency;
 
+                // Mod Volume
                 if  (self->LCK_Target > 0 && self->LCK_Target < LCK_NUM_TARGETS)
-                        jdata[1] = modulation_targets[self->LCK_Target].scale_factor * self->LCK_Volume[self->LCK_Target]; // => Volts
+                        jdata[2] = modulation_targets[self->LCK_Target].scale_factor * self->LCK_Volume[self->LCK_Target]; // => Volts
                 else
-                        jdata[1] = 0.;
+                        jdata[2] = 0.;
 
-                PI_DEBUG_GP (DBG_L1, "LCK Adjust SENDING UPDATE T#%d M:%d G:<<%x F:%g Hz V: %g {%g} Decii2 requested: %d => fs=%g Hz, fn=%g Hz ", self->LCK_Target, jdata_i[0], jdata_i[1], jdata[0], self->LCK_Volume[self->LCK_Target], jdata[1], decii2, rp_fs/naclks/(1<<decii2), fn);
-                rpspmc_pacpll->write_array (SPMC_LCK_COMPONENTS, 2, jdata_i,  2, jdata);
+                // LCK Set Phase
+                jdata[1] = spmc_parameters.lck_phase;
+                
+                PI_DEBUG_GP (DBG_L1, "LCK Adjust SENDING UPDATE T#%d M:%d G:<<%x F:%g Hz Phase: %g deg V: %g {%g} Decii2 requested: %d => fs=%g Hz, fn=%g Hz ",
+                             self->LCK_Target, jdata_i[0], jdata_i[1], jdata[0], jdata[1], self->LCK_Volume[self->LCK_Target], jdata[2], decii2, rp_fs/naclks/(1<<decii2), fn);
+                rpspmc_pacpll->write_array (SPMC_LCK_COMPONENTS, 2, jdata_i,  3, jdata);
         }
 }
 
@@ -3836,8 +3919,17 @@ int RPSPMC_Control::choice_mod_target_callback (GtkWidget *widget, RPSPMC_Contro
 
 	self->LCK_Target = gtk_combo_box_get_active (GTK_COMBO_BOX (widget));
         
-        for (int jj=1; modulation_targets[jj].label && jj < LCK_NUM_TARGETS; ++jj) //  ** omit last!
+        for (int jj=1; modulation_targets[jj].label && jj < LCK_NUM_TARGETS; ++jj){ //  ** omit last!
                 gtk_widget_set_sensitive (self->LCK_VolumeEntry[jj], jj == self->LCK_Target);
+                if (jj == self->LCK_Target){
+                        gtk_widget_show (self->LCK_VolumeEntry[jj]);
+                        gtk_widget_show (self->LCK_VolumeLabel[jj]);
+                }
+                else{
+                        gtk_widget_hide (self->LCK_VolumeEntry[jj]);
+                        gtk_widget_hide (self->LCK_VolumeLabel[jj]);
+                }
+        }
         
         if (rpspmc_pacpll){
                 PI_DEBUG_GP (DBG_L1, "Setting LCK TARGET: %d", self->LCK_Target);
@@ -3852,6 +3944,13 @@ int RPSPMC_Control::choice_BQfilter_type_callback (GtkWidget *widget, RPSPMC_Con
 
         int BQsec = GPOINTER_TO_INT (g_object_get_data (G_OBJECT (widget), "section"))-1;
 
+        if (id > 4){ // TEST MODE?
+                id -= 5;
+                id |= 0x10; // enable TEST MODE bit
+        }
+
+        g_message ("RPSPMC_Control::choice_BQfilter_type_callback: BQSec: %d, mode=%02x", BQsec, id);
+        
         switch (BQsec){
         case 0: spmc_parameters.sc_bq1mode = id;
                 bq_filter_adjust_callback (NULL, self);
@@ -3868,27 +3967,21 @@ int RPSPMC_Control::choice_BQfilter_type_callback (GtkWidget *widget, RPSPMC_Con
 
                 gchar *bqid[] = {"LCK-SEC1", "LCK-SEC2", "ZS-Input" };
                 gchar *wids[3][3] = {{ "IIR1-TC", "BQ1-TC", "BQ1-Q" }, { "IIR2-TC", "BQ2-TC", "BQ2-Q" }, { "IIRZS-TC", "BQZS-TC", "BQZS-Q" }};
-                switch (id){
+                switch (id & 0x0f){
                 case 0:
-                        PI_DEBUG_GP (DBG_L1, "Set %s BQ to ONE, PASS", bqid[BQsec]);
+                        PI_DEBUG_GP (DBG_L1, "Set %s BQ to ONE, PASS. TEST-MODE: %x", bqid[BQsec], id & 0x10);
                         break;
                 case 1:
-                        PI_DEBUG_GP (DBG_L1, "BQ: N/A --- **IIR 1st");
+                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS from AB-Coef. TEST-MODE: %x", bqid[BQsec], id & 0x10);
                         break;
                 case 2:
-                        PI_DEBUG_GP (DBG_L1, "BQ: N/A --- **BiQuad 2nd");
+                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS to NULL (STOP). TEST-MODE: %x", bqid[BQsec], id & 0x10);
                         break;
                 case 3:
-                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS from AB-Coef", bqid[BQsec]);
+                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS to By-Pass Mode. TEST-MODE: %x", bqid[BQsec], id & 0x10);
                         break;
                 case 4:
-                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS to NULL (STOP)", bqid[BQsec]); break;
-                        break;
-                case 5:
-                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS to By-Pass Mode", bqid[BQsec]); break;
-                        break;
-                case 6:
-                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS to STOP", bqid[BQsec]);
+                        PI_DEBUG_GP (DBG_L1, "Set %s BiQuad SOS to STOP. TEST-MODE: %x", bqid[BQsec], id & 0x10);
                         break;
                 }
         }
@@ -3967,7 +4060,11 @@ void RPSPMC_Control::on_new_data (){
         GVP_XYZ_mon_AA[0] = main_get_gapp()->xsm->Inst->Volt2XA (spmc_parameters.xs_monitor);
         GVP_XYZ_mon_AA[1] = main_get_gapp()->xsm->Inst->Volt2YA (spmc_parameters.ys_monitor);
         GVP_XYZ_mon_AA[2] = main_get_gapp()->xsm->Inst->Volt2ZA (spmc_parameters.z0_monitor);
-                
+
+        // currently computed at RP level
+        // lck_reading_w_gain = spmc_parameters.lck1_bq2_mag_monitor * self->lck_gain;
+
+        
         // RPSPM-Monitors: Lck, GVP
         if (G_IS_OBJECT (window))
                 g_slist_foreach((GSList*)g_object_get_data( G_OBJECT (window), "SPMC_MONITORS_list"),

@@ -639,8 +639,9 @@ void GnomeAppService::alert(const gchar *s1, const gchar *s2, const gchar *s3, i
 
         // FIX-ME GTK4 ??
         // wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        if (c >= 0)
+                while (response == GTK_RESPONSE_NONE)
+                        while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
 
 }
 
@@ -743,7 +744,7 @@ void AppBase::AppWindowInit(const gchar *title, const gchar *sub_title){
 	g_object_set_data (G_OBJECT (window), "v_grid", v_grid);
         gtk_window_set_child (GTK_WINDOW (window), v_grid);
 
-        //gtk_window_present(GTK_WINDOW(window));
+        gtk_window_present(GTK_WINDOW(window));
 }
 
 gboolean AppBase::window_close_callback (GtkWidget *widget, AppBase *self){
@@ -756,7 +757,7 @@ gboolean AppBase::window_close_callback (GtkWidget *widget, AppBase *self){
 void AppBase::window_action_callback (GSimpleAction *simple, GVariant *parameter, gpointer user_data){
         AppBase *app_w = (AppBase *)user_data;
         XSM_DEBUG_GM (DBG_L1, "AppBase::window_action_callback");
-        //app_w->show ();
+        app_w->show ();
 }
 
 GMenuModel *AppBase::find_extension_point_section (GMenuModel  *model,
@@ -924,6 +925,7 @@ void AppBase::hide (){
 void AppBase::show (){
 	XSM_DEBUG_GM (DBG_L2, "AppBase::show ****** Show Window ** %s **", window_key );
         if (window) {
+                gtk_window_present(GTK_WINDOW(window));
                 gtk_widget_show (GTK_WIDGET (window));
         } else
                 XSM_DEBUG_GM (DBG_L2, "AppBase::show WINDOW INVALID ** %s **", window_key );
@@ -996,7 +998,7 @@ int AppBase::position_auto (){
                                                 g_spawn_command_line_sync (hyprctl_cmdline, &stdout_buf, &stderr_buf, &exit_status, &error);
                                                 
                                                 if (error != NULL) {
-                                                        g_error ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
+                                                        g_warning ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
                                                         g_free (hyprctl_cmdline);
                                                         g_error_free (error);
                                                         g_free (title);
@@ -1026,10 +1028,10 @@ int AppBase::position_auto (){
                                                 g_spawn_command_line_sync (hyprctl_cmdline, &stdout_buf, &stderr_buf, &exit_status, &error);
                                                 
                                                 if (error != NULL) {
-                                                        g_error ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
+                                                        g_warning ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
                                                         g_free (hyprctl_cmdline);
                                                         g_error_free (error);
-                                                        return;
+                                                        return -1;
                                                 }
                                                 if (once || exit_status){
                                                         g_print ("Stdout: %s\n", stdout_buf);
@@ -1110,7 +1112,7 @@ int AppBase::position_auto (){
                                                 
                                                 once = true; // test
                                                 if (error != NULL) {
-                                                        g_error ("EE [%s] *** Sorry I tried: %s E: %s -- make sure: busctl is installed and activate GxsmWM Extension for Gnome Shell!\n", window_key, busctl_cmdline, error->message);
+                                                        g_warning ("EE [%s] *** Sorry I tried: %s E: %s -- make sure: busctl is installed and activate GxsmWM Extension for Gnome Shell!\n", window_key, busctl_cmdline, error->message);
                                                         g_error_free (error);
                                                         g_free (busctl_cmdline);
                                                         g_free (stdout_buf);
@@ -1158,7 +1160,7 @@ int AppBase::position_auto (){
                                                 g_message ("Wayland some what, but No Wayland compositor detected.\n");
                                         }
                                 } else
-                                        g_error ("Unsupported GDK backend");
+                                        g_warning ("Unsupported GDK backend");
                 }
 # endif
 #else
@@ -1217,7 +1219,7 @@ int AppBase::resize_auto (){
                                                 g_spawn_command_line_sync (hyprctl_cmdline, &stdout_buf, &stderr_buf, &exit_status, &error);
                                                 
                                                 if (error != NULL) {
-                                                        g_error ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
+                                                        g_warning ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
                                                         g_free (hyprctl_cmdline);
                                                         g_error_free (error);
                                                         return -1;
@@ -1240,7 +1242,7 @@ int AppBase::resize_auto (){
                                         }
                                 } else
 # endif
-                                        g_error ("Unsupported GDK backend");
+                                        g_warning ("Unsupported GDK backend");
                 }
 #else
         XSM_DEBUG_GM (DBG_L2, "AppBase::resize_auto ** ENABLE_GXSM_WINDOW_MANAGEMENT is disabled.");
@@ -1251,6 +1253,13 @@ int AppBase::resize_auto (){
 
 gboolean AppBase::position_retry_idle_callback (AppBase *self) {
         XSM_DEBUG_GM(DBG_L3, "position_retry_idle_callback for %s", self->window_key);
+
+        if (strncmp (self->window_key, "view-gvp", 8) == 0 && self->wm_attempt_count++ > 3){
+                g_message ("EE position_retry_idle_callback: giving up, permanent fail for %s", self->window_key);
+                self->wm_attempt_count=0;
+                return G_SOURCE_REMOVE;
+        }
+
         
         if (self->wm_attempt_count++ > 100){
                 g_message ("EE position_retry_idle_callback: giving up, permanent fail for %s", self->window_key);
@@ -1316,7 +1325,7 @@ void json_filter_window (const char *json_string, const char *window_to_find, in
         GError *error = NULL;
 
         if (!json_parser_load_from_data (parser, json_string, -1, &error)) {
-                g_error("Unable to parse JSON: %s", error->message);
+                g_warning ("Unable to parse JSON: %s", error->message);
                 g_clear_error(&error);
                 return;
         }
@@ -1442,7 +1451,7 @@ void AppBase::SaveGeometry(gboolean store_to_settings){
 #endif
                                         g_spawn_command_line_sync (hyprctl_cmdline, &stdout_buf, &stderr_buf, &exit_status, &error);
                                         if (error != NULL) {
-                                                g_error ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
+                                                g_warning ("Sorry I tried. Error executing command: %s E: %s\n", hyprctl_cmdline, error->message);
                                                 g_free (hyprctl_cmdline);
                                                 g_error_free (error);
                                                 return;
@@ -1506,7 +1515,7 @@ void AppBase::SaveGeometry(gboolean store_to_settings){
                                 once = true; // test
 
                                 if (error != NULL) {
-                                        g_error ("EE [%s] *** Sorry I tried: %s E: %s (make sure to have busctl and the Gxsm-WM Extension insatlled and actiavted)\n", window_key, busctl_cmdline, error->message);
+                                        g_warning ("EE [%s] *** Sorry I tried: %s E: %s (make sure to have busctl and the Gxsm-WM Extension insatlled and actiavted)\n", window_key, busctl_cmdline, error->message);
                                         g_free (busctl_cmdline);
                                         g_error_free (error);
                                         return;
@@ -1569,7 +1578,7 @@ void AppBase::SaveGeometry(gboolean store_to_settings){
                         }
                 } else
 # endif
-                        g_error ("Unsupported GDK backend");
+                        g_warning ("Unsupported GDK backend");
 
         if (store_to_settings && window_key){
                 GVariant *storage = g_variant_new_fixed_array (g_variant_type_new ("i"), window_geometry, WGEO_SIZE, sizeof (gint32));
@@ -1605,7 +1614,8 @@ void AppBase::LoadGeometryWRefAutoPlace(const gchar *wref_key, const gchar *wref
         gsize n_stores;
 
         const int num_windows_per_row = 8;
-        double stack = 0.95;
+        double stack = g_settings_get_double (geometry_settings, "auto-stack-x");
+
         double href = 0.;
         gchar *wk=NULL;
 
@@ -1660,8 +1670,8 @@ void AppBase::LoadGeometryWRefAutoPlace(const gchar *wref_key, const gchar *wref
 void AppBase::LoadGeometryWRefAutoPlaceABmode(const gchar *wref_key){
         int nth = 0;
         int mth = 0;
-        double stackx = 0.95;
-        double stacky = 0.92;
+        double stackx = g_settings_get_double (geometry_settings, "auto-stack-x");
+        double stacky = g_settings_get_double (geometry_settings, "auto-stack-y");
         gchar *wk=NULL;
         gsize n_stores;
 
@@ -1744,11 +1754,15 @@ void AppBase::LoadGeometry(){
 
         if (window_geometry[WGEO_SHOW]){
                 //g_message ("Scheduling: wm set geometry for %s", window_key);
+                while (g_main_context_iteration(NULL, FALSE));
                 wm_attempt_count = 0;
                 if (strncmp (main_title_buffer, "Ch", 2) == 0)
                         g_timeout_add (1500, GSourceFunc (position_retry_idle_callback), this); // try wm positioning later again, may fail early :(
                 else
-                        g_timeout_add (50, GSourceFunc (position_retry_idle_callback), this); // try wm positioning later again, may fail early :(
+                        if (strncmp (window_key, "view-gvp", 8) == 0)
+                                g_timeout_add (2000, GSourceFunc (position_retry_idle_callback), this); // try wm positioning later again, may fail early :(
+                        else
+                                g_timeout_add (50, GSourceFunc (position_retry_idle_callback), this); // try wm positioning later again, may fail early :(
         }
 
         if (strcmp (window_key, "Gxsm4") || strcmp (window_key, "gxsm4"))

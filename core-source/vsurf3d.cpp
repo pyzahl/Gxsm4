@@ -32,13 +32,14 @@
 #include <locale.h>
 #include <libintl.h>
 
-#include <GL/glew.h>
-#include <GL/gl.h>
+#include <epoxy/gl.h>
 
 // C String
 #include <cstdio>
 #include <cstring>
 #include <cassert>
+#include <fstream>
+#include <vector>
 
 // FreeType headers
 #include <ft2build.h>
@@ -87,11 +88,46 @@
 // glm, gli, GL support includes
 // ------------------------------------------------------------
 #include "ogl_framework.hpp"
+#ifndef GLM_ENABLE_EXPERIMENTAL
+#define GLM_ENABLE_EXPERIMENTAL
+#endif
+#include <glm/gtx/euler_angles.hpp>
 
 #define GL_DEBUG_L2 0
 #define GL_DEBUG_L3 1
 
 #endif // HAVE_GLEW
+
+
+#include <iostream>
+
+GLenum printOpenGLErrors(const char* functionName, int line) {
+        GLenum errorCode;
+        GLenum errorCode0=GL_NO_ERROR;
+        while ((errorCode = glGetError()) != GL_NO_ERROR) {
+                if (errorCode0 == GL_NO_ERROR)
+                        errorCode0 = errorCode; // return first error
+                std::string errorString;
+                switch (errorCode) {
+                case GL_INVALID_ENUM:                  errorString = "GL_INVALID_ENUM"; break;
+                case GL_INVALID_VALUE:                errorString = "GL_INVALID_VALUE"; break;
+                case GL_INVALID_OPERATION:            errorString = "GL_INVALID_OPERATION"; break;
+                case GL_STACK_OVERFLOW:               errorString = "GL_STACK_OVERFLOW"; break;
+                case GL_STACK_UNDERFLOW:              errorString = "GL_STACK_UNDERFLOW"; break;
+                case GL_OUT_OF_MEMORY:                errorString = "GL_OUT_OF_MEMORY"; break;
+                case GL_INVALID_FRAMEBUFFER_OPERATION: errorString = "GL_INVALID_FRAMEBUFFER_OPERATION"; break;
+                default:                              errorString = "UNKNOWN_ERROR"; break;
+                }
+                std::cerr << "OpenGL Error: " << errorString 
+                          << " at " << functionName 
+                          << " (line " << line << ")" << std::endl;
+        }
+        return (errorCode0);
+}
+
+// Helper macro to track file locations easily
+#define CHECK_GL_ERROR() printOpenGLErrors(__FUNCTION__, __LINE__)
+
 
 // ------------------------------------------------------------
 // gschema creator for from internal recources
@@ -122,6 +158,17 @@ std::string getDataDirectory()
 #ifdef __GXSM_PY_DEVEL
         return std::string(GLSL_DEV_DIR);
 #else
+        std::vector<std::string> Candidates;
+        Candidates.push_back(std::string(PACKAGE_GL400_DIR) + "/");
+        Candidates.push_back("./gl-400/");
+        Candidates.push_back("gl-400/");
+
+        for (std::vector<std::string>::const_iterator It = Candidates.begin(); It != Candidates.end(); ++It){
+                std::ifstream Probe((*It) + "g3d-allshader-uniforms.glsl");
+                if (Probe.good())
+                        return *It;
+        }
+
 	return std::string(PACKAGE_GL400_DIR) + "/";
 #endif
 }
@@ -131,7 +178,7 @@ std::string getBinaryDirectory()
 #ifdef __GXSM_PY_DEVEL
         return std::string(GLSL_DEV_DIR);
 #else
-	return std::string(PACKAGE_GL400_DIR) + "/";
+        return getDataDirectory();
 #endif
 }
 
@@ -148,7 +195,6 @@ namespace
 	std::string const TESSELATION_VERTEX_SHADER("tess-vertex.glsl");
 	std::string const TESSELATION_CONTROL_SHADER("tess-control.glsl");
 	std::string const TESSELATION_EVALUATION_SHADER("tess-evaluation.glsl");
-	std::string const TESSELATION_GEOMETRY_SHADER("tess-geometry.glsl");
 	std::string const TESSELATION_FRAGMENT_SHADER("tess-fragment.glsl");
         GLuint ProgramName_RefCount(0);
 	GLuint Tesselation_ProgramName(0);
@@ -157,6 +203,24 @@ namespace
         std::string const S3D_VERTEX_SHADER("s3d-vertex.glsl");
 	std::string const S3D_FRAGMENT_SHADER("s3d-fragment.glsl");
 	GLuint S3D_ProgramName(0);
+
+        // simple surface fallback shaders
+        std::string const SIMPLE_SURFACE_VERTEX_SHADER("simple-surface-vertex.glsl");
+        std::string const SIMPLE_SURFACE_FRAGMENT_SHADER("simple-surface-fragment.glsl");
+        GLuint SimpleSurface_ProgramName(0);
+
+        // volume ray casting shaders (full screen triangle + ray marching through the 3D texture)
+        std::string const VOLUME_VERTEX_SHADER("volume-vertex.glsl");
+        std::string const VOLUME_FRAGMENT_SHADER("volume-fragment.glsl");
+        GLuint Volume_ProgramName(0);
+        GLint Loc_vol_invMVP(-1);
+        GLint Loc_vol_half(-1);
+        GLint Loc_vol_lo(-1);
+        GLint Loc_vol_hi(-1);
+        GLint Loc_vol_layer(-1);
+        GLint Loc_vol_mode(-1);
+        GLint Loc_vol_steps(-1);
+        GLint Loc_vol_density(-1);
 
         // generic vertex tesselation shaders
 	std::string const ICO_TESS_VERTEX_SHADER("ico-vertex.glsl");
@@ -172,7 +236,8 @@ namespace
 	GLuint Uniform_lod_factor(0); // float
 
         // Model View and Projection
-        GLuint Uniform_ubo_list[3];
+        // NOTE: UBO ids are per view instance (gl_400_3D_visualization::Uniform_ubo_list), never shared here:
+        // buffer binding points are per GL context, a shared id list gets overwritten by a 2nd view => 1st view freezes.
         GLuint const ModelViewMat_block(0); // => 0
         ubo::uniform_model_view Block_ModelViewMat(glm::mat4(1.), glm::mat4(1.), glm::mat4(1.));
 
@@ -205,40 +270,72 @@ namespace
          0 // debug
          );
 
-        // vertex shader Function references
-        GLuint Uniform_vertex_setup[1];
-        GLuint Uniform_vertexFlat(0);
-        GLuint Uniform_vertexDirect(0);
-        GLuint Uniform_vertexViewMode(0);
-        GLuint Uniform_vertexY(0);
-        GLuint Uniform_vertexXChannel(0);
-        GLuint Uniform_vertex_plane_at(0);
+        // Shader mode selection: plain int uniforms with a switch in the shaders
+        // (GLSL subroutines were dropped for portability: driver bugs, state reset on
+        // every glUseProgram, not available in GLES/SPIR-V/Zink).
+        // KEEP IN SYNC with the #defines in gl-400/g3d-allshader-uniforms.glsl
+        enum gl_shader_modes {
+                HEIGHT_FLAT=0, HEIGHT_DIRECT=1, HEIGHT_SIMPLE_Z=2, HEIGHT_VIEW_Z=3, HEIGHT_Y=4, HEIGHT_X=5, HEIGHT_PLANE_AT=6,
+                COLOR_FLAT=0, COLOR_DIRECT=1, COLOR_VIEW=2, COLOR_X=3, COLOR_Y=4,
+                PLANE_XZ=0, PLANE_XY=1, PLANE_ZY=2, PLANE_M=3,
+                SHADE_LAMBERTIAN=0, SHADE_TERRAIN=1, SHADE_MATERIAL_COLOR=2, SHADE_MATERIAL_COLOR_FOG=3,
+                SHADE_LAMBERTIAN_XCOLOR=4, SHADE_VOLUME=5, SHADE_DEBUG=6
+        };
 
-        //-- evaluation shader Function references
-        GLuint Uniform_evaluation_setup[3];
-        GLuint Uniform_evaluationVertexFlat(0); // Vertex == match Vertex Mode above 
-        GLuint Uniform_evaluationVertexDirect(0);
-        GLuint Uniform_evaluationVertexViewMode(0);
-        GLuint Uniform_evaluationVertexY(0);
-        GLuint Uniform_evaluationVertexXChannel(0);
-        GLuint Uniform_evaluationColorFlat(0); // Color
-        GLuint Uniform_evaluationColorDirect(0);
-        GLuint Uniform_evaluationColorViewMode(0);
-        GLuint Uniform_evaluationColorXChannel(0);
-        GLuint Uniform_evaluationColorY(0);
-        GLuint Uniform_evaluation_vertex_XZplane(0);
-        GLuint Uniform_evaluation_vertex_XYplane(0);
-        GLuint Uniform_evaluation_vertex_ZYplane(0);
-        GLuint Uniform_evaluation_vertex_Mplane(0);
+        // vertex stage height model
+        GLint Uniform_vertex_setup[1] = { HEIGHT_DIRECT };
+        const GLint Uniform_vertexFlat      = HEIGHT_FLAT;
+        const GLint Uniform_vertexDirect    = HEIGHT_DIRECT;
+        const GLint Uniform_vertexSimpleZ   = HEIGHT_SIMPLE_Z;
+        const GLint Uniform_vertexViewMode  = HEIGHT_VIEW_Z;
+        const GLint Uniform_vertexY         = HEIGHT_Y;
+        const GLint Uniform_vertexXChannel  = HEIGHT_X;
+        const GLint Uniform_vertex_plane_at = HEIGHT_PLANE_AT;
 
-        // fragment shader Function references
-        GLuint Uniform_shadeTerrain(0);
-        GLuint Uniform_shadeDebugMode(0);
-        GLuint Uniform_shadeLambertian(0);
-        GLuint Uniform_shadeLambertianXColor(0);
-        GLuint Uniform_shadeLambertianMaterialColor(0);
-        GLuint Uniform_shadeLambertianMaterialColorFog(0);
-        GLuint Uniform_shadeVolume(0);
+        // tess evaluation stage: [0] height model, [1] color model, [2] plane mapping
+        GLint Uniform_evaluation_setup[3] = { HEIGHT_DIRECT, COLOR_DIRECT, PLANE_XZ };
+        const GLint Uniform_evaluationVertexFlat      = HEIGHT_FLAT;
+        const GLint Uniform_evaluationVertexDirect    = HEIGHT_DIRECT;
+        const GLint Uniform_evaluationVertexSimpleZ   = HEIGHT_SIMPLE_Z;
+        const GLint Uniform_evaluationVertexViewMode  = HEIGHT_VIEW_Z;
+        const GLint Uniform_evaluationVertexY         = HEIGHT_Y;
+        const GLint Uniform_evaluationVertexXChannel  = HEIGHT_X;
+        const GLint Uniform_evaluationColorFlat       = COLOR_FLAT;
+        const GLint Uniform_evaluationColorDirect     = COLOR_DIRECT;
+        const GLint Uniform_evaluationColorViewMode   = COLOR_VIEW;
+        const GLint Uniform_evaluationColorXChannel   = COLOR_X;
+        const GLint Uniform_evaluationColorY          = COLOR_Y;
+        const GLint Uniform_evaluation_vertex_XZplane = PLANE_XZ;
+        const GLint Uniform_evaluation_vertex_XYplane = PLANE_XY;
+        const GLint Uniform_evaluation_vertex_ZYplane = PLANE_ZY;
+        const GLint Uniform_evaluation_vertex_Mplane  = PLANE_M;
+
+        // fragment stage shade model
+        GLint Uniform_fragment_setup[1] = { SHADE_LAMBERTIAN };
+        const GLint Uniform_shadeTerrain                    = SHADE_TERRAIN;
+        const GLint Uniform_shadeDebugMode                  = SHADE_DEBUG;
+        const GLint Uniform_shadeLambertian                 = SHADE_LAMBERTIAN;
+        const GLint Uniform_shadeLambertianXColor           = SHADE_LAMBERTIAN_XCOLOR;
+        const GLint Uniform_shadeLambertianMaterialColor    = SHADE_MATERIAL_COLOR;
+        const GLint Uniform_shadeLambertianMaterialColorFog = SHADE_MATERIAL_COLOR_FOG;
+        const GLint Uniform_shadeVolume                     = SHADE_VOLUME;
+
+        // mode selector uniform locations (Tesselation_ProgramName)
+        GLint Loc_vertexModel(-1);
+        GLint Loc_heightModel(-1);
+        GLint Loc_colorModel(-1);
+        GLint Loc_planeModel(-1);
+        GLint Loc_shadeModel(-1);
+
+        // Apply the current mode selection. Plain uniforms are program state, but are
+        // set here right before each draw (Tesselation_ProgramName must be in use).
+        void apply_shader_modes (){
+                glUniform1i (Loc_vertexModel, Uniform_vertex_setup[0]);
+                glUniform1i (Loc_heightModel, Uniform_evaluation_setup[0]);
+                glUniform1i (Loc_colorModel,  Uniform_evaluation_setup[1]);
+                glUniform1i (Loc_planeModel,  Uniform_evaluation_setup[2]);
+                glUniform1i (Loc_shadeModel,  Uniform_fragment_setup[0]);
+        }
 
 #if 0        //
         GLuint Uniform_S3D_vertexDirect(0); // vertex
@@ -265,11 +362,15 @@ class base_plane{
 public:
         base_plane (int nx, int ny, int nv, glm::vec4 *displacement_data, glm::vec4 *palette_data, GLsizei num_pal_entries=GXSM_GPU_PALETTE_ENTRIES, int w=128, double aspect=1.0, GLint lod=0){
                 Validated = true;
-                BaseGridW = w;
-                BaseGridH = w; // adjusted by make_plane_vbo using aspect
+                BaseGridW = (w > 1 ? w : 128);
+                BaseGridH = BaseGridW; // adjusted by make_plane_vbo using aspect
                 ArrayBufferName = 0;
                 VertexArrayName = 0;
+                FallbackIndexBufferName = 0;
                 TesselationTextureCount = 0;
+                FallbackIndicesCount = 0;
+                FallbackIndicesObjectSize = 0;
+                FallbackIndices = NULL;
                 numx = nx; numy = ny; numv = nv;
 
                 vertex  = NULL;
@@ -288,7 +389,9 @@ public:
                         glDeleteTextures(TesselationTextureCount, TesselationTextureName);
                         glDeleteVertexArrays(1, &VertexArrayName);
                         glDeleteBuffers(1, &IndexBufferName);
+                        glDeleteBuffers(1, &FallbackIndexBufferName);
                         glDeleteBuffers(1, &ArrayBufferName);
+                        g_free (FallbackIndices);
                         Surf3d::checkError("make_plane::~delete");
                 }
         };
@@ -308,6 +411,13 @@ public:
                 glBufferData(GL_ELEMENT_ARRAY_BUFFER, IndicesObjectSize, indices, GL_STATIC_DRAW);
                 glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
 
+                if (FallbackIndicesCount > 0){
+                        glGenBuffers(1, &FallbackIndexBufferName);
+                        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, FallbackIndexBufferName);
+                        glBufferData(GL_ELEMENT_ARRAY_BUFFER, FallbackIndicesObjectSize, FallbackIndices, GL_STATIC_DRAW);
+                        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+                }
+
                 return Validated && Surf3d::checkError("make_plane:: init_buffer");
         };
 
@@ -319,7 +429,6 @@ public:
         };
         
         gboolean init_vao (){
-                g_message ("base_plane init_vao");
                 Surf3d::checkError("make_plane::init_vao");
 		if (!Validated) return false;
 
@@ -334,7 +443,6 @@ public:
                 glBindBuffer(GL_ARRAY_BUFFER, 0);
                 glBindVertexArray(0);
 
-                g_message ("base_plane init_vao end");
 
                 return Validated && Surf3d::checkError("make_plane::init_vao");
         };
@@ -351,6 +459,10 @@ public:
                         TesselationTextureCount = 2;
                 
                 glGenTextures (TesselationTextureCount, TesselationTextureName);
+
+                glUseProgram (SimpleSurface_ProgramName);
+                glUniform1i (glGetUniformLocation (SimpleSurface_ProgramName, "Surf3D_Z_Data"), 0);
+                glUseProgram (Tesselation_ProgramName);
 
                 // sampler2D Surf3D_Z-Data vec4[][]
                 glActiveTexture (GL_TEXTURE0);
@@ -375,6 +487,8 @@ public:
                 glGenerateMipmap (GL_TEXTURE_1D);
                 glUniform1i (glGetUniformLocation (Tesselation_ProgramName, "GXSM_Palette"), 1);
 
+                // Keep sampler types on distinct texture units for single-layer surfaces too.
+                glUniform1i (glGetUniformLocation (Tesselation_ProgramName, "Volume3D_Z_Data"), 2);
                 if (numv > 1){
                         // sampler3D Volume3D_Z-Data vec4[][]
                         glActiveTexture (GL_TEXTURE2);
@@ -392,10 +506,15 @@ public:
                         glTexParameteri (GL_TEXTURE_3D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
                         glTexParameteri (GL_TEXTURE_3D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
                         glGenerateMipmap (GL_TEXTURE_3D);
-                        glUniform1i (glGetUniformLocation (Tesselation_ProgramName, "Volume3D_Z_Data"), 2);
                 }
                 // unbind
+                glActiveTexture (GL_TEXTURE0);
                 glBindTexture (GL_TEXTURE_2D, 0);
+                glActiveTexture (GL_TEXTURE1);
+                glBindTexture (GL_TEXTURE_1D, 0);
+                glActiveTexture (GL_TEXTURE2);
+                if (numv <= 1)
+                        glBindTexture (GL_TEXTURE_3D, 0);
 
                 return Validated && Surf3d::checkError("make_plane::init_textures");
         };
@@ -403,7 +522,10 @@ public:
         gboolean update_displacement_data (glm::vec4 *displacement_data, GLint line, GLsizei num_lines=1) { 
 		if (!Validated) return false;
 
-                glTextureSubImage2D (TesselationTextureName[0], 0, 0, line, numx, num_lines, GL_RGBA, GL_FLOAT, &displacement_data[line*numx]);
+                // classic bind + glTexSubImage (glTextureSubImage* is GL 4.5 DSA, we only require GL 4.0)
+                glActiveTexture (GL_TEXTURE0);
+                glBindTexture (GL_TEXTURE_2D, TesselationTextureName[0]);
+                glTexSubImage2D (GL_TEXTURE_2D, 0, 0, line, numx, num_lines, GL_RGBA, GL_FLOAT, &displacement_data[line*numx]);
 
 		return Surf3d::checkError("make_plane::update_textures displacement");
         };
@@ -412,8 +534,12 @@ public:
         gboolean update_volume_data (glm::vec4 *displacement_data, GLint line, GLint v, GLsizei num_lines=1) { 
 		if (!Validated) return false;
 
-                if (numv > 1 && v < numv)
-                        glTextureSubImage3D (TesselationTextureName[2], 0,  0, line, v, numx, num_lines, 1, GL_RGBA, GL_FLOAT, &displacement_data[line*numx + numx*numy*v]);
+                if (numv > 1 && v < numv){
+                        glActiveTexture (GL_TEXTURE2);
+                        glBindTexture (GL_TEXTURE_3D, TesselationTextureName[2]);
+                        glTexSubImage3D (GL_TEXTURE_3D, 0,  0, line, v, numx, num_lines, 1, GL_RGBA, GL_FLOAT, &displacement_data[line*numx + numx*numy*v]);
+                        glActiveTexture (GL_TEXTURE0);
+                }
                 
 		return Surf3d::checkError("make_plane::update_textures volume");
         };
@@ -422,13 +548,58 @@ public:
         gboolean update_palette_lookup (glm::vec4 *palette_data, GLsizei num_pal_entries=GXSM_GPU_PALETTE_ENTRIES) { 
 		if (!Validated) return false;
 
-                glTextureSubImage1D (TesselationTextureName[1], 0, 0, num_pal_entries, GL_RGBA, GL_FLOAT, &palette_data[0]);
+                glActiveTexture (GL_TEXTURE1);
+                glBindTexture (GL_TEXTURE_1D, TesselationTextureName[1]);
+                glTexSubImage1D (GL_TEXTURE_1D, 0, 0, num_pal_entries, GL_RGBA, GL_FLOAT, &palette_data[0]);
+                glActiveTexture (GL_TEXTURE0);
 
 		return Surf3d::checkError("make_plane::update_texture palette");
         };
         
-        gboolean draw (){
+        // bind 3D volume data (unit 2) and palette (unit 1) for the ray casting program
+        bool bind_volume_textures (){
+                if (!Validated || numv <= 1 || TesselationTextureCount < 3)
+                        return false;
+                glActiveTexture (GL_TEXTURE1);
+                glBindTexture (GL_TEXTURE_1D, TesselationTextureName[1]);
+                glActiveTexture (GL_TEXTURE2);
+                glBindTexture (GL_TEXTURE_3D, TesselationTextureName[2]);
+                glActiveTexture (GL_TEXTURE0);
+                return true;
+        };
+
+        gboolean draw (bool force_fallback=false){
 		if (!Validated) return false;
+
+                if (!Tesselation_ProgramName || !SimpleSurface_ProgramName)
+                        return false;
+
+                if (force_fallback) {
+                        glUseProgram (SimpleSurface_ProgramName);
+                        glActiveTexture (GL_TEXTURE0);
+                        glBindTexture (GL_TEXTURE_2D, TesselationTextureName[0]);
+                        glBindVertexArray (VertexArrayName);
+                        glEnableVertexAttribArray (semantic::attr::POSITION);
+                        glBindBuffer (GL_ARRAY_BUFFER, ArrayBufferName);
+                        glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, FallbackIndexBufferName);
+                        GLint simple_linked = GL_FALSE;
+                        glGetProgramiv (SimpleSurface_ProgramName, GL_LINK_STATUS, &simple_linked);
+                        if (simple_linked != GL_TRUE) {
+                                g_warning ("SimpleSurface shader program %u is not linked", SimpleSurface_ProgramName);
+                                return false;
+                        }
+                        glDrawElements (GL_TRIANGLES, FallbackIndicesCount, GL_UNSIGNED_INT, 0);
+                        Surf3d::checkError ("make_plane::draw forced fallback");
+                        glBindBuffer (GL_ARRAY_BUFFER, 0);
+                        glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, 0);
+                        glBindVertexArray (0);
+                        return true;
+                }
+
+                glUseProgram (Tesselation_ProgramName);
+                Surf3d::checkError("make_plane::draw useprogram");
+                apply_shader_modes (); // mode selectors, must follow glUseProgram
+                Surf3d::checkError("make_plane::draw shader modes");
                 
                 glBindVertexArray (VertexArrayName);
                 glEnableVertexAttribArray (semantic::attr::POSITION);
@@ -438,15 +609,29 @@ public:
                 glPatchParameteri (GL_PATCH_VERTICES, 4);
                 Surf3d::checkError("make_plane::draw bindbuff");
 
+                glActiveTexture (GL_TEXTURE0);
                 glBindTexture (GL_TEXTURE_2D, TesselationTextureName[0]);
+                glActiveTexture (GL_TEXTURE1);
                 glBindTexture (GL_TEXTURE_1D, TesselationTextureName[1]);
                 Surf3d::checkError("make_plane::draw tex0,1");
-                if (numv>1)
+                if (numv>1) {
+                        glActiveTexture (GL_TEXTURE2);
                         glBindTexture(GL_TEXTURE_3D, TesselationTextureName[2]);
+                }
                 Surf3d::checkError("make_plane::draw tex2");
-                
+
                 glDrawElements (GL_PATCHES, IndicesCount, GL_UNSIGNED_INT, 0);
 
+#if 1
+                GLenum errorCode = printOpenGLErrors(__FUNCTION__, __LINE__);
+                if (errorCode != GL_NO_ERROR && FallbackIndexBufferName && FallbackIndicesCount > 0 && SimpleSurface_ProgramName){
+                        g_warning ("GL-ERROR 0x%x with tessellation shader. Using fallback SimpleSurface shader.", errorCode);
+                        glUseProgram (SimpleSurface_ProgramName);
+                        Surf3d::checkError("make_plane::draw fallback useprogram");
+                        glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, FallbackIndexBufferName);
+                        glDrawElements (GL_TRIANGLES, FallbackIndicesCount, GL_UNSIGNED_INT, 0);
+                }
+#endif
                 glBindBuffer (GL_ELEMENT_ARRAY_BUFFER, 0);
                 glBindBuffer (GL_ARRAY_BUFFER, 0);
                 glBindVertexArray (0);
@@ -456,14 +641,17 @@ public:
         
         // make plane
         void make_plane_vbo (double aspect=1.0, double oversize = 1.0){
+                if (BaseGridW < 2)
+                        BaseGridW = 128;
+
                 // Surface Object Vertices
                 BaseGridH = (GLuint)round((double)BaseGridW * aspect);
+                if (BaseGridH < 2)
+                        BaseGridH = 2;
                 
-                g_message ("make_plane");
                 VertexCount =  BaseGridW*BaseGridH;
                 VertexObjectSize = VertexCount * sizeof(glm::vec2);
                
-                g_message ("mkplane w=%d h=%d  nvertices=%d", BaseGridW, BaseGridH, VertexCount);
                 if (!vertex)
                         vertex = g_new (glm::vec2, VertexCount);
                 double s_factor = 1.0/(BaseGridW-1);
@@ -480,7 +668,6 @@ public:
                                 //g_message ("mkplane vtx -- x=%d y=TEX z=%d  [%d]",x,y, offset);
                         }
                 }
-                g_message ("mkplane -- Vertex Count=%d", offset);
 
                 if (!indices){
                         // Patch Indices
@@ -504,7 +691,30 @@ public:
                                         indices[ii++].indices.x = p4;
                                 }
                         }
-                        g_message ("mkplane -- Indices Count=%d of %d", ii, IndicesCount);
+                }
+
+                if (!FallbackIndices){
+                        FallbackIndicesCount = (((BaseGridW-1)*(BaseGridH-1))*6);
+                        FallbackIndicesObjectSize = FallbackIndicesCount * sizeof(GLuint);
+                        FallbackIndices = g_new (GLuint, FallbackIndicesCount);
+
+                        int ii=0;
+                        int i_width = BaseGridW-1;
+                        int i_height = BaseGridH-1;
+                        for (int y=0; y<i_height; ++y){
+                                for (int x=0; x<i_width; ++x){
+                                        int p1 = x+y*BaseGridW;
+                                        int p2 = p1+BaseGridW;
+                                        int p4 = p1+1;
+                                        int p3 = p2+1;
+                                        FallbackIndices[ii++] = p1;
+                                        FallbackIndices[ii++] = p4;
+                                        FallbackIndices[ii++] = p2;
+                                        FallbackIndices[ii++] = p2;
+                                        FallbackIndices[ii++] = p4;
+                                        FallbackIndices[ii++] = p3;
+                                }
+                        }
                 }
         };
 
@@ -517,12 +727,16 @@ private:
         GLuint BaseGridH;
 	GLuint ArrayBufferName;
 	GLuint IndexBufferName;
+	GLuint FallbackIndexBufferName;
 	GLuint VertexArrayName;
 	GLsizei VertexCount;
 	GLsizei IndicesCount;
+	GLsizei FallbackIndicesCount;
 	GLsizeiptr VertexObjectSize;
 	GLsizeiptr IndicesObjectSize;
+	GLsizeiptr FallbackIndicesObjectSize;
         GLsizei TesselationTextureCount;
+	GLuint *FallbackIndices;
 	GLuint TesselationTextureName[3];
 };
 
@@ -533,7 +747,6 @@ public:
                 ArrayBufferName = 0;
                 VertexArrayName = 0;
 
-                g_message ("text_plane:: init object");
 
                 if (Validated && FT_Init_FreeType(&ft)) {
                         g_warning ("Could not init freetype library. -- No GL text rendering.");
@@ -558,7 +771,6 @@ public:
                 }
                 
                 Surf3d::checkError("text_plane::init");
-                g_message ("text_plane:: init object completed");
         };
         ~text_plane (){
 		if (Validated){
@@ -590,7 +802,6 @@ public:
                 return Validated && Surf3d::checkError("text_plane:: init_buffer completed");
         };
         gboolean init_vao (){
-                g_message ("base_plane init_vao");
                 Surf3d::checkError("make_plane::init_vao");
 		if (!Validated) return false;
 
@@ -606,6 +817,9 @@ public:
 
                 return Validated && Surf3d::checkError("make_plane::init_vao");
         };
+        // Labels are flat text in model space. They are re-oriented every frame (mirror and/or 180 deg
+        // turn within their own plane, keeping the footprint) so they always read left-to-right and
+        // unmirrored on screen, from whatever side the label plane is seen.
         gboolean draw (const char *text, glm::vec3 pos, glm::vec3 ex, glm::vec3 ey, glm::vec4 color=glm::vec4(1.0,0.1,0.5,0.7)) {
  		if (!Validated) return false;
 
@@ -624,7 +838,15 @@ public:
 
                 glUniform4fv (glGetUniformLocation (S3D_ProgramName, "textColor"), 1, &color.x);
 
+                // Glyph texture lives on its own unit 3. The active unit is left at whatever the
+                // surface/volume draw used last, so select it explicitly -- otherwise glyphs get
+                // uploaded to another unit and the shader samples a foreign texture (=> boxes).
+                glActiveTexture (GL_TEXTURE3);
                 glBindTexture (GL_TEXTURE_2D, TextTextureName);
+                glUniform1i (glGetUniformLocation (S3D_ProgramName, "textTexture"), 3);
+                GLint unpack_alignment = 4;
+                glGetIntegerv (GL_UNPACK_ALIGNMENT, &unpack_alignment);
+                glPixelStorei (GL_UNPACK_ALIGNMENT, 1); // FreeType rows are byte packed
 
                 glBindVertexArray(VertexArrayName);
                 glBindBuffer (GL_ARRAY_BUFFER, ArrayBufferName);
@@ -653,6 +875,36 @@ public:
                         return false;
                 }
 
+                {
+                        GLfloat adv = 0.;
+                        for (int i = 0; i < utf32_length; i++)
+                                if (!FT_Load_Glyph (face, FT_Get_Char_Index (face, utf32_str[i]), FT_LOAD_DEFAULT))
+                                        adv += (GLfloat)(g->advance.x/64);
+                        GLfloat asc = (GLfloat)(face->size->metrics.ascender/64);
+                        if (adv < 1.) adv = 1.;
+
+                        // screen (NDC) projections of label origin, writing direction and up direction
+                        const glm::mat4 &MVP = Block_ModelViewMat.ModelViewProjection;
+                        glm::vec4 c0 = MVP * glm::vec4 (pos, 1.f);
+                        glm::vec4 c1 = MVP * glm::vec4 (pos + adv*ex, 1.f);
+                        glm::vec4 c2 = MVP * glm::vec4 (pos + asc*ey, 1.f);
+                        if (c0.w > 1e-6f && c1.w > 1e-6f && c2.w > 1e-6f){ // in front of the camera
+                                glm::vec2 p0 = glm::vec2 (c0) / c0.w;
+                                glm::vec2 a  = glm::vec2 (c1) / c1.w - p0; // writing direction on screen
+                                glm::vec2 b  = glm::vec2 (c2) / c2.w - p0; // glyph up on screen
+                                if (a.x*b.y - a.y*b.x < 0.f){ // seen from the back: mirror along writing direction
+                                        pos += adv*ex;
+                                        ex = -ex;
+                                        a = -a;
+                                }
+                                if (a.x < -0.25f*glm::length (a)){ // runs right-to-left: turn by 180 deg
+                                        pos += adv*ex + asc*ey;
+                                        ex = -ex;
+                                        ey = -ey;
+                                }
+                        }
+                }
+
                 for (int i = 0; i < utf32_length; i++) {
                         FT_UInt glyph_index = FT_Get_Char_Index(face, utf32_str[i]);
                         if (FT_Load_Glyph(face, glyph_index, FT_LOAD_RENDER)){
@@ -663,7 +915,7 @@ public:
                         glTexImage2D (
                                       GL_TEXTURE_2D,
                                       0,
-                                      GL_RED,
+                                      GL_R8,
                                       g->bitmap.width,
                                       g->bitmap.rows,
                                       0,
@@ -698,6 +950,8 @@ public:
                 glBindBuffer (GL_ARRAY_BUFFER, 0);
                 glBindVertexArray(0);
                 glBindTexture(GL_TEXTURE_2D, 0);
+                glActiveTexture (GL_TEXTURE0);
+                glPixelStorei (GL_UNPACK_ALIGNMENT, unpack_alignment);
 
                 glDisable (GL_BLEND);
                 
@@ -729,14 +983,12 @@ public:
 	               na = 10000;
 	        LatticeCount = na;
                 
-                g_message ("icosahedron:: init object count=%d", na);
 
                 Validated = init_vao ();
                 Validated = init_buffer ();
                 Validated = init_texture ();
 
                 Surf3d::checkError("icosahedron::init");
-                g_message ("icosahedron:: init object completed");
         };
         ~icosahedron (){
                 g_free (indices);
@@ -866,7 +1118,6 @@ public:
                 return Validated && Surf3d::checkError("text_plane:: init_buffer completed");
         };
         gboolean init_vao (){
-                g_message ("icosahedron init_vao");
                 Surf3d::checkError("icosahedron::init_vao");
 		if (!Validated) return false;
 
@@ -880,7 +1131,6 @@ public:
         gboolean draw (glm::vec4 pos, glm::vec4 scale, glm::vec4 color[4], gfloat tesslevel=2.) {
  		if (!Validated) return false;
 
-                g_message ("icosahedron draw");
 
                 glUseProgram (IcoTess_ProgramName);
 
@@ -929,6 +1179,9 @@ public:
         gl_400_3D_visualization (GtkGLArea *area, Surf3d *surf){
                 Validated = true;
                 glarea = area;
+                released = false;
+                if (glarea) // auto NULL if the widget gets destroyed before us
+                        g_object_add_weak_pointer (G_OBJECT (glarea), (gpointer*)&glarea);
                 s = surf;
                 Major=4;
                 Minor=0;
@@ -942,31 +1195,69 @@ public:
 
                 double aspect = (s->get_scan ())->data.s.ry / (s->get_scan ())->data.s.rx;
 
-                TranslationOrigin  = glm::vec2(0, 0*aspect);
+                (void)aspect;
+                TranslationOrigin  = glm::vec3(0.0f);
               	TranslationCurrent = TranslationOrigin;
-                Translation3axis = glm::vec3(0.0f,0.0f,0.0f);
 
                 DistanceOrigin  = glm::vec3(-60., 0., 0.);
               	DistanceCurrent = DistanceOrigin;
 
 
-                RotationOrigin = glm::vec2(0.75,0);
+                RotationOrigin = glm::vec3(0.75f, 0.0f, 0.0f);
                 RotationCurrent = RotationOrigin;
-                Rotation3axis = glm::vec3(0.0f,0.0f,0.0f);
 
                 WindowSize  = glm::ivec2(500, 500);
                 surface_plane = NULL;
                 text_vao = NULL;
                 ico_vao = NULL;
+                volume_vao = 0;
+                force_fallback = false;
+                fit_pending = false;
         };
         ~gl_400_3D_visualization(){
-                //end(); // too late, glarea reference is gone! 
-                if (surface_plane)
-                        delete surface_plane;
-                if (text_vao)
+                release ();
+                if (glarea)
+                        g_object_remove_weak_pointer (G_OBJECT (glarea), (gpointer*)&glarea);
+        };
+
+        // Make our own GL context current. GL objects are shared with GTK's renderer context
+        // (GTK4 draws all widgets via GL), so any GL call -- in particular glDelete*() and
+        // texture uploads -- issued while another context is current hits GTK's objects
+        // and corrupts other windows (magenta/cyan blocks, garbled glyphs).
+        bool make_current () {
+                if (!glarea || !gtk_widget_get_realized (GTK_WIDGET (glarea)))
+                        return false;
+                gtk_gl_area_make_current (glarea);
+                return gtk_gl_area_get_error (glarea) == NULL;
+        };
+
+        // Free all GL resources with our context current. Call from "unrealize" (GTK docs) or
+        // before destruction. If the context is gone already, leak instead of deleting into
+        // a foreign context.
+        void release () {
+                if (released)
+                        return;
+                released = true;
+                if (!make_current ()){
+                        surface_plane = NULL; // intentionally leaked, see above
+                        text_vao = NULL;
+                        ico_vao = NULL;
+                        volume_vao = 0;
+                        return;
+                }
+                if (volume_vao){
+                        glDeleteVertexArrays (1, &volume_vao);
+                        volume_vao = 0;
+                }
+                end ();
+                if (text_vao){
                         delete text_vao;
-                if (ico_vao)
+                        text_vao = NULL;
+                }
+                if (ico_vao){
                         delete ico_vao;
+                        ico_vao = NULL;
+                }
         };
 
 private:
@@ -990,29 +1281,175 @@ private:
                 }
                 return glm::vec3(0,0,0);
         };
-#if 0
+        // Translation (GLv trans[0..2] = surface X, Y, Z) as GL model space offset.
+        // GL axes: X = surface X, Y = surface normal (height), Z = surface Y.
         glm::vec3 modelPosition() const {
-                return glm::vec3(-this->TranslationCurrent.x, 0.0, -this->TranslationCurrent.y);
+                return glm::vec3(-this->TranslationCurrent.x, -this->TranslationCurrent.z, -this->TranslationCurrent.y);
         };
-#endif
+
+        // Model rotation from the stored angles (radians):
+        //   R = Rot_X(-rot.y) * Rot_Z(rot.x) * Rot_Y(rot.z)    [GL Y = surface normal]
+        static glm::mat4 rotationMatrix (const glm::vec3 &r) {
+                return glm::eulerAngleXZY (-r.y, r.x, r.z);
+        };
+        static glm::vec3 rotationAngles (const glm::mat4 &R) {
+                float t1, t2, t3;
+                glm::extractEulerAngleXZY (R, t1, t2, t3);
+                return glm::vec3 (t2, -t1, t3);
+        };
+
         glm::mat4 modelView() const {
-                // rotate model 1st around it's origin
-                glm::mat4 ModelRotateX = glm::rotate(glm::mat4(1.0f), -this->RotationCurrent.y, glm::vec3(1.f, 0.f, 0.f)); // X
-                glm::mat4 ModelRotateY = glm::rotate(ModelRotateX, this->RotationCurrent.x, glm::vec3(0.f, 0.f, 1.f)); // GL Z is Screen depth = surface Y
-                glm::mat4 ModelRotateZ = glm::rotate(ModelRotateY, this->Rotation3axis.z, glm::vec3(0.f, 1.f, 0.f)); // GL Y is Screen Y = surface Z (I hate it)
-                return ModelRotateZ;
-                // then translate
-                //glm::mat4 ModelTranslate = glm::translate(ModelRotateZ,  modelPosition());
-                // final ModelView
-                //return ModelTranslate;
+                // rotate model around the pivot (= world origin), then translate model so the pivot is the selected model point
+                return glm::translate (rotationMatrix (this->RotationCurrent), modelPosition());
+        };
+
+        // Camera position and look-at target in world space, as used for rendering.
+        void viewFrame (glm::vec3 &camera, glm::vec3 &target) const {
+                target = lookAtPosition ();
+                camera = cameraPosition ();
+                if (s->GLv_data.vertex_source[0] == 'V'){ // auto override x,y to align view planes for Volume Projection
+                        camera.x = 0.;
+                        camera.y = 0.;
+                }
+        };
+
+        // Screen aligned unit vectors in world space (right, up) and view direction (fwd).
+        void viewBasis (glm::vec3 &right, glm::vec3 &up, glm::vec3 &fwd, float &distance) const {
+                glm::vec3 cam, tgt;
+                viewFrame (cam, tgt);
+                glm::vec3 d = tgt - cam;
+                distance = glm::length (d);
+                fwd = distance > 1e-9f ? d/distance : glm::vec3 (1.f, 0.f, 0.f);
+                glm::vec3 r = glm::cross (fwd, glm::vec3 (0.f, 1.f, 0.f)); // same up vector as glm::lookAt in render()
+                right = glm::length (r) > 1e-6f ? glm::normalize (r) : glm::vec3 (0.f, 0.f, 1.f);
+                up = glm::cross (right, fwd);
+        };
+
+        // Ortho projection has no perspective zoom: scale its extent with the camera distance instead.
+        float orthoScale () const {
+                float d = glm::length (DistanceCurrent);
+                return d > 1e-6f ? d / 1.8f : 1.0f; // 1.8 ~ default camera distance
+        };
+
+        // world units per screen pixel at the look-at distance
+        float worldPerPixel () const {
+                glm::vec3 r, u, f; float dist;
+                viewBasis (r, u, f, dist);
+                const float h = WindowSize.y > 1 ? WindowSize.y : 500.0f;
+                const float w = WindowSize.x > 1 ? WindowSize.x : 500.0f;
+                if (s->GLv_data.Ortho)
+                        return 2.0f*0.02f*s->GLv_data.fov*orthoScale () / w;
+                return 2.0f*dist*tanf (glm::radians (s->GLv_data.fov)*0.5f) / h;
+        };
+
+        // GL height extent of the full data Z range (as used by render())
+        GLfloat glHeightScale () const {
+                if (s->GLv_data.height_scale_mode[0] == 'A')
+                        return s->GLv_data.hskl
+                                * (s->get_scan ())->mem2d->data->zrange
+                                * (s->get_scan ())->data.s.dz
+                                / (s->get_scan ())->data.s.rx;
+                return s->GLv_data.hskl;
+        };
+
+        static double nice_125 (double v){ // round to 1, 2, 5 x 10^n
+                if (!(v > 0.)) return v;
+                double e = pow (10., floor (log10 (v)));
+                double m = v/e;
+                return e * (m < 1.5 ? 1. : m < 3.5 ? 2. : m < 7.5 ? 5. : 10.);
+        };
+
+        // Fit the model into the view: auto Z (Hskl), 3/4 front view, camera distance to fit
+        void auto_fit (){
+                Scan *sc = s->get_scan ();
+                const double rx = sc->data.s.rx;
+                const double ry = sc->data.s.ry;
+                const double zr = sc->mem2d->data->zrange * sc->data.s.dz; // full Z range in world units
+                const float  a  = rx > 0. ? (float)(ry/rx) : 1.0f;        // model Z extent (surface Y)
+
+                // 1) auto Z (conservative): full Z range rises to ~20% of the scan width,
+                //    but never flatten real relief (Hskl >= 1) and stay within the Hskl slider range
+                const double relief = 0.2;
+                const bool raycast = s->GLv_data.vertex_source[0] == 'R';
+                if (raycast)
+                        s->GLv_data.hskl = 1.0; // selected layer range as tall as the scan is wide: cube
+                else if (s->GLv_data.height_scale_mode[0] == 'A'){
+                        if (zr > 0. && rx > 0.)
+                                s->GLv_data.hskl = glm::clamp (nice_125 (relief * rx / zr), 1.0, 20.0);
+                } else
+                        s->GLv_data.hskl = relief;
+                const float hs = glHeightScale ();
+
+                // 2) camera along default direction, look at model center
+                strcpy (s->GLv_data.look_at, "Center");
+                glm::vec3 dir = glm::normalize (glm::vec3 (0.f, -1.5f, -1.0f)); // = default camera (Shift,Distance,Elevation)=(0,1.5,1)
+                DistanceOrigin = DistanceCurrent = 1.8f*dir;
+                TranslationOrigin = TranslationCurrent = glm::vec3 (0.f);
+
+                // 3) 3/4 view from front: elevation 35 deg, turned by 25 deg about the surface normal
+                glm::vec3 right, up, fwd; float dist;
+                viewBasis (right, up, fwd, dist);
+                const float el = glm::radians (35.f);
+                const float az = glm::radians (-25.f);
+                glm::vec3 n = sinf (el)*(-fwd) + cosf (el)*up;      // surface normal (model +Y) in world
+                glm::vec3 f = cosf (el)*(-fwd) - sinf (el)*up;      // model front (-Z) toward viewer
+                glm::vec3 mz = -f;
+                glm::vec3 mx = glm::cross (n, mz);
+                glm::mat4 B (glm::vec4 (mx, 0.f), glm::vec4 (n, 0.f), glm::vec4 (mz, 0.f), glm::vec4 (0.f, 0.f, 0.f, 1.f));
+                glm::mat4 R = glm::rotate (glm::mat4 (1.f), az, n) * B;
+                RotationOrigin = RotationCurrent = rotationAngles (R);
+                R = rotationMatrix (RotationCurrent); // exactly what will be rendered
+
+                // 4) distance: all bounding box corners inside the frustum (10% margin)
+                const float margin = 1.1f;
+                const float off = s->GLv_data.slice_offset;
+                const float W = WindowSize.x > 1 ? WindowSize.x : 500.f;
+                const float H = WindowSize.y > 1 ? WindowSize.y : 500.f;
+                const float aspect = W/H;
+                const float ty = tanf (glm::radians (s->GLv_data.fov)*0.5f);
+                const float tx = ty*aspect;
+                float d_need = 0.f, ext_x = 0.f, ext_y = 0.f, z_max = 0.f;
+                glm::vec3 vlo, vhi, vhalf; glm::vec2 vlayer;
+                if (raycast)
+                        volumeBox (vlo, vhi, vhalf, vlayer);
+                for (int i=0; i<8; ++i){
+                        glm::vec3 c ((i&1 ? 0.5f : -0.5f),
+                                     (i&2 ? 0.5f*hs : -0.5f*hs) + off,
+                                     (i&4 ? 0.5f*a  : -0.5f*a));
+                        if (raycast)
+                                c = glm::vec3 (i&1 ? vhi.x : vlo.x, i&2 ? vhi.y : vlo.y, i&4 ? vhi.z : vlo.z);
+                        glm::vec3 w = glm::vec3 (glm::translate (R, modelPosition ()) * glm::vec4 (c, 1.f));
+                        // NOTE: std::fabs, not fabsf -- fabsf(glm::dot(..)) evaluated to 0 in a standalone glm/gcc test
+                        float xc = margin*std::fabs (glm::dot (w, right));
+                        float yc = margin*std::fabs (glm::dot (w, up));
+                        float zc = glm::dot (w, -fwd); // toward camera
+                        if (ty > 1e-6f)
+                                d_need = fmaxf (d_need, fmaxf (zc + xc/tx, zc + yc/ty));
+                        ext_x = fmaxf (ext_x, xc);
+                        ext_y = fmaxf (ext_y, yc);
+                        z_max = fmaxf (z_max, zc);
+                }
+                if (s->GLv_data.Ortho){
+                        // ortho half extents: 0.02*fov*S (x) and 0.02*fov*S/aspect (y), S = |D|/1.8
+                        float k = 0.02f*s->GLv_data.fov;
+                        float S = k > 0.f ? fmaxf (ext_x/k, ext_y*aspect/k) : 1.f;
+                        d_need = fmaxf (1.8f*S, z_max + 0.1f);
+                }
+                if (d_need > 1e-3f)
+                        DistanceOrigin = DistanceCurrent = d_need*dir;
+
+                // write back to settings/dialog
+                get_rotation (s->GLv_data.rot);
+                get_translation (s->GLv_data.trans);
+                get_camera (s->GLv_data.camera);
+                s->UpdateGLv_control ();
         };
 
 	bool initProgram() {
 
                 // load and init shader program if not yet created -- only once, may shared!
-#if 0
+#if 1
                 if (Validated && ProgramName_RefCount > 0){
-                        g_message ("Shader Program is already initiated.");
                         ++ProgramName_RefCount;
                         return Validated;
                 }
@@ -1025,17 +1462,16 @@ private:
                         GLuint VertexShader     = Compiler.create (GL_VERTEX_SHADER, getDataDirectory() + TESSELATION_VERTEX_SHADER, CMD_ARGS_FOR_SHADERS);
                         GLuint ControlShader    = Compiler.create (GL_TESS_CONTROL_SHADER, getDataDirectory() + TESSELATION_CONTROL_SHADER, CMD_ARGS_FOR_SHADERS);
                         GLuint EvaluationShader = Compiler.create (GL_TESS_EVALUATION_SHADER, getDataDirectory() + TESSELATION_EVALUATION_SHADER, CMD_ARGS_FOR_SHADERS);
-                        GLuint GeometryShader   = Compiler.create (GL_GEOMETRY_SHADER, getDataDirectory() + TESSELATION_GEOMETRY_SHADER, CMD_ARGS_FOR_SHADERS);
+                        // no geometry stage: it was a pure pass-through (saves a pipeline stage, notably on Intel)
                         GLuint FragmentShader   = Compiler.create (GL_FRAGMENT_SHADER, getDataDirectory() + TESSELATION_FRAGMENT_SHADER, CMD_ARGS_FOR_SHADERS);
 
-                        if (!VertexShader || !ControlShader || !EvaluationShader || !GeometryShader || !FragmentShader)
+                        if (!VertexShader || !ControlShader || !EvaluationShader || !FragmentShader)
                                 Validated = false;
                         else {
                                 Tesselation_ProgramName = glCreateProgram ();
                                 glAttachShader (Tesselation_ProgramName, VertexShader);
                                 glAttachShader (Tesselation_ProgramName, ControlShader);
                                 glAttachShader (Tesselation_ProgramName, EvaluationShader);
-                                glAttachShader (Tesselation_ProgramName, GeometryShader);
                                 glAttachShader (Tesselation_ProgramName, FragmentShader);
                                 glLinkProgram (Tesselation_ProgramName);
                                 ++ProgramName_RefCount;
@@ -1061,6 +1497,57 @@ private:
                         
 			Validated = Validated && Compiler.check();
 			Validated = Validated && Compiler.check_program(S3D_ProgramName);
+		}
+
+		if (Validated){
+                        compiler Compiler;
+                        GLuint VertexShader     = Compiler.create (GL_VERTEX_SHADER, getDataDirectory() + SIMPLE_SURFACE_VERTEX_SHADER, CMD_ARGS_FOR_SHADERS);
+                        GLuint FragmentShader   = Compiler.create (GL_FRAGMENT_SHADER, getDataDirectory() + SIMPLE_SURFACE_FRAGMENT_SHADER, CMD_ARGS_FOR_SHADERS);
+
+                        if (!VertexShader || !FragmentShader)
+                                Validated = false;
+                        else {
+                                SimpleSurface_ProgramName = glCreateProgram ();
+                                glAttachShader (SimpleSurface_ProgramName, VertexShader);
+                                glAttachShader (SimpleSurface_ProgramName, FragmentShader);
+                                glLinkProgram (SimpleSurface_ProgramName);
+                        }
+
+			Validated = Validated && Compiler.check();
+			Validated = Validated && Compiler.check_program(SimpleSurface_ProgramName);
+		}
+
+		if (Validated){
+                        compiler Compiler;
+                        GLuint VertexShader     = Compiler.create (GL_VERTEX_SHADER, getDataDirectory() + VOLUME_VERTEX_SHADER, CMD_ARGS_FOR_SHADERS);
+                        GLuint FragmentShader   = Compiler.create (GL_FRAGMENT_SHADER, getDataDirectory() + VOLUME_FRAGMENT_SHADER, CMD_ARGS_FOR_SHADERS);
+
+                        if (!VertexShader || !FragmentShader)
+                                Validated = false;
+                        else {
+                                Volume_ProgramName = glCreateProgram ();
+                                glAttachShader (Volume_ProgramName, VertexShader);
+                                glAttachShader (Volume_ProgramName, FragmentShader);
+                                glLinkProgram (Volume_ProgramName);
+                        }
+
+			Validated = Validated && Compiler.check();
+			Validated = Validated && Compiler.check_program(Volume_ProgramName);
+
+                        if (Validated){
+                                Loc_vol_invMVP  = glGetUniformLocation (Volume_ProgramName, "InvModelViewProjection");
+                                Loc_vol_half    = glGetUniformLocation (Volume_ProgramName, "VolumeHalf");
+                                Loc_vol_lo      = glGetUniformLocation (Volume_ProgramName, "VolumeLo");
+                                Loc_vol_hi      = glGetUniformLocation (Volume_ProgramName, "VolumeHi");
+                                Loc_vol_layer   = glGetUniformLocation (Volume_ProgramName, "VolumeLayer");
+                                Loc_vol_mode    = glGetUniformLocation (Volume_ProgramName, "VolumeMode");
+                                Loc_vol_steps   = glGetUniformLocation (Volume_ProgramName, "VolumeSteps");
+                                Loc_vol_density = glGetUniformLocation (Volume_ProgramName, "VolumeDensity");
+                                glUseProgram (Volume_ProgramName);
+                                glUniform1i (glGetUniformLocation (Volume_ProgramName, "GXSM_Palette"), 1);    // texture unit 1
+                                glUniform1i (glGetUniformLocation (Volume_ProgramName, "Volume3D_Z_Data"), 2); // texture unit 2
+                                glUseProgram (0);
+                        }
 		}
 
 		if (Validated){
@@ -1107,41 +1594,20 @@ private:
 
                         Surf3d::checkError("initProgram -- IcoTess_ProgramName: get uniform variable references...");
 
-                        // get shaderFunction references
-                        // Specifies the shader stage from which to query for subroutine uniform index. shadertype must be one of GL_VERTEX_SHADER, GL_TESS_CONTROL_SHADER, GL_TESS_EVALUATION_SHADER, GL_GEOMETRY_SHADER or GL_FRAGMENT_SHADER.
+                        // mode selector uniforms (replacing GLSL subroutines)
+                        Loc_vertexModel = glGetUniformLocation (Tesselation_ProgramName, "vertexModel");
+                        Loc_heightModel = glGetUniformLocation (Tesselation_ProgramName, "heightModel");
+                        Loc_colorModel  = glGetUniformLocation (Tesselation_ProgramName, "colorModel");
+                        Loc_planeModel  = glGetUniformLocation (Tesselation_ProgramName, "planeModel");
+                        Loc_shadeModel  = glGetUniformLocation (Tesselation_ProgramName, "shadeModel");
 
-                        Uniform_vertexFlat        = glGetSubroutineIndex (Tesselation_ProgramName, GL_VERTEX_SHADER, "vertex_height_flat" );
-                        Uniform_vertexDirect      = glGetSubroutineIndex (Tesselation_ProgramName, GL_VERTEX_SHADER, "vertex_height_direct" );
-                        Uniform_vertexViewMode    = glGetSubroutineIndex (Tesselation_ProgramName, GL_VERTEX_SHADER, "vertex_height_z" );
-                        Uniform_vertexY           = glGetSubroutineIndex (Tesselation_ProgramName, GL_VERTEX_SHADER, "vertex_height_y" );
-                        Uniform_vertexXChannel    = glGetSubroutineIndex (Tesselation_ProgramName, GL_VERTEX_SHADER, "vertex_height_x" );
-                        Uniform_vertex_plane_at   = glGetSubroutineIndex (Tesselation_ProgramName, GL_VERTEX_SHADER, "vertex_plane_at" );
+                        Uniform_vertex_setup[0]     = Uniform_vertexDirect;
+                        Uniform_evaluation_setup[0] = Uniform_evaluationVertexDirect;
+                        Uniform_evaluation_setup[1] = Uniform_evaluationColorDirect;
+                        Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_XZplane;
+                        Uniform_fragment_setup[0]   = Uniform_shadeLambertian;
 
-                        Uniform_evaluationVertexFlat      = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "height_flat" );
-                        Uniform_evaluationVertexDirect    = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "height_direct" );
-                        Uniform_evaluationVertexXChannel  = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "height_z" );
-                        Uniform_evaluationVertexY         = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "height_y" );
-                        Uniform_evaluationVertexViewMode  = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "height_x" );
-                        
-                        Uniform_evaluationColorFlat       = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "colorFlat" );
-                        Uniform_evaluationColorDirect     = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "colorDirect" );
-                        Uniform_evaluationColorViewMode   = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "colorViewMode" );
-                        Uniform_evaluationColorXChannel   = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "colorXChannel" );
-                        Uniform_evaluationColorY          = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "colorY" );
-                        Uniform_evaluation_vertex_XZplane = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "eval_vertex_XZ_plane" );
-                        Uniform_evaluation_vertex_XYplane = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "eval_vertex_XY_plane" );
-                        Uniform_evaluation_vertex_ZYplane = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "eval_vertex_ZY_plane" );
-                        Uniform_evaluation_vertex_Mplane = glGetSubroutineIndex (Tesselation_ProgramName, GL_TESS_EVALUATION_SHADER, "eval_vertex_M_plane" );
-
-                        Uniform_shadeTerrain      = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeTerrain" );
-                        Uniform_shadeDebugMode    = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeDebugMode" );
-                        Uniform_shadeLambertian   = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeLambertian" );
-                        Uniform_shadeLambertianXColor  = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeLambertianXColor" );
-                        Uniform_shadeLambertianMaterialColor = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeLambertianMaterialColor" );
-                        Uniform_shadeLambertianMaterialColorFog = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeLambertianMaterialColorFog" );
-                        Uniform_shadeVolume       = glGetSubroutineIndex (Tesselation_ProgramName, GL_FRAGMENT_SHADER, "shadeVolume" );
-
-                        Surf3d::checkError("initProgram -- get uniform subroutine references...");
+                        Surf3d::checkError("initProgram -- get mode selector uniform locations...");
 		}
 
                 if (Validated)
@@ -1172,7 +1638,6 @@ private:
                 GLuint uniformBlockIndexProg = glGetUniformBlockIndex (program, block_name);
                 glUniformBlockBinding (program, uniformBlockIndexProg, block_id);
                 glBindBufferRange(GL_UNIFORM_BUFFER, block_id, Uniform_ubo_list[block_id], 0, block_size);
-                g_message ("UBO[%d] (%s) = %d <=> %d  {%u}", block_id,  block_name, uniformBlockIndexProg, Uniform_ubo_list[block_id], block_size);
         };
 
 	bool initBuffer() {
@@ -1194,15 +1659,27 @@ private:
                 bind_block (S3D_ProgramName, SurfaceGeometry_block, "SurfaceGeometry", sizeof(ubo::uniform_surface_geometry));
                 bind_block (S3D_ProgramName, FragmentShading_block, "FragmentShading", sizeof(ubo::uniform_fragment_shading));
 
+                bind_block (SimpleSurface_ProgramName, ModelViewMat_block, "ModelViewMatrices", sizeof(ubo::uniform_model_view));
+                bind_block (SimpleSurface_ProgramName, SurfaceGeometry_block, "SurfaceGeometry", sizeof(ubo::uniform_surface_geometry));
+                bind_block (SimpleSurface_ProgramName, FragmentShading_block, "FragmentShading", sizeof(ubo::uniform_fragment_shading));
+
                 bind_block (IcoTess_ProgramName, ModelViewMat_block, "ModelViewMatrices", sizeof(ubo::uniform_model_view));
                 bind_block (IcoTess_ProgramName, SurfaceGeometry_block, "SurfaceGeometry", sizeof(ubo::uniform_surface_geometry));
                 bind_block (IcoTess_ProgramName, FragmentShading_block, "FragmentShading", sizeof(ubo::uniform_fragment_shading));
+
+                bind_block (Volume_ProgramName, ModelViewMat_block, "ModelViewMatrices", sizeof(ubo::uniform_model_view));
+                bind_block (Volume_ProgramName, SurfaceGeometry_block, "SurfaceGeometry", sizeof(ubo::uniform_surface_geometry));
+                bind_block (Volume_ProgramName, FragmentShading_block, "FragmentShading", sizeof(ubo::uniform_fragment_shading));
                 
                 // create surface base plane
                 if (numx > 0 && numy > 0 && numv > 0 && Surf3D_Z_Data && Surf3D_Palette){
+                        int plane_grid = (int)s->GLv_data.base_plane_size;
+                        if (plane_grid < 2)
+                                plane_grid = 128;
+
                         surface_plane = new base_plane (numx, numy, numv,
                                                         Surf3D_Z_Data, Surf3D_Palette, s->maxcolors,
-                                                        (int)s->GLv_data.base_plane_size,
+                                                        plane_grid,
                                                         (s->get_scan ())->data.s.ry / (s->get_scan ())->data.s.rx,
                                                         0 // (GLint)s->GLv_data.tex3d_lod
                                                         );
@@ -1235,11 +1712,21 @@ private:
                            message);
         };
 
+        // GL debug output: opt-in only (env GXSM_GL_DEBUG=1), and only if supported
+        // (core in GL 4.3, else GL_KHR_debug) -- synchronous output costs performance.
         bool initDebugOutput()
         {
-                glEnable(GL_DEBUG_OUTPUT_SYNCHRONOUS_ARB);
-                glDebugMessageControlARB(GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, NULL, GL_TRUE);
-                glDebugMessageCallbackARB ((GLDEBUGPROCARB)&GLMessageHandler, NULL);
+                if (!g_getenv ("GXSM_GL_DEBUG"))
+                        return true;
+                if (epoxy_gl_version () < 43 && !epoxy_has_gl_extension ("GL_KHR_debug")){
+                        g_message ("GXSM_GL_DEBUG: GL debug output not supported by this context.");
+                        return true;
+                }
+                glEnable (GL_DEBUG_OUTPUT);
+                glEnable (GL_DEBUG_OUTPUT_SYNCHRONOUS);
+                glDebugMessageControl (GL_DONT_CARE, GL_DONT_CARE, GL_DONT_CARE, 0, NULL, GL_TRUE);
+                glDebugMessageCallback ((GLDEBUGPROC)&GLMessageHandler, NULL);
+                g_message ("GXSM_GL_DEBUG: GL debug output enabled.");
 
                 return Surf3d::checkError("initDebugOutput");
         };
@@ -1274,9 +1761,25 @@ public:
                 /* we need to ensure that the GdkGLContext is set before calling GL API */
                 gtk_gl_area_make_current (glarea);
  
-                glewExperimental = GL_TRUE;
-                glewInit();
-                        
+                // GL entry points are resolved lazily by libepoxy for the current (GLX or EGL) context.
+                if (epoxy_is_desktop_gl () == false){
+                        g_warning ("3D view requires a desktop OpenGL context, got OpenGL ES %d.%d -- 3D view disabled.",
+                                   epoxy_gl_version () / 10, epoxy_gl_version () % 10);
+                        Validated = false;
+                        return false;
+                }
+                {
+                        static bool reported = false;
+                        if (!reported){
+                                g_message ("3D view: OpenGL %s on %s (%s)",
+                                           (const char*)glGetString (GL_VERSION),
+                                           (const char*)glGetString (GL_RENDERER),
+                                           (const char*)glGetString (GL_VENDOR));
+                                reported = true;
+                        }
+                }
+                initDebugOutput ();
+
                 glEnable (GL_DEPTH_TEST);
                 
 		if (version (Major, Minor) >= version (4, 0))
@@ -1301,33 +1804,41 @@ public:
 		if (!Validated) return false;
 
                 /* we need to ensure that the GdkGLContext is set before calling GL API */
-                gtk_gl_area_make_current (glarea);
+                if (!make_current ())
+                        return false;
 
                 if (surface_plane){
                         delete surface_plane;
                         surface_plane = NULL;
                 }
                
-                g_message ("end -- check for Shader Programs unload. %d", ProgramName_RefCount);
 
                 --ProgramName_RefCount;
                 if (ProgramName_RefCount == 0){
-                        g_message ("end -- unloading Shader Programs. %d", ProgramName_RefCount);
                 
                         glDeleteProgram(Tesselation_ProgramName);
                         glDeleteProgram(S3D_ProgramName);
                         glDeleteProgram(IcoTess_ProgramName);
+                        glDeleteProgram(SimpleSurface_ProgramName);
+                        glDeleteProgram(Volume_ProgramName);
+                        Volume_ProgramName = 0;
 
                         Tesselation_ProgramName = 0;
                         S3D_ProgramName = 0;
                         IcoTess_ProgramName = 0;
+                        SimpleSurface_ProgramName = 0;
                 }
+                // per view UBOs
+                glDeleteBuffers(3, &Uniform_ubo_list[0]);
+                Uniform_ubo_list[0] = Uniform_ubo_list[1] = Uniform_ubo_list[2] = 0;
 		return Surf3d::checkError("end");
 	};
 
         // used for height mapping
         bool updateTexture (GLint line, GLsizei num_lines=1) { 
-		if (!Validated) return false;
+		if (!Validated || !surface_plane) return false;
+                if (!make_current ()) // called from data update path, outside of render: never upload into GTK's context
+                        return false;
 
                 return surface_plane->update_displacement_data (Surf3D_Z_Data, line, num_lines);
         };
@@ -1341,6 +1852,10 @@ public:
         
 	bool render() {
 		if (!Validated) return false;
+                if (fit_pending){ // needs final window size, so done here
+                        fit_pending = false;
+                        auto_fit ();
+                }
                 GLfloat GL_height_scale = 1.;
                 
                 switch (s->GLv_data.height_scale_mode[0]){
@@ -1363,24 +1878,9 @@ public:
                         break;
                 }
 
-                glm::vec3 look_at = lookAtPosition ();
-                glm::vec3 camera_position = cameraPosition ();
-                
-                if (s->GLv_data.vertex_source[0] == 'V'){ // auto override x,y to align view planes for Volume Projection
-                        camera_position.x = 0.;
-                        camera_position.y = 0.;
-                }
+                glm::vec3 look_at, camera_position;
+                viewFrame (camera_position, look_at);
 
-                g_message ("Render (GL coord system):\n"
-                           " Camera at = (%g, %g, %g)\n"
-                           " Look at   = (%g, %g, %g)\n"
-                           " Translate = (%g, 0, %g)\n"
-                           " GL_height_scale = %g",
-                           camera_position.x, camera_position.y, camera_position.z,
-                           look_at.x, look_at.y, look_at.z,
-                           TranslationCurrent.x, TranslationCurrent.y,
-                           GL_height_scale
-                           );
                 
                 glClear (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
                 glClearBufferfv (GL_COLOR, 0, s->GLv_data.clear_color);
@@ -1396,7 +1896,7 @@ public:
                 float aspect = WindowSize.x/WindowSize.y;
                 glm::mat4 Projection;
                 if (s->GLv_data.Ortho){
-                        GLfloat os=0.02;
+                        GLfloat os=0.02*orthoScale ();
                         Projection = glm::ortho (-os*s->GLv_data.fov, os*s->GLv_data.fov,
                                                  -os/aspect*s->GLv_data.fov, os/aspect*s->GLv_data.fov,
                                                  s->GLv_data.fnear, s->GLv_data.ffar);
@@ -1425,7 +1925,7 @@ public:
                 updateModelViewM ();
 
                 // Geometry control
-                if (s->GLv_data.vertex_source[0] == 'V')
+                if (s->GLv_data.vertex_source[0] == 'V' || s->GLv_data.vertex_source[0] == 'R') // volume: z extent from layer range
                         Block_SurfaceGeometry.aspect = glm::vec4 (1.0f,
                                                                   (s->get_scan ())->data.s.ry / (s->get_scan ())->data.s.rx,
                                                                   GL_height_scale*(s->get_scan ())->data.s.rz / (s->get_scan ())->data.s.rx,
@@ -1465,6 +1965,7 @@ public:
 
                 Block_FragmentShading.wrap = 0.3; // = 0.3;
                 Block_FragmentShading.debug_color_source = (GLuint)s->GLv_data.shader_mode;
+
                 updateFragmentShading ();
 
                 // Tesseleation control -- lod is not yet used
@@ -1472,8 +1973,6 @@ public:
                 glUniform1f (Uniform_tess_level, s->GLv_data.tess_level);
                
                 Surf3d::checkError ("render -- set Uniforms, Blocks");
-
-                // Specifies the shader stage from which to query for subroutine uniform index. shadertype must be one of GL_VERTEX_SHADER, GL_TESS_CONTROL_SHADER, GL_TESS_EVALUATION_SHADER, GL_GEOMETRY_SHADER or GL_FRAGMENT_SHADER.
 
                 // configure shaders for surface rendering modes (using tesselation) and select final shading mode
 
@@ -1485,6 +1984,10 @@ public:
                 case 'D': // Direct Vertex Height .a
                         Uniform_vertex_setup[0]     = Uniform_vertexDirect;
                         Uniform_evaluation_setup[0] = Uniform_evaluationVertexDirect;
+                        break;
+                case 'T': // Test: same raw Z source as simple-surface-vertex.glsl
+                        Uniform_vertex_setup[0]     = Uniform_vertexSimpleZ;
+                        Uniform_evaluation_setup[0] = Uniform_evaluationVertexSimpleZ;
                         break;
                 case 'M': // View Mode Vertex Height .z
                         Uniform_vertex_setup[0]     = Uniform_vertexViewMode;
@@ -1515,19 +2018,19 @@ public:
                 default:  Uniform_evaluation_setup[1] = Uniform_evaluationColorDirect; break; // direct -- fall back
                 }
                 Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_XZplane;
-                glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
 
                 Surf3d::checkError ("render -- configure color_source");
-                
+
+
                 switch (s->GLv_data.ShadeModel[0]){
-                case 'L': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeLambertian); break;
-		case 'T': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeTerrain); break;
-                case 'M': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeLambertianMaterialColor); break;
-                case 'F': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeLambertianMaterialColorFog); break;
-                case 'R': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeLambertianXColor); break;
-                case 'V': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeVolume); break;
-		case 'D': glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeDebugMode); break;
-                default: glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeLambertian); break;
+                case 'L': Uniform_fragment_setup[0] = Uniform_shadeLambertian; break;
+		case 'T': Uniform_fragment_setup[0] = Uniform_shadeTerrain; break;
+                case 'M': Uniform_fragment_setup[0] = Uniform_shadeLambertianMaterialColor; break;
+                case 'F': Uniform_fragment_setup[0] = Uniform_shadeLambertianMaterialColorFog; break;
+                case 'R': Uniform_fragment_setup[0] = Uniform_shadeLambertianXColor; break;
+                case 'V': Uniform_fragment_setup[0] = Uniform_shadeVolume; break;
+		case 'D': Uniform_fragment_setup[0] = Uniform_shadeDebugMode; break;
+                default: Uniform_fragment_setup[0] = Uniform_shadeLambertian; break;
                 }
                 Surf3d::checkError ("render -- configure shader");
 
@@ -1550,22 +2053,17 @@ public:
                         Block_SurfaceGeometry.plane_at = 0.5;
                         updateSurfaceGeometry ();
                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_ZYplane;
-                        glUniformSubroutinesuiv (GL_VERTEX_SHADER, 1, Uniform_vertex_setup);
-                        glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
-                        surface_plane->draw ();
+                        surface_plane->draw (force_fallback);
                         break;
                 case 'Y':
                         Uniform_vertex_setup[0] = Uniform_vertex_plane_at;
                         Block_SurfaceGeometry.plane_at = 0.5;
                         updateSurfaceGeometry ();
                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_XYplane;
-                        glUniformSubroutinesuiv (GL_VERTEX_SHADER, 1, Uniform_vertex_setup);
-                        glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
-                        surface_plane->draw ();
+                        surface_plane->draw (force_fallback);
                         break;
                 case 'S':
                         Uniform_vertex_setup[0] = Uniform_vertex_plane_at;
-                        glUniformSubroutinesuiv (GL_VERTEX_SHADER, 1, Uniform_vertex_setup);
                         for (int i=0; i<6; ++i){
                                 Block_SurfaceGeometry.height_scale  = 1.0f;
                                 Block_SurfaceGeometry.height_offset = 0.0f;
@@ -1585,8 +2083,7 @@ public:
                                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_ZYplane;
                                         break;
                                 }
-                                glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
-                                surface_plane->draw ();
+                                surface_plane->draw (force_fallback);
                         }
                         break;
 
@@ -1607,7 +2104,6 @@ public:
                                 }
                         
                                 Uniform_vertex_setup[0] = Uniform_vertex_plane_at;
-                                glUniformSubroutinesuiv (GL_VERTEX_SHADER, 1, Uniform_vertex_setup);
                                 glDisable (GL_DEPTH_TEST);
                         
                                 Block_SurfaceGeometry.height_scale  = 1.0f;
@@ -1618,17 +2114,19 @@ public:
                                         updateSurfaceGeometry ();
                                         //if (s->GLv_data.slice_plane_index[0]);
                                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_Mplane;
-                                        glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
-                                        surface_plane->draw ();
+                                        surface_plane->draw (force_fallback);
                                 }
 
                                 glEnable (GL_DEPTH_TEST);
                         }
                         break;
+                case 'R': // GPU ray casting through the volume (3D texture)
+                        if (!draw_volume_raycast ())
+                                surface_plane->draw (force_fallback); // no volume data (single layer): show surface
+                        break;
                 case 'Z':
                 default:
-                        glUniformSubroutinesuiv (GL_VERTEX_SHADER, 1, Uniform_vertex_setup);
-                        surface_plane->draw ();
+                        surface_plane->draw (force_fallback);
                         break;
                 }
 
@@ -1663,8 +2161,6 @@ public:
 
                         ico_vao->draw (tip_pos, tip_scaling, c, 4);
                         tz=tip_pos.y;
-                        g_message ("Actual Tip Position = %g %g %g  r.z=%g  z_rel[A]=%g  z_abs[A]=%g", tip_pos.x, tip_pos.y, tip_pos.z, r[2], tz , zabs);
-                        g_message ("Actual Tip Scale    = X%g Y%g Z%g   scale: %g %g %g", tip_scaling.x, tip_scaling.y, tip_scaling.z, scale[0], scale[1], scale[2]);
                 }
 
                 Surf3d::checkError ("render -- done gimmick ico_vao (tip)");
@@ -1770,22 +2266,18 @@ public:
                         oversized_plane = r3;
                         
                         Uniform_vertex_setup[0] = Uniform_vertex_plane_at;
-                        glUniformSubroutinesuiv (GL_VERTEX_SHADER, 1, Uniform_vertex_setup);
-                        glUniformSubroutinesuiv (GL_FRAGMENT_SHADER, 1, &Uniform_shadeLambertianMaterialColor);
+                        Uniform_fragment_setup[0] = Uniform_shadeLambertianMaterialColor;
                         
                         Uniform_evaluation_setup[0] = Uniform_evaluationVertexFlat;
                         Uniform_evaluation_setup[1] = Uniform_evaluationColorFlat;
 
                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_XZplane;
-                        glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
-                        surface_plane->draw ();
+                        surface_plane->draw (force_fallback);
 
                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_XYplane;
-                        glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
-                        surface_plane->draw ();
+                        surface_plane->draw (force_fallback);
 
                         Uniform_evaluation_setup[2] = Uniform_evaluation_vertex_ZYplane;
-                        glUniformSubroutinesuiv (GL_TESS_EVALUATION_SHADER, 3, Uniform_evaluation_setup);
                         surface_plane->draw ();
                 }
                
@@ -1796,56 +2288,170 @@ public:
                 WindowSize  = glm::ivec2(w, h);
         };
 
+        // Raycast volume geometry (model space, GL x, y=up, z):
+        //  x, z: scan area as for the surface (width 1, depth ry/rx)
+        //  y   : layer axis. SliceLimiter [start, stop, -, -] = layer indices (0 based, as the layer
+        //        selector, stop inclusive and clamped to the last layer) select the layer range.
+        //        Hskl = height of the SELECTED layer range in units of the scan width, independent
+        //        of the height scale mode: Hskl = 1 gives a cube (for a square scan) for any range.
+        //        The start layer is at y = 0, further layers stack up for Hskl > 0, down for Hskl < 0.
+        // half: half extents of the volume box, sets the sampling step.
+        // layer: layer fraction (0..1 = first..last layer) f = layer.x + y*layer.y
+        void volumeBox (glm::vec3 &lo, glm::vec3 &hi, glm::vec3 &half, glm::vec2 &layer) const {
+                const float a = (s->get_scan ())->data.s.rx > 0. ? (float)((s->get_scan ())->data.s.ry / (s->get_scan ())->data.s.rx) : 1.f;
+                float h = s->GLv_data.hskl;
+                if (std::fabs (h) < 1e-3f) h = h < 0.f ? -1e-3f : 1e-3f;
+                const int nv = (s->get_scan ())->mem2d->GetNv ();
+                const float last = nv > 1 ? (float)(nv-1) : 1.f;
+                float i0 = glm::clamp (roundf (s->GLv_data.slice_start_n[0]), 0.f, last);
+                float i1 = glm::clamp (roundf (s->GLv_data.slice_start_n[1]), 0.f, last);
+                if (i1 < i0) std::swap (i0, i1);
+                const float f0 = i0/last;                       // layer fraction 0..1 (texel centers in shader)
+                const float df = fmaxf ((i1 - i0)/last, 1e-3f); // selected layer range (fraction)
+                const float y1 = h; // stop layer
+                lo = glm::vec3 (-0.5f, fminf (0.f, y1), -0.5f*a);
+                hi = glm::vec3 ( 0.5f, fmaxf (0.f, y1),  0.5f*a);
+                half = 0.5f * glm::vec3 (1.f, std::fabs (h), a);
+                layer = glm::vec2 (f0, df/h);
+        };
+
+        // Volume ray casting: one full screen triangle, each pixel marches its ray through
+        // the volume box (see gl-400/volume-fragment.glsl). Correct from any direction,
+        // also with the camera inside the volume. Requires a multi layer scan (3D texture).
+        bool draw_volume_raycast (){
+                if (!Volume_ProgramName || !surface_plane || !surface_plane->bind_volume_textures ())
+                        return false;
+
+                if (!volume_vao)
+                        glGenVertexArrays (1, &volume_vao);
+
+                glm::vec3 lo, hi, half;
+                glm::vec2 layer;
+                volumeBox (lo, hi, half, layer);
+
+                glUseProgram (Volume_ProgramName);
+                glUniformMatrix4fv (Loc_vol_invMVP, 1, GL_FALSE, &glm::inverse (Block_ModelViewMat.ModelViewProjection)[0][0]);
+                glUniform3fv (Loc_vol_half, 1, &half[0]);
+                glUniform3fv (Loc_vol_lo, 1, &lo[0]);
+                glUniform3fv (Loc_vol_hi, 1, &hi[0]);
+                glUniform2fv (Loc_vol_layer, 1, &layer[0]);
+                glUniform1i (Loc_vol_mode, s->GLv_data.volume_mode[0] == 'M' ? 1 : 0);
+                glUniform1f (Loc_vol_steps, s->GLv_data.volume_steps > 8. ? s->GLv_data.volume_steps : 8.);
+                glUniform1f (Loc_vol_density, s->GLv_data.volume_density);
+
+                // premultiplied alpha output, no depth interaction
+                GLboolean depth_on = glIsEnabled (GL_DEPTH_TEST);
+                glDisable (GL_DEPTH_TEST);
+                glDisable (GL_CULL_FACE);
+                glPolygonMode (GL_FRONT_AND_BACK, GL_FILL);
+                glEnable (GL_BLEND);
+                glBlendFunc (GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+
+                glBindVertexArray (volume_vao);
+                glDrawArrays (GL_TRIANGLES, 0, 3);
+                glBindVertexArray (0);
+
+                glBlendFunc (GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glDisable (GL_BLEND);
+                if (depth_on)
+                        glEnable (GL_DEPTH_TEST);
+                glUseProgram (Tesselation_ProgramName); // render() continues with the surface program
+                return Surf3d::checkError ("draw_volume_raycast");
+        };
+
+        void request_fit (){ fit_pending = true; };
+
+        void set_force_fallback(bool force){
+                force_fallback = force;
+                g_message ("3D shader mode: %s", force ? "SimpleSurface fallback" : "tessellation");
+        };
+
+        // Mouse navigation, all screen/view aligned:
+        //  'i'          : button press, remember mouse position and current state as reference
+        //  'R'          : rotate (orbit) about the look-at point; horizontal drag turns around the
+        //                 screen vertical axis, vertical drag around the screen horizontal axis
+        //  'T'          : pan; the surface follows the mouse in the screen plane
+        //  'M'          : dolly; drag up = move closer (exponential, no overshoot through target)
+        //  'Z'          : incremental zoom (scroll wheel), x = coarse steps, y = fine steps
+        //  'r','t','m'  : button release, commit current state as new reference
+        //  other        : reset current state to reference (used by set_*)
         void cursorPositionCallback(int mouse, double x, double y){
-                if (mouse == 'Z'){ // incremental
-                        DistanceCurrent = (DistanceOrigin += 0.02f*glm::vec3(x, y, 0.));
+                const float view_w = WindowSize.x > 1 ? static_cast<float>(WindowSize.x) : 500.0f;
+                const float view_h = WindowSize.y > 1 ? static_cast<float>(WindowSize.y) : 500.0f;
+                const float view_min = view_w < view_h ? view_w : view_h;
+
+                switch (mouse){
+                case 'Z': // incremental, multiplicative zoom
+                        DistanceOrigin *= powf (0.9f, (float)x) * powf (0.98f, (float)y);
+                        if (glm::length (DistanceOrigin) < 1e-3f)
+                                DistanceOrigin = 1e-3f * glm::normalize (DistanceOrigin + glm::vec3 (1e-9f));
+                        DistanceCurrent = DistanceOrigin;
                         return;
-                }
-                if (mouse == 'i'){
-                        MouseOrigin = glm::ivec2(x, y);
-                        return;
-                }
-                if (mouse == 't'){
+                case 'i':
+                        MouseOrigin = glm::vec2(x, y);
+                        RotationOrigin    = RotationCurrent;
                         TranslationOrigin = TranslationCurrent;
+                        DistanceOrigin    = DistanceCurrent;
                         return;
-                }
-                if (mouse == 'r'){
-                        RotationOrigin = RotationCurrent;
-                        return;
-                }
-                if (mouse == 'm'){
-                        DistanceOrigin = DistanceCurrent;
-                        return;
+                case 'r': RotationOrigin    = RotationCurrent;    return;
+                case 't': TranslationOrigin = TranslationCurrent; return;
+                case 'm': DistanceOrigin    = DistanceCurrent;    return;
+                default: break;
                 }
 
-                MouseCurrent = glm::ivec2(x, y);
-                glm::vec2 mouse_delta = glm::vec2(MouseCurrent - MouseOrigin);
-                DistanceCurrent    = mouse == 'M' ? DistanceOrigin + glm::vec3(mouse_delta.x, 0., mouse_delta.y)/100.0f : DistanceOrigin;
-                TranslationCurrent = mouse == 'T' ? TranslationOrigin + (mouse_delta / 1000.0f) : TranslationOrigin;
-                RotationCurrent    = mouse == 'R' ? RotationOrigin + glm::radians(mouse_delta)/10.0f : RotationOrigin;
+                MouseCurrent = glm::vec2(x, y);
+                glm::vec2 d = MouseCurrent - MouseOrigin; // pixels, x right, y down
+
+                RotationCurrent    = RotationOrigin;
+                TranslationCurrent = TranslationOrigin;
+                DistanceCurrent    = DistanceOrigin;
+
+                switch (mouse){
+                case 'R': {
+                        glm::vec3 right, up, fwd; float dist;
+                        viewBasis (right, up, fwd, dist);
+                        const float k = glm::pi<float>() / view_min; // 180 deg per (smaller) window extent
+                        glm::mat4 R = glm::rotate (glm::mat4(1.0f), d.y*k, right)
+                                    * glm::rotate (glm::mat4(1.0f), d.x*k, up)
+                                    * rotationMatrix (RotationOrigin);
+                        RotationCurrent = rotationAngles (R);
+                } break;
+                case 'T': {
+                        glm::vec3 right, up, fwd; float dist;
+                        viewBasis (right, up, fwd, dist);
+                        glm::vec3 w = worldPerPixel () * (d.x*right - d.y*up); // world space shift
+                        glm::vec3 m = glm::transpose (glm::mat3 (rotationMatrix (RotationOrigin))) * w; // into model space
+                        // modelPosition = (-t.x, -t.z, -t.y)  ==> t -= (m.x, m.z, m.y)
+                        TranslationCurrent = TranslationOrigin - glm::vec3 (m.x, m.z, m.y);
+                } break;
+                case 'M': {
+                        DistanceCurrent = DistanceOrigin * expf (2.0f * d.y / view_min);
+                        if (glm::length (DistanceCurrent) < 1e-3f)
+                                DistanceCurrent = DistanceOrigin;
+                } break;
+                default: break;
+                }
         };
 
         void get_rotation (float *wxyz){
                 float dr = 180./M_PI;
                 wxyz[0] = dr*RotationCurrent.x;
                 wxyz[1] = -dr*RotationCurrent.y;
+                wxyz[2] = dr*RotationCurrent.z;
         };
         void set_rotation (float *wxyz){
                 float dr = M_PI/180.;
-                Rotation3axis = glm::vec3(wxyz[0]*dr, -wxyz[1]*dr, wxyz[2]*dr);
-                RotationOrigin = glm::vec2(wxyz[0]*dr, -wxyz[1]*dr);
+                RotationOrigin = glm::vec3(wxyz[0]*dr, -wxyz[1]*dr, wxyz[2]*dr);
                 cursorPositionCallback('x',0,0);
-                //g_message ("Rx %f Ry %f", RotationOrigin.x,RotationOrigin.y);
         };
         void get_translation (float *rxyz){
                 rxyz[0] = TranslationCurrent.x;
                 rxyz[1] = TranslationCurrent.y;
+                rxyz[2] = TranslationCurrent.z;
         };
         void set_translation (float *rxyz){
-                Translation3axis = glm::vec3(rxyz[0], rxyz[1], rxyz[2]);
-                TranslationOrigin = glm::vec2(rxyz[0], rxyz[1]);
+                TranslationOrigin = glm::vec3(rxyz[0], rxyz[1], rxyz[2]);
                 cursorPositionCallback('x',0,0);
-                //g_message ("Tx %f Ty %f", TranslationOrigin.x,TranslationOrigin.y);
         };
         void get_camera (float *d){
                 d[0] = DistanceCurrent.x;
@@ -1854,6 +2460,8 @@ public:
         };
         void set_camera (float *d){
                 DistanceCurrent = DistanceOrigin = glm::vec3(d[0], -d[1], -d[2]);
+                if (glm::length (DistanceCurrent) < 1e-3f) // degenerate: camera on top of target
+                        DistanceCurrent = DistanceOrigin = glm::vec3 (0.f, -1.5f, -1.0f);
         };
 
         void set_surface_data (glm::vec4 *data, glm::vec4 *palette, int nx, int ny, int nv){
@@ -1866,6 +2474,10 @@ public:
 
 private:
         bool Validated;
+        GLuint Uniform_ubo_list[3] = { 0, 0, 0 }; // per view UBOs: ModelViewMat, SurfaceGeometry, FragmentShading
+        bool released;
+        bool force_fallback;
+        bool fit_pending;
         Surf3d *s;
         GtkGLArea *glarea;
         int Major, Minor; // minimal version needed
@@ -1874,18 +2486,17 @@ private:
         base_plane *surface_plane;
         text_plane *text_vao;
         icosahedron *ico_vao;
+        GLuint volume_vao; // empty VAO for the attribute-less full screen triangle (VAOs are per context)
 
         glm::vec2 WindowSize;
 	glm::vec2 MouseOrigin;
 	glm::vec2 MouseCurrent;
-	glm::vec2 TranslationOrigin;
-	glm::vec2 TranslationCurrent;
-	glm::vec3 DistanceOrigin;
+	glm::vec3 TranslationOrigin;  // trans[0..2]: surface X, Y, Z
+	glm::vec3 TranslationCurrent;
+	glm::vec3 DistanceOrigin;     // camera offset from look-at point (GL world)
 	glm::vec3 DistanceCurrent;
-	glm::vec2 RotationOrigin;
-	glm::vec2 RotationCurrent;
-	glm::vec3 Rotation3axis;
-	glm::vec3 Translation3axis;
+	glm::vec3 RotationOrigin;     // radians: x, y, z as rot[0], -rot[1], rot[2]
+	glm::vec3 RotationCurrent;
 
         glm::vec4 *Surf3D_Z_Data;
         glm::vec4 *Surf3D_Palette;
@@ -1916,11 +2527,20 @@ Surf3d::Surf3d():View(){
         GLvarinit();
 }
 
+void unrealize_vsurf3d_cb (GtkGLArea *area, Surf3d *s);
+
 Surf3d::~Surf3d(){
         XSM_DEBUG (GL_DEBUG_L2, "Surf3d::~");
 
-        if (gl_tess)
+        // Window teardown (delete v3dcontrol below) emits "unrealize": detach our handler
+        // first, we are being destroyed. Then free GL resources (with our context current).
+        if (v3dcontrol && v3dcontrol->get_glarea ())
+                g_signal_handlers_disconnect_by_func (v3dcontrol->get_glarea (), (gpointer)unrealize_vsurf3d_cb, this);
+        if (gl_tess){
+                gl_tess->release ();
                 delete gl_tess;
+                gl_tess = NULL;
+        }
 
         self = NULL;
 
@@ -2081,17 +2701,17 @@ void inline Surf3d::PutPointMode(int k, int j, int vi){
 
         // X CHANNEL <= UV-Map to index range of GXSM SCAN CHANNEL-X:
 
-        if (mem2d_x){
-                if (mem2d_x->GetNx () == scan->mem2d->GetNx () &&
-                    mem2d_x->GetNy () == scan->mem2d->GetNy () &&
-                    mem2d_x->GetNv () == scan->mem2d->GetNv ())
-                        surface_z_data_buffer[i].x = (GLfloat) ((mem2d_x->GetDataPkt(k,j,vi)-mem2d_x->data->zmin)/mem2d_x->data->zrange);
-                else {
-                        int u = (int) (k * (double)mem2d_x->GetNx () / (double)scan->mem2d->GetNx ());
-                        int v = (int) (j * (double)mem2d_x->GetNy () / (double)scan->mem2d->GetNy ());
-                        int w = (int) (vi * (double)mem2d_x->GetNv () / (double)scan->mem2d->GetNv ());
-                        surface_z_data_buffer[i].x = (GLfloat) (mem2d_x->GetDataPkt (u,v, w)/mem2d_x->GetDataRange ());
+        if (mem2d_x && mem2d_x->data->zrange > 0.){
+                // same normalization (zmin..zmax -> 0..1) for matching and resampled geometry
+                int u=k, v=j, w=vi;
+                if (mem2d_x->GetNx () != scan->mem2d->GetNx () ||
+                    mem2d_x->GetNy () != scan->mem2d->GetNy () ||
+                    mem2d_x->GetNv () != scan->mem2d->GetNv ()){
+                        u = (int) (k * (double)mem2d_x->GetNx () / (double)scan->mem2d->GetNx ());
+                        v = (int) (j * (double)mem2d_x->GetNy () / (double)scan->mem2d->GetNy ());
+                        w = (int) (vi * (double)mem2d_x->GetNv () / (double)scan->mem2d->GetNv ());
                 }
+                surface_z_data_buffer[i].x = (GLfloat) ((mem2d_x->GetDataPkt (u,v,w) - mem2d_x->data->zmin)/mem2d_x->data->zrange);
         } else {
                 surface_z_data_buffer[i].x = 0.5;
         }
@@ -2150,8 +2770,9 @@ void Surf3d::GLvarinit(){
 	gnome_res_set_apply_callback (v3dControl_pref_dlg, GLupdate, (gpointer)this);
 	gnome_res_set_destroy_on_close (v3dControl_pref_dlg, FALSE);
 	gnome_res_set_auto_apply (v3dControl_pref_dlg, TRUE);
-	gnome_res_set_height (v3dControl_pref_dlg, 700);
+	gnome_res_set_height (v3dControl_pref_dlg, 800);
 	gnome_res_read_user_config (v3dControl_pref_dlg);
+        GLv_data.Cull = 0;
         main_get_gapp ()->add_configure_object_to_remote_list (v3dControl_pref_dlg);
 }
 
@@ -2199,6 +2820,10 @@ void Surf3d::GLupdate (void* data){
                                 s->GLv_data.trans[0] = s->GLv_data.trans[1] = s->GLv_data.trans[2] = 0.;
                                 s->UpdateGLv_control();  s->GLv_data.view_preset[0]='*';
                                 break;
+                        case 'B': // Best Fit
+                                s->gl_tess->request_fit ();
+                                s->GLv_data.view_preset[0]='*';
+                                break;
                         case 'S':
                                 s->GetXYZNormalized (s->GLv_data.trans, s->GLv_data.height_scale_mode[0] == 'A');
                                 s->UpdateGLv_control();
@@ -2240,15 +2865,11 @@ void Surf3d::set_gl_data (){
 
 gboolean Surf3d::check_dimension_changed(){
         if (XPM_x != scan->mem2d->GetNx() || XPM_y != scan->mem2d->GetNy() || XPM_v != scan->mem2d->GetNv()){
-                g_message ("Reshaping GL scene/surface");
                 if (gl_tess){
-                        g_message ("Calling gl_tess->end()");
                         gl_tess->end ();
 
-                        g_message ("Recalculating buffers");
                         set_gl_data ();
         
-                        g_message ("Calling  gl_tess->begin()");
                         if (! gl_tess->begin()){
                                 gchar *message = g_strdup_printf
                                         ("FAILURE GL-TESS BEGIN/INIT failed at check_dimension_changed:\n"
@@ -2262,12 +2883,25 @@ gboolean Surf3d::check_dimension_changed(){
 
                                 delete gl_tess;
                                 gl_tess = NULL;
-                        }
+                        } else if (GLv_data.AutoFit)
+                                gl_tess->request_fit (); // new data dimensions
                 }
                 return true;
         } else
                 return false;
 
+}
+
+// X-Channel data source: the channel set to mode "X" (channel selector).
+// Without one, there is no X data (constant mid palette colour) -- formerly fell back to
+// channel 1, which looks identical to "Direct Height" when viewing channel 1.
+// Re-resolved on every full update, so assigning/removing an X channel while the
+// 3D view is open is picked up and no stale Mem2d pointer is kept.
+void Surf3d::resolve_x_channel(){
+        mem2d_x = NULL;
+        int ChSrcX = main_get_gapp ()->xsm->FindChan (ID_CH_M_X);
+        if (ChSrcX >= 0 && main_get_gapp ()->xsm->scan[ChSrcX])
+                mem2d_x = main_get_gapp ()->xsm->scan[ChSrcX]->mem2d;
 }
 
 void Surf3d::create_surface_buffer(){ 
@@ -2283,15 +2917,7 @@ void Surf3d::create_surface_buffer(){
 		g_free(titel);
 	}
 
-        mem2d_x=NULL;
-        int ChSrcX=main_get_gapp ()->xsm->FindChan (ID_CH_M_X);
-        if (ChSrcX >= 0){
-                if(main_get_gapp ()->xsm->scan[ChSrcX])
-                        mem2d_x = main_get_gapp ()->xsm->scan[ChSrcX]->mem2d;
-
-        } else
-                if(main_get_gapp ()->xsm->scan[0])
-                        mem2d_x = main_get_gapp ()->xsm->scan[0]->mem2d;
+        resolve_x_channel ();
 
 	XPM_x = scan->mem2d->GetNx();
 	XPM_y = scan->mem2d->GetNy();
@@ -2415,7 +3041,8 @@ void Surf3d::Translate(int n, double delta){
 }
 
 double Surf3d::Zoom(double x){ 
-	GLv_data.camera[1] += 0.02*x; 
+        for (int i=0; i<3; ++i)
+                GLv_data.camera[i] *= pow (0.9, x); // zoom along current view direction
         if (gl_tess)
                 gl_tess->set_camera (GLv_data.camera);
 	if (v3dcontrol){
@@ -2456,6 +3083,13 @@ void Surf3d::GLModes(int n, int m){
 	}  
 	if (v3dcontrol)
                 v3dcontrol->rerender_scene ();
+}
+
+void Surf3d::set_force_fallback(bool force_fallback){
+        if (gl_tess)
+                gl_tess->set_force_fallback(force_fallback);
+        if (v3dcontrol)
+                v3dcontrol->rerender_scene();
 }
 
 
@@ -2569,10 +3203,18 @@ int Surf3d::update(int y1, int y2){
                         gl_tess->updateTexture (0, scan->mem2d->GetNy ());
         }
 	XSM_DEBUG (GL_DEBUG_L2, "SURF3D:::update data");
+        if (y1 == 0){ // full update: pick up X channel (re)assignment
+                Mem2d *old_x = mem2d_x;
+                resolve_x_channel ();
+                if (mem2d_x != old_x)
+                        y2 = scan->mem2d->GetNy(); // X source changed: refresh all lines
+        }
 //	int v = scan->mem2d->GetLayer();
 	for(int v=0; v<scan->mem2d->GetNv(); ++v){
-                if (mem2d_x)
-                        mem2d_x->data->update_ranges (v);
+                if (mem2d_x && v < mem2d_x->GetNv () && mem2d_x->data->update_ranges (v)){
+                        // X range changed: all lines need new normalized X values
+                        y1=0; y2=scan->mem2d->GetNy();
+                }
                 if (scan->mem2d->data->update_ranges (v)){
                         // ranges changes, need to recalculate all
                         y1=0;
@@ -2620,6 +3262,17 @@ void Surf3d::GLdrawsurface(int y_to_update, int refresh_all){
 
 
 
+// The "unrealize" signal handler: GL context is about to go away -- free GL resources now,
+// with our context current (realize rebuilds everything).
+void unrealize_vsurf3d_cb (GtkGLArea *area, Surf3d *s){
+	XSM_DEBUG (GL_DEBUG_L2, "GL:::UNREALIZE-EVENT");
+        if (!s || !s->gl_tess)
+                return;
+        s->gl_tess->release ();
+        delete s->gl_tess;
+        s->gl_tess = NULL;
+}
+
 void realize_vsurf3d_cb (GtkGLArea *area, Surf3d *s){
 	XSM_DEBUG (GL_DEBUG_L2, "GL:::REALIZE-EVENT");
         // We need to make the context current if we want to
@@ -2629,9 +3282,23 @@ void realize_vsurf3d_cb (GtkGLArea *area, Surf3d *s){
         // when trying to make the context current, this
         // function will return a #GError for you to catch
 
-        if (gtk_gl_area_get_error (area) != NULL)
+        if (gtk_gl_area_get_error (area) != NULL){
+                gchar *message = g_strdup_printf ("3D view: could not create an OpenGL 4.0 core context:\n%s\n"
+                                                  "Hint: if GDK runs on OpenGL ES (GDK_DISABLE without 'gles-api',"
+                                                  " or GXSM_GL_ALLOW_GLES set), NVIDIA cannot share a desktop GL context with it.",
+                                                  gtk_gl_area_get_error (area)->message);
+                g_critical ("%s", message);
+                main_get_gapp ()->warning (message);
+                g_free (message);
                 return;
+        }
 
+        // release GL resources on unrealize (connect once)
+        g_signal_handlers_disconnect_by_func (area, (gpointer)unrealize_vsurf3d_cb, s);
+        g_signal_connect (area, "unrealize", G_CALLBACK (unrealize_vsurf3d_cb), s);
+
+        if (s->gl_tess) // stale instance from a previous realize
+                delete s->gl_tess;
         s->gl_tess = new gl_400_3D_visualization (area, s);
         s->set_gl_data ();
         
@@ -2648,7 +3315,8 @@ void realize_vsurf3d_cb (GtkGLArea *area, Surf3d *s){
 
                 delete s->gl_tess;
                 s->gl_tess = NULL;
-        }
+        } else if (s->GLv_data.AutoFit)
+                s->gl_tess->request_fit ();
         XSM_DEBUG (GL_DEBUG_L2, "GL:::REALIZE-EVENT  (realize_vsurf3d_cb) completed.");
 }
 
@@ -2808,4 +3476,3 @@ inline bool Surf3d::checkFramebuffer(GLuint FramebufferName)
 
 	return Status != GL_FRAMEBUFFER_COMPLETE;
 }
-

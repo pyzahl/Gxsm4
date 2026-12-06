@@ -47,7 +47,10 @@ public:
         virtual void LogEvent(const gchar *Action, const gchar *Entry, gint level=1);
 
         void set_max_lines (gint ml) { max_lines = ml; };
+        // keep the data session log in the current AutoSave folder (GSettings auto-save-folder)
+        static void auto_save_folder_changed (GSettings *settings, gchar *key, MonitorControl *self);
 private:
+        GSettings     *as_settings_mon;
         gint          max_lines;
         GtkWidget     *log_view;
 	GtkTextBuffer *log_buf;

@@ -76,14 +76,22 @@ public:
                 storage_basename=NULL;
                 storage_type=NULL;
                 storage_name=NULL;
+                owned_filename=NULL;
         };
         ~StorageManager(){
                 g_free (storage_path);
                 g_free (storage_basename);
                 g_free (storage_type);
                 g_free (storage_name);
+                g_free (owned_filename);
         };
-        void set_dataset_counter(int n){ dataset_counter=n; };
+        // new data set (new scan / counter advance): this scan does not own any file yet
+        void set_dataset_counter(int n){ dataset_counter=n; clear_owned (); };
+        // ownership of the current file: only a file this scan object has written itself in this program run may be
+        // overwritten or updated automatically (protects existing files after a counter reset, e.g. after a crash)
+        void set_owned_current (){ g_free (owned_filename); owned_filename = g_strdup (get_filename ()); };
+        void clear_owned (){ g_free (owned_filename); owned_filename = NULL; };
+        gboolean owns_current (){ return owned_filename && !g_strcmp0 (owned_filename, get_filename ()); };
         void set_path(const gchar *path){ g_free (storage_path); storage_path = g_strdup(path); };
         void set_basename(const gchar *basename){ g_free (storage_basename); storage_basename = g_strdup(basename); };
         void set_type(const gchar *type){
@@ -140,6 +148,7 @@ private:
         gchar *storage_basename;
         gchar *storage_type;
         gchar *storage_name;
+        gchar *owned_filename; // file written by this scan in this run (see owns_current)
 };
 
 

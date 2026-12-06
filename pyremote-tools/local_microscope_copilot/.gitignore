@@ -5,3 +5,4 @@ gui_outputs/
 .run/
 logs/
 .microscope_gui_password
+session_review/

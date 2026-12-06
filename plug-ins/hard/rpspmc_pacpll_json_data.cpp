@@ -37,6 +37,14 @@ SPMC_parameters spmc_parameters;
 
 
 JSON_parameter PACPLL_JSON_parameters[] = {
+        // ID                        DATA                             ReadOnly  Unit
+        { "RPSPMC_SERVER_VERSION",   &spmc_parameters.rpspmc_version, true, "hex" },
+        { "RPSPMC_SERVER_DATE",      &spmc_parameters.rpspmc_date, true, "hex" },
+        { "RPSPMC_FPGAIMPL_VERSION", &spmc_parameters.rpspmc_fpgaimpl, true, "hex" },
+        { "RPSPMC_FPGAIMPL_DATE",    &spmc_parameters.rpspmc_fpgaimpl_date, true, "hex" },
+        { "RPSPMC_FPGA_STARTUP",     &spmc_parameters.rpspmc_fpgastartup, true, "1" },
+        { "RPSPMC_FPGA_STARTUPCNT",  &spmc_parameters.rpspmc_fpgastartupcnt, true, "1" },
+
         { "DC_OFFSET", &pacpll_parameters.dc_offset, true, "mV" },
         { "CPU_LOAD", &pacpll_parameters.cpu_load, true, "PC" },
         { "COUNTER", &pacpll_parameters.counter, true, "1" },
@@ -114,6 +122,21 @@ JSON_parameter PACPLL_JSON_parameters[] = {
         { "DFREQ_CONTROL_Z", &pacpll_parameters.Zdfreq_control, false, "bool" },
         { "DFREQ_CONTROL_U", &pacpll_parameters.Udfreq_control, false, "bool" },
 
+        { "HTD_PACTAU", &pacpll_parameters.htd_pactau, false, "us" },
+        { "HTD_FB_SETPOINT", &pacpll_parameters.htd_fb_setpoint, false, "deg" },
+        { "HTD_FB_CP", &pacpll_parameters.htd_fb_cp, false, "1" },
+        { "HTD_FB_CI", &pacpll_parameters.htd_fb_ci, false, "1" },
+        { "HTD_FB_UPPER", &pacpll_parameters.htd_fb_upper, false, "V" },
+        { "HTD_FB_LOWER", &pacpll_parameters.htd_fb_lower, false, "V" },
+        { "HTD_PAC_ROT_AB", &pacpll_parameters.htd_pac_rot_ab, false, "1" },
+        { "HTD_KV_FREQ", &pacpll_parameters.htd_kv_freq, false, "Hz" },
+        { "HTD_KV_CONTROL", &pacpll_parameters.htd_kv_control, false, "1" },
+        { "HTD_KV_MODE", &pacpll_parameters.htd_kv_mode, false, "1" },
+        { "HTD_KV_MOD_GAIN", &pacpll_parameters.htd_kv_mod_gain, false, "2" },
+        { "HTD_KV_VALUE_MONITOR", &pacpll_parameters.htd_kv_value_monitor, false, "V" },
+        { "HTD_KV_PHASE_MONITOR", &pacpll_parameters.htd_kv_phase_monitor, false, "deg" },
+        { "HTD_KV_AMPL_MONITOR", &pacpll_parameters.htd_kv_ampl_monitor, false, "V" },
+        
         { "PULSE_FORM_BIAS0", &pacpll_parameters.pulse_form_bias0, false, "mV1" },
         { "PULSE_FORM_BIAS1", &pacpll_parameters.pulse_form_bias1, false, "mV1" },
         { "PULSE_FORM_PHASE0", &pacpll_parameters.pulse_form_phase0, false, "deg" },
@@ -253,13 +276,15 @@ JSON_parameter PACPLL_JSON_parameters[] = {
         // RP SPMC Lock-In
         { "SPMC_LCK_MODE",      &spmc_parameters._lck_mode, false, "1" },      // digital Lck & RF Gen mode
         { "SPMC_LCK_FREQUENCY", &spmc_parameters.lck_frequency, false, "Hz" }, // manual/tune frequency
-        { "SPMC_LCK_VOLUME",    &spmc_parameters.lck_volume, false, "V" },    // amplitude
-        { "SPMC_LCK_TARGET",    &spmc_parameters.lck_target, false, "1" },    // mixing to target
-        { "SPMC_LCK_GAIN",      &spmc_parameters.lck_gain, false, "1" },     // LCK gain
+        { "SPMC_LCK_PHASE",     &spmc_parameters.lck_phase, false, "deg" },    // manual/auto lck phase adjust (delay)
+        { "SPMC_LCK_VOLUME",    &spmc_parameters.lck_volume, false, "V" },     // amplitude
+        { "SPMC_LCK_TARGET",    &spmc_parameters.lck_target, false, "1" },     // mixing to target
+        { "SPMC_LCK_GAIN",      &spmc_parameters.lck_gain, false, "1" },       // LCK gain
 
         { "SPMC_LCK1_BQ2_MAG_MONITOR",  &spmc_parameters.lck1_bq2_mag_monitor, false, "V" },  // Monitor Lck1 magnitude
-        { "SPMC_LCK1_BQ2_PH_MONITOR",   &spmc_parameters.lck1_bq2_ph_monitor, false, "deg" },  // Monitor Lck1 phase
-        
+        { "SPMC_LCK1_BQ2_PHASE_MONITOR",&spmc_parameters.lck1_bq2_ph_monitor, false, "deg" },  // Monitor Lck1 phase
+        { "SPMC_LCK1_X_MONITOR",   &spmc_parameters.lck1_X_monitor, false, "mV" },  // Monitor Lck1 X
+        { "SPMC_LCK1_Y_MONITOR",   &spmc_parameters.lck1_Y_monitor, false, "mV" },  // Monitor Lck1 Y
 
         // RF-GEN
         { "SPMC_RF_GEN_MODE",      &spmc_parameters._rf_gen_mode, false, "X" },      // digital Lck & RF Gen mode
@@ -282,13 +307,6 @@ JSON_parameter PACPLL_JSON_parameters[] = {
         { "SPMC_LCK_ILEN_MONITOR",  &spmc_parameters.lck_ilen_monitor, false, "1" },
         { "SPMC_LCK_DECII_MONITOR", &spmc_parameters.lck_decii_monitor, false, "1" },
         
-        { "RPSPMC_SERVER_VERSION",   &spmc_parameters.rpspmc_version, false, "hex" },
-        { "RPSPMC_SERVER_DATE",      &spmc_parameters.rpspmc_date, false, "hex" },
-        { "RPSPMC_FPGAIMPL_VERSION", &spmc_parameters.rpspmc_fpgaimpl, false, "hex" },
-        { "RPSPMC_FPGAIMPL_DATE",    &spmc_parameters.rpspmc_fpgaimpl_date, false, "hex" },
-        { "RPSPMC_FPGA_STARTUP",     &spmc_parameters.rpspmc_fpgastartup, false, "1" },
-        { "RPSPMC_FPGA_STARTUPCNT",  &spmc_parameters.rpspmc_fpgastartupcnt, false, "1" },
-
         { "RPSPMC_INITITAL_TRANSFER_ACK",  &spmc_parameters.rpspmc_initial_transfer_ack, false, "1" },
 
         { "SPMC_AD5791_GLC_CH",  &spmc_parameters.rpspmc_ad5791_glc_ch, false, "1" },  // PMOD# / DAC Channel

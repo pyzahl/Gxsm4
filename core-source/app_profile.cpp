@@ -744,7 +744,9 @@ ProfileControl::ProfileControl (Gxsm4app *app, const gchar *filename, const gcha
 
 	UpdateArea ();
 	show();
-	
+
+        while(g_main_context_pending (NULL)) g_main_context_iteration(NULL, FALSE); // CHECK MAIN EVENTS, wait for all been setup!
+
 	XSM_DEBUG (DBG_L3, "ProfileControl::ProfileControl from file done." );
 }
 
@@ -893,7 +895,7 @@ void ProfileControl::Init(const gchar *titlestring, int ChNo, const gchar *resid
 
         
 	Yticn=8;
-	Xticn=8;
+	Xticn=4;
 
 	Xtics   = new cairo_item*[PC_XTN];
 	Ytics   = new cairo_item*[PC_YTN];
@@ -996,6 +998,11 @@ void ProfileControl::Init(const gchar *titlestring, int ChNo, const gchar *resid
         g_signal_connect (gesture, "released", G_CALLBACK (ProfileControl::released_cb), this);
         gtk_widget_add_controller (canvas, GTK_EVENT_CONTROLLER (gesture));
 
+        // Force the initial frame to use a real size, matching your default window size
+        // is not doing what I want, set the minimal size so
+        gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(canvas), 300);
+        gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(canvas), 200);
+        
         gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (canvas),
                                        GtkDrawingAreaDrawFunc (ProfileControl::canvas_draw_function),
                                         this, NULL);
@@ -1235,7 +1242,6 @@ void ProfileControl::AppWindowInit(const gchar *title, const gchar *sub_title){
 #endif
 
                 gtk_window_set_titlebar (GTK_WINDOW (window), header_bar);
-                SetTitle (title, sub_title);
 
                 v_grid = gtk_grid_new ();
                 gtk_window_set_child (GTK_WINDOW (window), v_grid);
@@ -1243,6 +1249,7 @@ void ProfileControl::AppWindowInit(const gchar *title, const gchar *sub_title){
                 pc_grid = v_grid;
 
                 gtk_window_present (GTK_WINDOW (window));
+                SetTitle (title, sub_title);
         }
 
         g_signal_connect (G_OBJECT (pc_grid), "destroy", G_CALLBACK (gtk_window_destroy), &pc_grid);
