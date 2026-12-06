@@ -1,3 +1,15 @@
+gxsm4 (4.5.0-0ubuntu2) resolute; urgency=medium
+
+  * still needs libsoup2.4-1 
+
+ -- Thorsten Wagner <stm@users.sf.net>  Sat, 05 Dec 2026 22:20:53 +0100
+
+gxsm4 (4.5.0-0ubuntu1) resolute; urgency=medium
+
+  * fixed dependency to libsoup-3.0
+
+ -- Thorsten Wagner <stm@users.sf.net>  Sat, 05 Dec 2026 22:07:39 +0100
+
 gxsm4 (4.5.0-0ubuntu0) resolute; urgency=medium
 
   * initial release, fixed problems with opengl

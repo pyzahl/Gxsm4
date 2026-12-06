@@ -1358,6 +1358,7 @@ GtkWidget* App::create_as_control (){
         as_bp->set_input_width_chars (6);
         as_bp->grid_add_ec ("#", xsm->Unity, &xsm->file_counter,
                             0, 99999, "05.0f", "auto-save-counter-i");
+        xsm->SetFileCounterEntry (as_bp->ec); // code side counter advances (FileCounterInc) store to GSettings via this entry at once
 
         as_bp->grid_add_button ("...", "Set file storage folder.",1,
                                 G_CALLBACK (App::file_set_datapath_callback));

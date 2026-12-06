@@ -31,13 +31,17 @@ Surf3d_GLview_data GLvd_offset; // dummy
 
 const gchar *TrueFalse_OptionsList[]  = { "true", "false", NULL };
 const gchar *OnOff_OptionsList[]      = { "On", "Off", NULL };
-const gchar *ViewPreset_OptionsList[] = { "Manual", "Top", "Front", "Left", "Right", "Areal View Front", "Scan: Auto Tip View", NULL };
+const gchar *ViewPreset_OptionsList[] = { "Manual", "Top", "Front", "Left", "Right", "Areal View Front", "Scan: Auto Tip View", "Best Fit", NULL };
 const gchar *LookAt_OptionsList[]     = { "Manual", "Tip", "Center", NULL };
 
-const gchar *VertexSrc_OptionsList[]  = { "Flat", "Direct Height", "Mode View Height", "Channel-X", "y-data",
+const gchar *VertexSrc_OptionsList[]  = { "Flat", "Direct Height", "Mode View Height", "Channel-X", "y-data", "Test Simple Shader Z",
 					  "X-Slice", "Y-Slice", "Z-Slice",
 					  "Volume", "Scatter",
+					  "Raycast Volume",
 					  NULL };
+const gchar *VolumeMode_OptionsList[]  = { "Composite", "MIP", NULL };
+const gchar *VolumeSteps_OptionsList[] = { "16","2048","16","64","0", NULL };
+const gchar *VolumeDensity_OptionsList[] = { "0","500","0.1","5","1", NULL };
 const gchar *ShadeModel_OptionsList[]  = { "Lambertian, use Palette",
 					   "Terrain",
 					   "Material Color",
@@ -78,17 +82,26 @@ GnomeResEntryInfoType v3dControl_pref_def_const[] = {
 	GNOME_RES_ENTRY_FLOATSLIDER
 	( "V3dControl.View/RotationX", "Rotation X", "0", GET_GLV_OFFSET (&GLvd_offset.rot[0]), 
 	  Rot_OptionsList, N_("View"),
-	  N_("Rotation Angle in X [LMB + Mouse left/right]"), NULL
+	  N_("Model rotation angle X: tilt about the GL Z axis (applied after Z).\n"
+	     "Rotation is R = Rot_X(-Y) * Rot_Z(X) * Rot_Y(Z).\n"
+	     "LMB drag rotates in the screen frame and updates X, Y and Z.\n\n"
+	     "Mouse (always aligned with the current view):\n"
+	     " LMB drag: rotate about the screen center\n"
+	     " MMB or Shift+LMB drag: pan, surface follows the mouse\n"
+	     " RMB or Ctrl/Alt+LMB drag: dolly, drag up = closer\n"
+	     " Wheel: zoom, Shift+Wheel: fine zoom, Ctrl+Wheel: height scale"), NULL
 		),
 	GNOME_RES_ENTRY_FLOATSLIDER
 	( "V3dControl.View/RotationY", "Rotation Y", "-90", GET_GLV_OFFSET (&GLvd_offset.rot[1]), 
 	  Rot_OptionsList, N_("View"),
-	  N_("Rotation Angle in Y [LMB + Mouse up/down]"), NULL
+	  N_("Model rotation angle Y: rotation about the GL X axis (applied last).\n"
+	     "LMB drag rotates in the screen frame and updates X, Y and Z."), NULL
 		),
 	GNOME_RES_ENTRY_FLOATSLIDER
 	( "V3dControl.View/RotationZ", "Rotation Z", "0", GET_GLV_OFFSET (&GLvd_offset.rot[2]), 
 	  Rot_OptionsList, N_("View"),
-	  N_("Rotation Angle in Z"), NULL
+	  N_("Model rotation angle Z: turn about the surface normal (applied first).\n"
+	     "LMB drag rotates in the screen frame and updates X, Y and Z."), NULL
 		),
 	GNOME_RES_ENTRY_OPTION
 	( GNOME_RES_STRING, "V3dControl.View/RotationPreset", "Manual", GET_GLV_OFFSET (&GLvd_offset.view_preset[0]),
@@ -100,13 +113,21 @@ GnomeResEntryInfoType v3dControl_pref_def_const[] = {
 	  LookAt_OptionsList, N_("View"), 
 	  N_("Predefined Look-At Positions.")
 		),
+	GNOME_RES_ENTRY_OPTION
+	( GNOME_RES_BOOL, "V3dControl.View/AutoFit", "true", GET_GLV_OFFSET (&GLvd_offset.AutoFit),
+	  TrueFalse_OptionsList, N_("View"),
+	  N_("Auto fit on load: when new data is shown, set a 3/4 front view,\n"
+	     "a reasonable height scale (Hskl) and fit the camera distance.\n"
+	     "Use the View Preset 'Best Fit' to do this any time.")
+		),
 		
 	GNOME_RES_ENTRY_SEPARATOR (N_("View"), NULL),
 
 	GNOME_RES_ENTRY_FLOAT_VEC3
 	( "V3dControl.View/Translation", "Translation", "0 0 0", GET_GLV_OFFSET (&GLvd_offset.trans), N_("View"),
-	  N_("set translations vector X, Y, Z\n"
-	     "[MMB + Mouse up/down/left/right]"), NULL
+	  N_("Translation vector X, Y, Z (surface X, surface Y, height):\n"
+	     "this model point is moved into the rotation center / screen center.\n"
+	     "[MMB or Shift+LMB drag: pan in the screen plane]"), NULL
 		),
 
 	GNOME_RES_ENTRY_FLOATSLIDER
@@ -134,19 +155,25 @@ GnomeResEntryInfoType v3dControl_pref_def_const[] = {
 	GNOME_RES_ENTRY_FLOATSLIDER
 	( "V3dControl.View/Shift", "Shift", "0.0", GET_GLV_OFFSET (&GLvd_offset.camera[0]), 
 	  Dist_OptionsList, N_("View"),
-	  N_("Shift: Camera GL_X Position (Shift to left/right from surface center -- in top view rotation)"), NULL
+	  N_("Camera offset GL X from the look-at point.\n"
+	     "Camera offset vector = (Shift, -Distance, -Elevation).\n"
+	     "Zooming scales the whole vector, keeping the view direction."), NULL
 		),
 
 	GNOME_RES_ENTRY_FLOATSLIDER
 	( "V3dControl.View/Distance", "Distance", "1.5", GET_GLV_OFFSET (&GLvd_offset.camera[1]), 
 	  Dist_OptionsList, N_("View"),
-	  N_("Distance: Camera GL_Z Position [also use Mouse Wheel] (Distance from surface center in front -- in top view rotation)"), NULL
+	  N_("Camera offset GL Y from the look-at point (negated).\n"
+	     "[Wheel: zoom, Shift+Wheel: fine zoom, RMB or Ctrl/Alt+LMB drag: dolly]\n"
+	     "Zooming scales Shift, Distance and Elevation together."), NULL
 		),
 
 	GNOME_RES_ENTRY_FLOATSLIDER
 	( "V3dControl.View/Elevation", "Elevation", "1.0", GET_GLV_OFFSET (&GLvd_offset.camera[2]), 
 	  Dist_OptionsList, N_("View"),
-	  N_("Elevation: Camera GL-Y Position [RMB + Mouse up/dn] (surface normal axis, elevation above surface -- in top view rotation)"), NULL
+	  N_("Camera offset GL Z from the look-at point (negated).\n"
+	     "[Wheel: zoom, RMB or Ctrl/Alt+LMB drag: dolly]\n"
+	     "Zooming scales Shift, Distance and Elevation together."), NULL
 		),
   
 	GNOME_RES_ENTRY_SEPARATOR (N_("View"), NULL),
@@ -183,7 +210,33 @@ GnomeResEntryInfoType v3dControl_pref_def_const[] = {
 
 	GNOME_RES_ENTRY_FLOAT_VEC4
 	( "V3dControl.View/SliceLimiter", "SliceLimiter", "0 1000 25 0", GET_GLV_OFFSET (&GLvd_offset.slice_start_n[0]), 
-	  N_("View"), N_("Slicing Control: 1000 slice plane cover full range [Start, Stop, Step, --]"), NULL
+	  N_("View"), N_("Slicing Control: 1000 slice plane cover full range [Start, Stop, Step, --]\n"
+			 "Raycast Volume: Start, Stop = layer indices (0 based as the layer selector, Stop inclusive,\n"
+			 "clamped to the last layer). The Start layer is placed at z=0, layers stack up (Hskl < 0: down),\n"
+			 "Hskl = height of the selected range in scan widths (Hskl=1: cube).\n"
+			 "Step is not used (sampling: Volume Steps)."), NULL
+		),
+
+	GNOME_RES_ENTRY_OPTION
+	( GNOME_RES_STRING, "V3dControl.View/VolumeRender", "Composite", GET_GLV_OFFSET (&GLvd_offset.volume_mode[0]),
+	  VolumeMode_OptionsList, N_("View"),
+	  N_("Raycast Volume rendering mode (Vertex Source: Raycast Volume, multi layer scans):\n"
+	     " Composite: semi transparent density cloud (emission/absorption along each view ray)\n"
+	     " MIP: maximum intensity projection, shows the largest value along each view ray\n"
+	     "Color: palette via Color Offset/Saturation. Opacity: Trans. Offset + Transparency * value.")
+		),
+	GNOME_RES_ENTRY_FLOATSLIDER
+	( "V3dControl.View/VolumeSteps", "Volume Steps", "256", GET_GLV_OFFSET (&GLvd_offset.volume_steps),
+	  VolumeSteps_OptionsList, N_("View"),
+	  N_("Raycast Volume quality: number of samples along the volume diagonal.\n"
+	     "Higher is smoother but slower (cost ~ steps x covered pixels). Default 256."), NULL
+		),
+	GNOME_RES_ENTRY_FLOATSLIDER
+	( "V3dControl.View/VolumeDensity", "Volume Density", "10", GET_GLV_OFFSET (&GLvd_offset.volume_density),
+	  VolumeDensity_OptionsList, N_("View"),
+	  N_("Raycast Volume (Composite) density: optical depth per unit length at full opacity.\n"
+	     "Small: thin transparent haze, large: dense, only the near surface of the cloud is seen.\n"
+	     "Independent of Volume Steps and zoom. Default 10."), NULL
 		),
 
 #if 0
@@ -469,8 +522,8 @@ GnomeResEntryInfoType v3dControl_pref_def_const[] = {
 	     " 3: return vec4 (lightness*LambertianColor, 1.)\n"
 	     " 4: return lightness*color\n"
 	     " 5: finalColor = applyFog (finalColor, dist, viewDir); return vec4(lightness*finalColor, 1.)\n"
-	     " 6: return vec4 (mix (finalColor.xyz, nois, 0.2), 1.)\n"
-	     " 7: return vec4 (nois, 1.)\n"
+	     " 6: return vec4 (mix (finalColor.xyz, nois, 0.2), 1.)  -- 20% value noise overlay\n"
+	     " 7: return vec4 (nois, 1.)  -- value noise only\n"
 	     " 8: return lightness*color\n"
 	     " 9: return color\n"
 	     " 10: return vec4(normal*0.5+0.5, 1.0)\n"
@@ -519,7 +572,7 @@ GnomeResEntryInfoType v3dControl_pref_def_const[] = {
 	GNOME_RES_ENTRY_SEPARATOR (N_("Render Opt."), NULL),
 
 	GNOME_RES_ENTRY_OPTION
-	( GNOME_RES_BOOL, "V3dControl.RenderOp/Cull", "true", GET_GLV_OFFSET (&GLvd_offset.Cull),
+	( GNOME_RES_BOOL, "V3dControl.RenderOp/Cull", "false", GET_GLV_OFFSET (&GLvd_offset.Cull),
 	  TrueFalse_OptionsList, N_("Render Opt."), 
 	  N_("enable/disable cull face mode (surface back side as invisible in top view is not drawn!)\n"
 	     "Note: if enabled you will not see your surface,\n"

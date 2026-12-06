@@ -47,6 +47,8 @@
 
 // Gxsm headers
 #include "instrument.h"
+
+class Param_Control;
 #include "xsmhard.h"
 #include "xsmtypes.h"
 #include "action_id.h"
@@ -142,12 +144,15 @@ public:
         long ZoomFlg;
 
         int GetFileCounter() { return file_counter; };
-        void FileCounterInc() { file_counter++; };
+        void FileCounterInc() { file_counter++; StoreFileCounter (); };
+        void StoreFileCounter (); // persist file_counter to GSettings at once via its PCS entry (crash safe)
+        void SetFileCounterEntry (Param_Control *ec) { file_counter_ec = ec; }; // main window "#" entry (auto-save-counter-i)
         int GetNextVPFileCounter() { return ++vp_file_counter; };
         void ResetVPFileCounter() { vp_file_counter=0; };
         
         int    file_counter; /* File Counter */
         int    vp_file_counter; /* VP File Counter */
+        Param_Control *file_counter_ec; /* PCS entry bound to file_counter, owns the GSettings key */
 
 protected:
 private:

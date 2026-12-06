@@ -29,10 +29,10 @@
 #define __VIEW_H
 
 #include "config.h"
+#include "glbvars.h"
 
 #if ENABLE_3DVIEW_HAVE_GL_GLEW
-#include <GL/glew.h>
-#include <GL/gl.h>
+#include <epoxy/gl.h>
 #endif
 
 
@@ -143,16 +143,16 @@ private:
  *
  * Folgende Viewing-Modelle sind geplant:
  * ========================================
- * 2D Graubild, Darstellungsmode "Quick"/"Direct" über mem2d-Mapping
+ * 2D Graubild, Darstellungsmode "Quick"/"Direct" ï¿½ber mem2d-Mapping
  * class Grey2D    : public View{};
  *
  * Linien-Profil-Dartsellung aus 2D Z Daten
  * class Line      : public View{};
  *
- * Schnelle Profil-Dartsellung aus 2D Z Daten, Höhenprofilen untereinander
+ * Schnelle Profil-Dartsellung aus 2D Z Daten, Hï¿½henprofilen untereinander
  * class Profiles  : public View{};
  *
- * Echte-3D-Dartsellung ... + povray Unterstützung, etc....
+ * Echte-3D-Dartsellung ... + povray Unterstï¿½tzung, etc....
  * class Surface3D : public View{};
  *
  */
@@ -223,8 +223,12 @@ typedef struct{
 
 	gchar view_preset[30];
 	gchar look_at[30];
+	int AutoFit;
 	gchar vertex_source[30];
 	float slice_start_n[4];
+	gchar volume_mode[30];   // Raycast Volume: "Composite" or "MIP"
+	float volume_steps;      // Raycast Volume: samples along box diagonal
+	float volume_density;    // Raycast Volume: optical depth per unit length at opacity 1
 	float slice_plane_index[4];
 
 	float light_global_ambient[4];
@@ -341,6 +345,7 @@ public:
 
         void ColorSrc();
         void GLModes(int n, int m);
+        void set_force_fallback(bool force_fallback);
 
         void preferences();
         gboolean is_ready() { return (size > 0 && QuenchFac > 0 && scan != NULL && XPM_x > 1 && XPM_y > 1);  };
@@ -372,6 +377,7 @@ public:
         static inline bool checkError(const char* Title);
 
         void create_surface_buffer ();
+        void resolve_x_channel ();
         void set_gl_data ();
         gboolean check_dimension_changed();
         

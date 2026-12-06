@@ -48,8 +48,6 @@
 
 #include <gtk/gtk.h>
 
-#include <GL/gl.h>
-#include <GL/glu.h>
 
 #include <gdk/gdkkeysyms.h>
 
@@ -110,6 +108,7 @@ static GActionEntry win_v3d_gxsm_action_entries[] = {
 	{ "view3d-gl-smooth", V3dControl::view_GL_Smooth_callback, NULL, "true", NULL },
 	{ "view3d-gl-ticks", V3dControl::view_GL_Ticks_callback, NULL, "true", NULL },
 	{ "view3d-gl-n-zp", V3dControl::view_GL_nZP_callback, NULL, "false", NULL },
+        { "view3d-gl-force-fallback", V3dControl::view_GL_force_fallback_callback, NULL, "false", NULL },
 	{ "view3d-configure-scene", V3dControl::scene_setup_callback, NULL, NULL, NULL },
 	{ "view3d-open", V3dControl::view_file_openhere_callback, NULL, NULL, NULL },
 	{ "view3d-save-auto", V3dControl::view_file_save_callback, NULL, NULL, NULL },
@@ -132,7 +131,7 @@ V3dControl::V3dControl (Gxsm4app *app,
 	GtkWidget *statusbar;
 
 	XSM_DEBUG(DBG_L2, "V3dControl::V3dControl" );
-	GnomeAppServiceSetApp (this);
+	/* Legacy GNOME app-service hookup is not available in the GTK4 build path. */
 
 	WheelFkt = &Surf3d::Zoom;
 	scan = sc;
@@ -149,32 +148,40 @@ V3dControl::V3dControl (Gxsm4app *app,
 
         glarea = gtk_gl_area_new ();
         gtk_gl_area_set_has_depth_buffer (GTK_GL_AREA(glarea), true);
+        mouse_x = 0.0;
+        mouse_y = 0.0;
+        dragging = FALSE;
+        active_button = 0;
 
         // set required GL version (4.0)
         gtk_gl_area_set_required_version (GTK_GL_AREA(glarea), 4, 0);
-        // gtk_gl_area_set_use_es (GTK_GL_AREA(glarea), true);
+#if GTK_CHECK_VERSION(4,12,0)
+        // desktop GL core profile only -- GTK may otherwise hand out a GLES context (e.g. on some EGL/Wayland setups)
+        gtk_gl_area_set_allowed_apis (GTK_GL_AREA(glarea), GDK_GL_API_GL);
+#endif
         g_object_set_data (G_OBJECT(glarea), "Surf3D", vdata); // Surf3D reference
         
         gtk_widget_set_size_request (glarea, 500, 500);
         gtk_widget_set_hexpand (glarea, TRUE);
         gtk_widget_set_vexpand (glarea, TRUE);
 
-#if 0
-        gtk_widget_add_events (glarea,
-                               GDK_BUTTON1_MOTION_MASK    |
-                               GDK_BUTTON2_MOTION_MASK    |
-                               GDK_BUTTON3_MOTION_MASK    |
-                               GDK_SCROLL_MASK            |
-                               GDK_SHIFT_MASK            |
-                               GDK_CONTROL_MASK            |
-                               GDK_BUTTON_PRESS_MASK      |
-                               GDK_BUTTON_RELEASE_MASK    |
-                               GDK_VISIBILITY_NOTIFY_MASK);
+        // 1. Click Gesture for button presses and releases
+        GtkGesture *click_gesture = gtk_gesture_click_new();
+        gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(click_gesture), 0); // Listen to ALL mouse buttons
+        g_signal_connect(click_gesture, "pressed", G_CALLBACK(on_glarea_pressed_cb), this);
+        g_signal_connect(click_gesture, "released", G_CALLBACK(on_glarea_released_cb), this);
+        gtk_widget_add_controller(glarea, GTK_EVENT_CONTROLLER(click_gesture));
 
-	g_signal_connect (G_OBJECT (glarea), "event",
-			  (GCallback) V3dControl::glarea_event_cb,
-                          this);
-#endif
+        // 2. Motion Controller for pointer drag/movement
+        GtkEventController *motion_controller = gtk_event_controller_motion_new();
+        g_signal_connect(motion_controller, "motion", G_CALLBACK(on_glarea_motion_cb), this);
+        gtk_widget_add_controller(glarea, motion_controller);
+
+        // 3. Scroll Controller for mouse wheel events
+        GtkEventController *scroll_controller = gtk_event_controller_scroll_new(GTK_EVENT_CONTROLLER_SCROLL_VERTICAL);
+        g_signal_connect(scroll_controller, "scroll", G_CALLBACK(on_glarea_scroll_cb), this);
+        gtk_widget_add_controller(glarea, scroll_controller);
+
         
         g_signal_connect (G_OBJECT (glarea), "realize",
                           G_CALLBACK (realize_event_cb), vdata);
@@ -191,6 +198,10 @@ V3dControl::V3dControl (Gxsm4app *app,
 	// New Statusbar
 	statusbar = gtk_statusbar_new ();
 	gtk_grid_attach (GTK_GRID (v_grid), statusbar, 1, 10, 10,1);
+
+        gtk_widget_show (glarea);
+        gtk_widget_show (statusbar);
+        gtk_widget_show (GTK_WIDGET (window));
 
 	g_object_set_data (G_OBJECT (glarea), "vdata", vdata);
 	g_object_set_data (G_OBJECT (glarea), "statusbar", statusbar);
@@ -223,7 +234,7 @@ V3dControl::~V3dControl (){
 
 
 void V3dControl::AppWindowInit(const gchar *title, const gchar *sub_title){
-	XSM_DEBUG (DBG_L1,  "V3dControl::AppWindowInit** <%s : %s>", title, sub_title?sub_title:"N/A");
+	XSM_DEBUG_GM (DBG_L1,  "V3dControl::AppWindowInit** <%s : %s>", title, sub_title?sub_title:"N/A");
 
         app_window = gxsm4_app_window_new (GXSM4_APP (main_get_gapp ()->get_application ()));
         window = GTK_WINDOW (app_window);
@@ -252,6 +263,9 @@ void V3dControl::AppWindowInit(const gchar *title, const gchar *sub_title){
 	v_grid = gtk_grid_new ();
         gtk_window_set_child (GTK_WINDOW (window), v_grid);
 	g_object_set_data (G_OBJECT (window), "v_grid", v_grid);
+
+        gtk_widget_show (header_bar);
+        gtk_widget_show (GTK_WIDGET (v_grid));
 
 	XSM_DEBUG(DBG_L2, "V3dControl::WidgetInit done." );
 }
@@ -393,6 +407,118 @@ gint V3dControl::glarea_event_cb(GtkWidget *glarea, GdkEvent *event, V3dControl 
 	return 0;
 }
 #endif
+
+
+// --- MOUSE BUTTON PRESS ---
+void V3dControl::on_glarea_pressed_cb(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
+    V3dControl *vc = static_cast<V3dControl*>(user_data);
+    GtkWidget *glarea = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    Surf3d *vdata = static_cast<Surf3d*>(g_object_get_data(G_OBJECT(glarea), "vdata"));
+    
+    guint button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    
+    vc->mouse_x = x;
+    vc->mouse_y = y;
+    vc->active_button = button;
+    XSM_DEBUG(DBG_L2, "V3dControl mouse press: " << x << ", " << y);
+
+    if (vdata && (button == 1 || button == 2 || button == 3)) {
+        vdata->MouseControl('i', x, y); // Init position
+        vc->dragging = true;
+    }
+}
+
+// --- MOUSE BUTTON RELEASE ---
+void V3dControl::on_glarea_released_cb(GtkGestureClick *gesture, gint n_press, gdouble x, gdouble y, gpointer user_data) {
+    V3dControl *vc = static_cast<V3dControl*>(user_data);
+    GtkWidget *glarea = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(gesture));
+    Surf3d *vdata = static_cast<Surf3d*>(g_object_get_data(G_OBJECT(glarea), "vdata"));
+    
+    guint button = gtk_gesture_single_get_current_button(GTK_GESTURE_SINGLE(gesture));
+    guint released_button = button ? button : vc->active_button;
+    
+    vc->mouse_x = x;
+    vc->mouse_y = y;
+    vc->dragging = false;
+
+    if (!vdata) {
+        vc->active_button = 0;
+        return;
+    }
+
+    switch (released_button) {
+        case 1: vdata->MouseControl('r', x, y); break; // Set current as new reference
+        case 2: vdata->MouseControl('t', x, y); break;
+        case 3: vdata->MouseControl('m', x, y); break;
+    }
+    vc->active_button = 0;
+}
+
+// --- MOUSE MOTION / DRAG ---
+void V3dControl::on_glarea_motion_cb(GtkEventControllerMotion *controller, gdouble x, gdouble y, gpointer user_data) {
+    V3dControl *vc = static_cast<V3dControl*>(user_data);
+    GtkWidget *glarea = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(controller));
+    Surf3d *vdata = static_cast<Surf3d*>(g_object_get_data(G_OBJECT(glarea), "vdata"));
+    
+    vc->mouse_x = x;
+    vc->mouse_y = y;
+
+    if (vc->dragging && vdata) {
+        // Query modifiers currently held down during motion
+        GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+        char mode = 0;
+
+        if (vc->active_button == 1) {
+                if (state & GDK_SHIFT_MASK)
+                        mode = 'T'; // Shift + left drag: pan
+                else if ((state & GDK_CONTROL_MASK) || (state & GDK_ALT_MASK))
+                        mode = 'M'; // Ctrl/Alt + left drag: dolly
+                else
+                        mode = 'R'; // left drag: orbit/rotate
+        } else if (vc->active_button == 2) {
+                mode = 'T'; // middle drag: pan
+        } else if (vc->active_button == 3) {
+                mode = 'M'; // right drag: dolly
+        }
+
+        if (mode) {
+                vdata->MouseControl(mode, x, y);
+                gtk_gl_area_queue_render(GTK_GL_AREA(glarea));
+        }
+    }
+}
+
+// --- SCROLL WHEEL ---
+gboolean V3dControl::on_glarea_scroll_cb(GtkEventControllerScroll *controller, gdouble dx, gdouble dy, gpointer user_data) {
+    V3dControl *vc = static_cast<V3dControl*>(user_data);
+    GtkWidget *glarea = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(controller));
+    Surf3d *vdata = static_cast<Surf3d*>(g_object_get_data(G_OBJECT(glarea), "vdata"));
+    (void)dx;
+    
+    if (!vdata) return FALSE;
+
+    GdkModifierType state = gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(controller));
+
+    // GTK smooth scroll: dy > 0 scrolls down/towards user, dy < 0 up/away.
+    // Preserve the legacy sign convention but use the actual smooth magnitude.
+    if (dy != 0.0) {
+        double step = -dy;
+        if (state & GDK_CONTROL_MASK)
+            vdata->HeightSkl(0.01 * step);
+        else if (state & GDK_SHIFT_MASK)
+            vdata->MouseControl('Z', 0.0, step);
+        else
+            vdata->MouseControl('Z', step, 0.0);
+
+        gtk_gl_area_queue_render(GTK_GL_AREA(glarea));
+    }
+    
+    return TRUE; // Stop event propagation
+}
+
+
+
+
 
 void V3dControl::Activate_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data){
         V3dControl *vc = (V3dControl *) user_data;
@@ -570,6 +696,19 @@ void V3dControl::view_GL_Smooth_callback (GSimpleAction *action, GVariant *param
 
         ((Surf3d*)g_object_get_data (G_OBJECT (vc->glarea), "vdata"))->
 		GLModes(ID_GL_Smooth, g_variant_get_boolean (new_state));
+}
+
+void V3dControl::view_GL_force_fallback_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data){
+        V3dControl *vc = (V3dControl *) user_data;
+        GVariant *old_state = g_action_get_state (G_ACTION (action));
+        GVariant *new_state = g_variant_new_boolean (!g_variant_get_boolean (old_state));
+
+        g_simple_action_set_state (action, new_state);
+        g_variant_unref (old_state);
+
+        Surf3d *s = (Surf3d*)g_object_get_data (G_OBJECT (vc->glarea), "vdata");
+        if (s)
+                s->set_force_fallback (g_variant_get_boolean (new_state));
 }
 
 void V3dControl::view_GL_nZP_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data){

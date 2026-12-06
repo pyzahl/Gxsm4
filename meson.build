@@ -1,4 +1,4 @@
-project('gxsm4', ['c','cpp'], version : '4.4.1')
+project('gxsm4', ['c','cpp'], version : '4.5.0', meson_version: '>=1.1')
 version_name = 'Warp Speed Gxsm4RPSPMC'
 
 as_version = meson.project_version() # set in project() below
@@ -115,7 +115,7 @@ popt = dependency('popt', required : true)
 json = dependency('json-glib-1.0', required : true)
 gio  = dependency('gio-2.0', required : true)
 gtk  = dependency('gtk4', version : '>= 4.1')
-soup = dependency('libsoup-2.4', version : '>= 2.24')
+soup = dependency('libsoup-3.0', version : '>= 3.0')
 websocketpp = dependency('websocketpp', required : false) ## apt install libwebsocketpp-dev
 cairo = dependency('cairo-gobject', required : true)
 #cairo = dependency('cairo', required : true)
@@ -124,11 +124,12 @@ gset  = dependency('gsettings-desktop-schemas', required : true)
 x11   = dependency('x11')
 glm   = dependency('glm')
 gl    = dependency(['gl'], required : false)
-#glew  = dependency(['glew'], required : false) ## work perfect for local Debian Testing build, not recognized via flatpak 
-glew  = cc.find_library('GLEW')   ## required : false)  ## well, still required, compile will fails with missing GL/gl.h/glm.h.....
+## GL function loader: libepoxy (as used by GTK4 itself) -- handles GLX and EGL contexts
+## (GLEW as packaged by distros is GLX-only and fails on EGL/Wayland contexts as created by GTK4)
+epoxy = dependency('epoxy', required : false)
 
-build_gxsm_view3d = false
-if gl.found() and glew.found() and build_gxsm_view3d
+build_gxsm_view3d = true
+if gl.found() and epoxy.found() and build_gxsm_view3d
     conf.set('ENABLE_3DVIEW_HAVE_GL_GLEW', 1)
 else
     conf.set('ENABLE_3DVIEW_HAVE_GL_GLEW', 0)
@@ -249,9 +250,9 @@ absolute_plugin_dir = get_option('prefix') / get_option('libdir') / 'gxsm4-plugi
 gxsm_lib_includes = 'core-source'
 
 ## grab some info -- not essential, can defined const
-today    = run_command('sh', '-c', 'date').stdout().strip()
-user     = run_command('sh', '-c', 'echo $USER').stdout().strip()
-hostname = run_command('sh', '-c', 'echo $HOSTNAME').stdout().strip()
+today    = run_command('sh', '-c', 'date', check: false).stdout().strip()
+user     = run_command('sh', '-c', 'echo $USER', check: false).stdout().strip()
+hostname = run_command('sh', '-c', 'echo $HOSTNAME', check: false).stdout().strip()
 
 ## Build config.h
 ################################################################################

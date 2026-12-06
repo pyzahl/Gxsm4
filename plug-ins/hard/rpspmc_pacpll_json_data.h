@@ -132,7 +132,28 @@ struct PACPLL_parameters {
         double Udfreq_control;
         double control_dfreq_fb_upper;
         double control_dfreq_fb_lower;
-        
+
+        // HETERODYNE LMS-PAC + KELVIN CONTROLLER ** KPAFM
+        double htd_pactau;
+        double htd_fb_setpoint;
+        double htd_fb_invert;
+        double htd_fb_cp_db;
+        double htd_fb_ci_db;
+        double htd_fb_cp;
+        double htd_fb_ci;
+        double htd_fb_upper;
+        double htd_fb_lower;
+        double htd_pac_rot_ab;
+        double htd_kv_freq;
+        double htd_kv_control;
+        double htd_kv_mode;
+        double htd_kv_mod_gain;
+        double htd_kv_value_monitor;
+        double htd_kv_phase_monitor;
+        double htd_kv_ampl_monitor;
+        int htd_kv_controller_on;
+        int htd_kv_controller_uw;
+
         // RP-PAC-PLL / extra PLL signal phase aligned pulse former
         double pulse_form_bias0, pulse_form_bias1;
         double pulse_form_phase0, pulse_form_phase1;
@@ -258,6 +279,8 @@ struct SPMC_parameters {
         // Lock-In
         double lck1_bq2_mag_monitor;
         double lck1_bq2_ph_monitor;
+        double lck1_X_monitor;
+        double lck1_Y_monitor;
         double lck_aclocks_per_sample_monitor;
         double lck_ilen_monitor;
         double lck_decii_monitor;
@@ -265,6 +288,7 @@ struct SPMC_parameters {
         //
         double lck_frequency;
         double lck_volume;
+        double lck_phase;
         double lck_target;
         int    lck_mode;
         double _lck_mode;

@@ -22,6 +22,7 @@ Build-Depends: 	debhelper (>= 12~),
 		libpopt-dev,
 		libquicktime-dev,
 		libsoup2.4-dev,
+		libsoup-3.0-dev,
 		libwebsocketpp-dev,
 		meson,
 		python3-numpy
@@ -47,6 +48,7 @@ Depends: 	${shlibs:Depends},
 		libnetcdf-c++4-1,
 		libquicktime2,
 		libsoup2.4-1,
+		libsoup-3.0-0,
 		python3-numpy
 Suggests: sranger-modules-mk23-dkms, sranger-modules-std-dkms, gwyddion, gxsm-nc-thumbnailer, gxsm-wm
 Replaces: sranger (<< 0.0.2 )

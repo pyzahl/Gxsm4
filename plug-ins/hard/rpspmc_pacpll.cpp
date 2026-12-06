@@ -304,8 +304,8 @@ RPspmc_pacpll::RPspmc_pacpll (Gxsm4app *app):AppBase(app),RP_JSON_talk(){
                                     G_CALLBACK (RPspmc_pacpll::qcontrol), this);
 	g_object_set_data( G_OBJECT (bp->button), "QC_SETTINGS_list", EC_QC_list);
         bp->new_line ();
-        bp->grid_add_check_button ( N_("Use LockIn Mode*"), "Use LockIn Mode.\n*: Must use PAC/LockIn FPGA bit code\n instead of Dual PAC FPGA bit code.", 2,
-                                    G_CALLBACK (RPspmc_pacpll::select_pac_lck_amplitude), this);
+        //bp->grid_add_check_button ( N_("Use LockIn Mode*"), "Use LockIn Mode.\n*: Must use PAC/LockIn FPGA bit code\n instead of Dual PAC FPGA bit code.", 2,
+        //G_CALLBACK (RPspmc_pacpll::select_pac_lck_amplitude), this);
         bp->new_line ();
         bp->grid_add_check_button ( N_("Pulse Control"), "Show Pulse Controller", 2,
                                     G_CALLBACK (RPspmc_pacpll::show_pulse_control), this);
@@ -381,10 +381,12 @@ RPspmc_pacpll::RPspmc_pacpll (Gxsm4app *app):AppBase(app),RP_JSON_talk(){
         bp->grid_add_widget (cbrotab);
 
         bp->new_line ();
-        bp->grid_add_check_button ( N_("Use LockIn Mode"), "Use LockIn Mode", 2,
-                                    G_CALLBACK (RPspmc_pacpll::select_pac_lck_phase), this);
+        //bp->grid_add_check_button ( N_("Use LockIn Mode"), "Use LockIn Mode", 2,
+        //                            G_CALLBACK (RPspmc_pacpll::select_pac_lck_phase), this);
         bp->grid_add_check_button ( N_("dFreq Control"), "Show delta Frequency Controller", 2,
                                     G_CALLBACK (RPspmc_pacpll::show_dF_control), this);
+        bp->grid_add_check_button ( N_("HTD KV Control"), "Show Heterodyne Kelvin PAC Controller", 2,
+                                    G_CALLBACK (RPspmc_pacpll::show_KV_control), this);
 
         bp->pop_grid ();
 
@@ -439,6 +441,126 @@ RPspmc_pacpll::RPspmc_pacpll (Gxsm4app *app):AppBase(app),RP_JSON_talk(){
         bp->new_line ();
         bp->grid_add_check_button ( N_("Control Bias"), bp->PYREMOTE_CHECK_HOOK_KEY_FUNC("Engage Dfreq Controller on Bias","rp-pacpll-UDFcontrol"), 2,
                                     G_CALLBACK (RPspmc_pacpll::EnUdfreq_control), this);
+
+        // =======================================
+        // HETERODYNE LMS-PAC + KELVIN CONTROLLER ** KPAFM
+
+        bp->pop_grid ();
+        bp->new_grid_with_frame ("Heterodyne Kelvin PAC Controller");
+        KV_control_frame = bp->frame;
+        parameters.htd_kv_freq = 160000.;
+        parameters.htd_pactau  = 10.;
+        parameters.htd_fb_setpoint = 0.;
+        parameters.htd_fb_invert = 1.;
+        parameters.htd_fb_cp_db = -123.5;
+        parameters.htd_fb_ci_db = -184.;
+        parameters.htd_fb_upper = 1.;
+        parameters.htd_fb_lower = -1.;
+        parameters.htd_kv_mod_gain = 0x1800;
+        bp->set_input_nx (1);
+        bp->grid_add_ec ("Readings PH", Deg, &parameters.htd_kv_phase_monitor, -180.0, 180.0, "g", 1., 10., "HTD-PHASE-MONITOR");
+        EC_R_list = g_slist_prepend( EC_R_list, bp->ec);
+        bp->ec->Freeze ();
+        bp->grid_add_ec ("AM", mVolt, &parameters.htd_kv_ampl_monitor, 0.0, 5000.0, "g", 1., 10., "HTD-AMPL-MONITOR");
+        EC_R_list = g_slist_prepend( EC_R_list, bp->ec);
+        bp->ec->Freeze ();
+        bp->new_line ();
+        bp->set_no_spin (false);
+        bp->set_input_width_chars (8);
+        bp->set_default_ec_change_notice_fkt (RPspmc_pacpll::htd_ctrl_parameter_changed, this);
+        bp->set_input_nx (2);
+        bp->grid_add_ec ("HTD Freq.", Hz, &parameters.htd_kv_freq, 0.0, 25e6, ".3f", 0.1, 1.0, "HTD-FREQ");
+        GtkWidget *htdmode = gtk_combo_box_text_new ();
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdmode), "0", "+0");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdmode), "1", "+F0");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdmode), "2", "-F0");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdmode), "3", "PLL");
+        g_signal_connect (G_OBJECT (htdmode), "changed",
+                          G_CALLBACK (RPspmc_pacpll::htd_kv_mode), 
+                          this);				
+        gtk_combo_box_set_active_id (GTK_COMBO_BOX (htdmode), "2");
+        bp->grid_add_widget (htdmode);
+        bp->new_line ();
+        bp->set_input_nx (3);
+  	bp->grid_add_ec ("Tau PAC", uTime, &parameters.htd_pactau, 0.0, 63e6, "6g", 10., 1., "HTD-PACTAU");
+        bp->new_line ();
+        bp->grid_add_ec ("Setpoint", Deg, &parameters.htd_fb_setpoint, -180.0, 180.0, "5g", 0.1, 1.0, "HTD-FB-SETPOINT");
+        bp->new_line ();
+        bp->set_default_ec_change_notice_fkt (RPspmc_pacpll::htd_gain_changed, this);
+        bp->grid_add_ec ("CP gain", dB, &parameters.htd_fb_cp_db, -200.0, 200.0, "g", 0.1, 1.0, "HTD-FB-CP");
+        SETUP_dB_RANGE_from_Q(bp->ec, 31); // HTD  QPHCOEF = Q31 
+        bp->new_line ();
+        bp->grid_add_ec ("CI gain", dB, &parameters.htd_fb_ci_db, -200.0, 200.0, "g", 0.1, 1.0, "HTD-FB-CI");
+        SETUP_dB_RANGE_from_Q(bp->ec, 31); // HTD  QPHCOEF = Q31 
+        bp->new_line ();
+        bp->set_no_spin (true);
+        bp->set_input_width_chars (16);
+        bp->set_default_ec_change_notice_fkt (RPspmc_pacpll::htd_ctrl_parameter_changed, this);
+        bp->set_input_width_chars (10);
+        bp->set_input_nx (1);
+        bp->grid_add_ec ("Limits", Volt, &parameters.htd_fb_lower, -5.0, 5.0, "g", 0.1, 1.0, "HTD-FB-LOWER");
+        bp->grid_add_ec ("...", Volt, &parameters.htd_fb_upper, -5.0, 5.0, "g", 0.1, 1.0, "HTD-FB-UPPER");
+        bp->new_line ();
+        bp->set_input_width_chars (16);
+        bp->set_input_nx (1);
+        bp->set_default_ec_change_notice_fkt (NULL, NULL);
+        bp->grid_add_ec ("Kelvin Value", Volt, &parameters.htd_kv_value_monitor, 0.0, 25e6, ".4lf", 0.1, 1., "HTD-KV-MONITOR");
+
+        bp->grid_add_label ("@~");
+        GtkWidget *htd_modamp = gtk_combo_box_text_new ();
+
+        // for (i=0; i<18; ++i) printf ("R%d L%d %g\n",i-7,7-i,5/(1<<i))
+
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x1800", "OFF");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0800", "150 μV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0700", "300 μV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0600", "610 μV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0500", "1.2 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0400", "2.5 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0300", "5 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0200", "10 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0100", "20 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0000", "40 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0001", "80 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0002", "160 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0003", "310 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0004", "625 mV");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0005", "1.25 V");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0006", "2.5 V");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0007", "5 V");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htd_modamp), "0x0080", "TEST");
+        g_signal_connect (G_OBJECT (htd_modamp), "changed",
+                          G_CALLBACK (RPspmc_pacpll::htd_kv_modamp), 
+                          this);				
+        gtk_combo_box_set_active_id (GTK_COMBO_BOX (htd_modamp), "0x1800");
+        bp->grid_add_widget (htd_modamp);
+        
+        EC_R_list = g_slist_prepend( EC_R_list, bp->ec);
+        bp->ec->Freeze ();
+
+        bp->new_line ();
+        bp->set_input_nx (1);
+        bp->grid_add_check_button ( N_("Enable"), bp->PYREMOTE_CHECK_HOOK_KEY_FUNC("Enable Htd Controller","rp-pacpll-HTDcontroller"), 2,
+                                    G_CALLBACK (RPspmc_pacpll::htd_controller), this);
+        bp->grid_add_check_button ( N_("Invert"), "Invert Htd Controller Gain. Normally positive.", 2,
+                                    G_CALLBACK (RPspmc_pacpll::htd_controller_invert), this);
+        bp->new_line ();
+        GtkWidget *htdcbrotab = gtk_combo_box_text_new ();
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "0", "r0");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "1", "r45");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "2", "r-45");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "3", "r90");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "4", "r-90");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "5", "r180");
+        gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (htdcbrotab), "6", "r-180");
+        g_signal_connect (G_OBJECT (htdcbrotab), "changed",
+                          G_CALLBACK (RPspmc_pacpll::htd_rot_ab), 
+                          this);				
+        gtk_combo_box_set_active_id (GTK_COMBO_BOX (htdcbrotab), "0");
+        bp->grid_add_widget (htdcbrotab);
+
+        bp->grid_add_check_button ( N_("Unwrapping"), "Always unwrap phase/auto unwrap only if controller is enabled", 2,
+                                    G_CALLBACK (RPspmc_pacpll::htd_phase_unwrapping_always), this);
 
         // =======================================
         bp->pop_grid ();
@@ -1131,6 +1253,13 @@ void RPspmc_pacpll::show_dF_control (GtkWidget *widget, RPspmc_pacpll *self){
                 gtk_widget_hide (self->dF_control_frame);
 }
 
+void RPspmc_pacpll::show_KV_control (GtkWidget *widget, RPspmc_pacpll *self){
+        if (gtk_check_button_get_active (GTK_CHECK_BUTTON (widget)))
+                gtk_widget_show (self->KV_control_frame);
+        else
+                gtk_widget_hide (self->KV_control_frame);
+}
+
 void RPspmc_pacpll::show_pulse_control (GtkWidget *widget, RPspmc_pacpll *self){
         if (gtk_check_button_get_active (GTK_CHECK_BUTTON (widget)))
                 gtk_widget_show (self->pulse_control_frame);
@@ -1190,6 +1319,62 @@ void RPspmc_pacpll::dfreq_ctrl_parameter_changed (Param_Control* pcs, gpointer u
         self->write_parameter ("DFREQ_FB_UPPER", self->parameters.control_dfreq_fb_upper);
         self->write_parameter ("DFREQ_FB_LOWER", self->parameters.control_dfreq_fb_lower);
 }
+
+void RPspmc_pacpll::htd_ctrl_parameter_changed (Param_Control* pcs, gpointer user_data){
+        RPspmc_pacpll *self = (RPspmc_pacpll *)user_data;
+        self->write_parameter ("HTD_KV_FREQ", self->parameters.htd_kv_freq);
+        self->write_parameter ("HTD_PACTAU", self->parameters.htd_pactau);
+        self->write_parameter ("HTD_FB_SETPOINT", self->parameters.htd_fb_setpoint);
+        self->write_parameter ("HTD_FB_UPPER", self->parameters.htd_fb_upper);
+        self->write_parameter ("HTD_FB_LOWER", self->parameters.htd_fb_lower);
+}
+
+void RPspmc_pacpll::htd_gain_changed (Param_Control* pcs, gpointer user_data){
+        RPspmc_pacpll *self = (RPspmc_pacpll *)user_data;
+        self->parameters.htd_fb_cp = self->parameters.htd_fb_invert * pow (10., self->parameters.htd_fb_cp_db/20.);
+        self->parameters.htd_fb_ci = self->parameters.htd_fb_invert * pow (10., self->parameters.htd_fb_ci_db/20.);
+        // g_message("PH_CICP=%g, %g", self->parameters.htd_fb_ci, self->parameters.htd_fb_cp );
+        self->write_parameter ("HTD_FB_CP", self->parameters.htd_fb_cp);
+        self->write_parameter ("HTD_FB_CI", self->parameters.htd_fb_ci);
+}
+
+void RPspmc_pacpll::htd_controller_invert (GtkWidget *widget, RPspmc_pacpll *self){
+        self->parameters.htd_fb_invert = gtk_check_button_get_active (GTK_CHECK_BUTTON (widget)) ? -1.:1.;
+        self->htd_gain_changed (NULL, self);
+}
+
+void RPspmc_pacpll::htd_controller (GtkWidget *widget, RPspmc_pacpll *self){
+        self->parameters.htd_kv_controller_on = gtk_check_button_get_active (GTK_CHECK_BUTTON (widget));
+        self->write_parameter ("HTD_KV_CONTROL", self->parameters.htd_kv_controller_on? 1:0 | self->parameters.htd_kv_controller_uw ? 4:0);
+        self->parameters.htd_kv_control = self->parameters.htd_kv_controller_on? 1:0 | self->parameters.htd_kv_controller_uw ? 4:0;
+}
+
+void RPspmc_pacpll::htd_rot_ab (GtkWidget *widget, RPspmc_pacpll *self){
+        self->write_parameter ("HTD_PAC_ROT_AB", gtk_combo_box_get_active (GTK_COMBO_BOX (widget)));
+}
+
+void RPspmc_pacpll::htd_phase_unwrapping_always (GtkWidget *widget, RPspmc_pacpll *self){
+        self->parameters.htd_kv_controller_uw = gtk_check_button_get_active (GTK_CHECK_BUTTON (widget));
+        self->write_parameter ("HTD_KV_CONTROL", self->parameters.htd_kv_controller_on? 1:0 | self->parameters.htd_kv_controller_uw? 4:0);
+        self->parameters.htd_kv_control = self->parameters.htd_kv_controller_on? 1:0 | self->parameters.htd_kv_controller_uw ? 4:0;
+}
+
+
+void RPspmc_pacpll::htd_kv_modamp (GtkWidget *widget, RPspmc_pacpll *self){
+        int pos=gtk_combo_box_get_active (GTK_COMBO_BOX (widget));
+        gchar *id=gtk_combo_box_get_active_id(GTK_COMBO_BOX (widget));
+        int rrll = strtol(id, NULL, 16);
+        g_message ("HTD_KV_MODAMP %04x from %d %s %s", rrll, pos, id, gtk_combo_box_text_get_active_text(GTK_COMBO_BOX_TEXT (widget)));
+        self->write_parameter ("HTD_KV_MOD_GAIN", rrll);
+        self->parameters.htd_kv_mod_gain = rrll;
+
+}
+
+void RPspmc_pacpll::htd_kv_mode (GtkWidget *widget, RPspmc_pacpll *self){
+        self->write_parameter ("HTD_KV_MODE", gtk_combo_box_get_active (GTK_COMBO_BOX (widget)));
+}
+
+
 
 void  RPspmc_pacpll::pulse_form_write_AB (int ab){
 
@@ -1481,6 +1666,13 @@ void RPspmc_pacpll::send_all_parameters (){
         phase_gain_changed (NULL, this);
         dfreq_ctrl_parameter_changed (NULL, this);
         dfreq_gain_changed (NULL, this);
+
+        // HTD PAC KV
+        htd_ctrl_parameter_changed (NULL, this);
+        write_parameter ("HTD_KV_MOD_GAIN", 0x1800); // OFF
+        write_parameter ("HTD_KV_MODE", false); // OFF
+
+        htd_gain_changed (NULL, this);
 }
 
 // AT COLD START AND RECONNECT
@@ -1701,6 +1893,10 @@ void RPspmc_pacpll::update_monitoring_parameters(){
         parameters.phase_monitor = pacpll_parameters.phase_monitor;
         parameters.control_dfreq_monitor = pacpll_parameters.control_dfreq_monitor;
         parameters.dfreq_monitor = pacpll_parameters.dfreq_monitor;
+
+        parameters.htd_kv_phase_monitor = pacpll_parameters.htd_kv_phase_monitor;
+        parameters.htd_kv_ampl_monitor  = pacpll_parameters.htd_kv_ampl_monitor;
+        parameters.htd_kv_value_monitor = pacpll_parameters.htd_kv_value_monitor;
         
         parameters.cpu_load = pacpll_parameters.cpu_load;
         parameters.free_ram = pacpll_parameters.free_ram;
@@ -1708,10 +1904,9 @@ void RPspmc_pacpll::update_monitoring_parameters(){
 
         pacpll_parameters.dds_dfreq_computed = parameters.dds_frequency_monitor - parameters.frequency_center;
         gchar *delta_freq_info = g_strdup_printf ("[%g]", pacpll_parameters.dds_dfreq_computed);
-
-        
         input_ddsfreq->set_info (delta_freq_info);
         g_free (delta_freq_info);
+        
         if (G_IS_OBJECT (window))
 		g_slist_foreach((GSList*)g_object_get_data( G_OBJECT (window), "RPSPMCONTROL_EC_READINGS_list"),
 				(GFunc) App::update_ec, NULL);
@@ -2062,7 +2257,8 @@ void RPspmc_pacpll::on_connect_actions(){
         }
         
         status_append (" * RedPitaya SPM Control, PAC-PLL normal operation, set to data streaming mode.\n");
-        for (int i=0; i<25; ++i){
+
+        for (int i=0; i<250; ++i){
                 while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
                 usleep(20000);
         }
@@ -2078,6 +2274,21 @@ void RPspmc_pacpll::on_connect_actions(){
  
         int i=0;
         
+        while ( spmc_parameters.rpspmc_version == 0 && ++i < 100){
+                if (i==1) rpspmc_hwi->status_append ("Waiting ");
+                while (g_main_context_iteration(NULL, FALSE));
+
+                usleep(50000);
+                rpspmc_hwi->status_append (".");
+                g_warning ("[%d] WAITING FOR VALID RPSPMC DATA. RPVer=%08x D=%08x FPGA=%08x", i, spmc_parameters.rpspmc_version, spmc_parameters.rpspmc_date,spmc_parameters.rpspmc_fpgaimpl);
+        }
+        if (i>0) rpspmc_hwi->status_append ("\n");
+        if (i>99){
+                rpspmc_hwi->status_append ("WARNING/TIMEOUT WHILE WAITING FOR VALID RPSPMC DATA.\n");
+                g_warning ("WARNING/TIMEOUT WHILE WAITING FOR VALID RPSPMC DATA. V=%08x", spmc_parameters.rpspmc_version);
+        }
+        i=0;
+                
         { gchar *tmp = g_strdup_printf (" * RedPitaya SPM RPSPMC Version.....: 0x%08x\n", (int)spmc_parameters.rpspmc_version); status_append (tmp);  rpspmc_hwi->info_append (tmp); g_free (tmp); }
         { gchar *tmp = g_strdup_printf (" * RedPitaya SPM RPSPMC VDate.......: 0x%08x\n", (int)spmc_parameters.rpspmc_date); status_append (tmp);  rpspmc_hwi->info_append (tmp); g_free (tmp); }
         { gchar *tmp = g_strdup_printf (" * RedPitaya SPM RPSPMC FPGAIMPL....: 0x%08x\n", (int)spmc_parameters.rpspmc_fpgaimpl); status_append (tmp);  rpspmc_hwi->info_append (tmp); g_free (tmp); }
@@ -3001,6 +3212,7 @@ void RPspmc_pacpll::dynamic_graph_draw_function (GtkDrawingArea *area, cairo_t *
 
 // called on Parameter Updates via Soup Socket
 void RPspmc_pacpll::on_new_data (){ // Class: RPspmc_pacpll : public AppBase, public RP_JSON_talk{
+
         update_monitoring_parameters();
         
         update_shm_monitors ();
