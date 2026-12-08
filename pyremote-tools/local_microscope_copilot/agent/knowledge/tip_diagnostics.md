@@ -15,6 +15,16 @@ compact: true
   after touching a small molecule at a step edge already calls for a small fine tune before more maps. (operator,
   2026-12-08)
 - Blunt apex: broad dark (attractive) contrast without bond resolution. #1 issue before CO or height tweaks.
+- Large-scale (macro) double tip: a second, blunter apex tens to hundreds of A away. It shows visually only near steps
+  and especially multi-steps (doubled / ghost step edges at one fixed offset), adds background noise, and changes the
+  base dF only a little when the lowest (main) apex is very good. Constant-height AFM uses the lowest apex, so it can
+  still work. Check: ghost steps at the SAME offset at several steps, or a shoulder at a fixed distance in step
+  profiles; single moderate steps may not show it. Treatment is the operator's call. (operator, 2026-12-08; maps
+  513/521: no fixed-offset ghost found at single steps -- inconclusive)
+- Macro double tip, strongest test: zoom far out (1000-2000 A frames) over earlier dip sites. Each Z-dip also presses
+  the second apex into the surface, so every dip leaves TWO imprints at the same offset vector -- the second one is
+  outside the small frames ("not visible nearby"). Mound pairs with a common offset = proof, and give the apex
+  separation and direction. (operator, 2026-12-08)
 - dF near -70 Hz in bad episodes = likely PLL rail / out of lock, not physical. dF frozen during contact = PLL unlocked.
 - Tip outcome judgement needs image inspection (doubling, shadows, noise) plus dF; a simple rule disagreed with the
   operator ("much improved by image and noise" while dF said worse). Imprint shape != tip outcome.

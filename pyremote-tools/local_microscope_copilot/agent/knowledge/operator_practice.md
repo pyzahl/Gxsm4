@@ -5,8 +5,9 @@ compact: true
 # Operator practice and strategy
 
 ## Key points
-- A session is a strategy game: explore the unknown (map, fog of war), avoid traps (tall clusters, debris), find the
-  gold (CO, the target structure), keep health up (tip tuning), take only calculated risks toward the goal.
+- Way of working (the operator's analogy, not a rule set): explore the unknown sample (map it), avoid hazards (tall
+  clusters, debris), find what is rare (CO, the target structure), keep the tip in shape (tuning), take only
+  calculated risks toward the goal.
 - Thresholds (dF classes, current limits) are inputs to judgement, not the decision. Context matters: sample
   crowding, where clean areas are, tip history, temperature and drift. (operator, 2026-12-03)
 - Tip conditioning is stochastic and only indirectly controlled: least necessary, gentlest action first; escalate
@@ -15,8 +16,33 @@ compact: true
   away from molecules and CO; find that spot with an overview first. (operator, 2026-12-03)
 - Minor tip degradation during a long hunt is unavoidable: plan frequent small tip tunes to keep the tip sharp; get
   CO and try to keep it; when the tip looks CO-like, go for AFM on any relevant candidate at once. (operator, 2026-12-08)
+- Keep tip-tune actions (dips, pulses) far from objects of potential interest -- at least 300 A from goal
+  candidates -- so tip-tune debris never buries them. (operator, 2026-12-08)
+- Repeated small, fine zooms over an object of interest can themselves damage it: on 2026-12-08 a blob (up to 4 A) appeared
+  on a candidate during its second 0.5 A/px zoom, together with a tip change (base dF -2.1 -> -4.4 Hz). Prefer one
+  good zoom, then move on; for AFM choose a spot clear of such blobs (operator: "stay clear of the blob, look at the
+  top touching parts"). (measured + operator, 2026-12-08)
+- Tip transfers (picking up / dropping material) can also come from external disturbances (vibration, building
+  events) and can never be ruled out; frequent rescans are the only way to catch them. So: rescan regularly, and when
+  the base dF jumps between scans, check the tip on clean terrace far away before scanning an object of interest
+  again. (operator, 2026-12-08)
 - Spend scan time where the features are: overview -> detect features -> patch/zoom (SLS sub-windows over the
   molecules), not blind repeats or mosaics. (operator, 2026-12-03)
+
+## Scan geometry and speed (operator, 2026-12-08; code: spm_scan_policy.py)
+- STM frames up to 4000 x 4000 A are possible (take long); points as required (range / pixel); coarser pixels for big
+  maps. STM pixel down to about 0.7 A is reasonable, finer is hardly useful -- that needs AFM.
+- Before every agent scan: Auto Save must be ON (else the scan is not saved) and Scan Repeat OFF (else the scan
+  never finishes and the plan never continues). Humans may (un)tick them; GXSM remote actions
+  [UN|GET]CHECK-MainAutoSave and [UN|GET]CHECK-SCAN-REPEAT (GETCHECK returns 'TRUE'/'FALSE'). Also SLS (sub line
+  scan) must be off: untick it, or set all SLS values SPMC-sls-xs/xn/ys/yn to 0 (same effect). (operator, 2026-12-08)
+- AFM (constant height): ~0.15 A/px for a quick view, 0.12-0.10 A/px for nice images.
+- Speed: rule of thumb 1-3 lines/s for this instrument; large scans up to ~700 A/s. AFM: quick start ~20 A/s, very
+  nice 15 A/s or less.
+
+- AFM target choice (operator, 2026-12-08): small bright specks on molecules / at edges are often non-planar (3D)
+  defects -- risky for constant-height AFM. Prefer homogeneous (evenly grey) regions; there, places where edges of
+  neighbouring molecules meet are the interesting ones.
 
 ## Mode-switch macros (operator hotkeys, PyRemote action scripts)
 - Shift-F4 (sf4.py), STM -> constant-height AFM: average Z over about 1 s, set it as the Z-pos reference,
@@ -43,5 +69,12 @@ compact: true
 - Coarse moves are NOT recorded in any log. After a coarse move the operator usually restarts at offset 0/0, so
   positions of different coarse sites overlap numerically: the operator marks a new site.
 - Fine-offset reach is about +-2500 A around the coarse position; the whole frame must fit.
+- New map frame after a target is lost or the area got messy: stop the scan, move the offset well away from that area
+  (frame edge >= 300 A from damaged spots), map e.g. 900 x 900 A at 400 x 400 px, taking the older scans of this
+  location into account. (operator, 2026-12-08)
+- "Hyperjump" (operator's term): when the area reachable by offsets is used up or too messy, a coarse move relocates
+  to pristine, never-seen area -- typically "2 coarse steps to the right". Coarse steps are rough: 2 steps back
+  return only roughly, maybe or maybe not, to the old place, but certainly far off the current range. The exact
+  procedure will come from the operator (pending). After a jump, mark a new site. (operator, 2026-12-08)
 - After big tip actions the operator often moves far away blindly to avoid re-contamination, so before/after images
   are often of different places.

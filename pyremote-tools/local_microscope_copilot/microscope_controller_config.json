@@ -64,7 +64,7 @@
       "level1_scan_speed_multiplier_range": [0.5, 1.5],
       "level1_feedback_cp_ci_range_dB": [-120.0, -50.0],
       "level1_max_abs_gvp_bias_pulse_du_V": 4.0,
-      "level1_scan_range_A": [10.0, 2000.0],
+      "level1_scan_range_A": [10.0, 4000.0],
       "level1_scan_points": [16, 5000],
       "level1_rotation_deg": [-360.0, 360.0],
       "level1_max_abs_scan_slope": 0.1,

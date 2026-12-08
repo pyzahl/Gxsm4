@@ -377,7 +377,17 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
         near_dip = None
         if dip_xy:
             near_dip = min(math.hypot(wx - d[0], wy - d[1]) for d in dip_xy)
-        if h >= hazard_height_A:
+        tall = zs[yy, xx] >= hazard_height_A
+        extra_hazard = None
+        if h >= hazard_height_A and tall.sum() < 0.3 * len(yy) and area >= 150:
+            # a small tall blob touching a larger object (ribbon, bundle): the object keeps its kind, the blob is
+            # recorded as its own hazard at the TALL part -- not at the object's centre (2026-12-08, P9 / O3)
+            ty, tx = yy[tall], xx[tall]
+            extra_hazard = (ty, tx)
+            h_obj = float(np.percentile(zs[yy, xx], 90))
+        else:
+            h_obj = h
+        if h_obj >= hazard_height_A:
             kind = "hazard"                   # tall bump / cluster / debris: navigate around, never a target
         elif near_dip is not None and near_dip < 40 and area < 1500:
             kind = "dip_mound"
@@ -400,6 +410,18 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
                       "length_A": round(length, 1), "width_A": round(width, 1), "height_A": round(h, 2),
                       "bbox_px": [int(r0 + yy.min() * step), int(r0 + yy.max() * step),
                                   int(c0 + xx.min() * step), int(c0 + xx.max() * step)]})
+        if extra_hazard is not None:
+            ty, tx = extra_hazard
+            tcy, tcx = ty.mean(), tx.mean()
+            twx, twy = world(tcy, tcx)
+            tp, tl, _ = coords(tcy, tcx)
+            ext = float(max(np.ptp(tx) * dx, np.ptp(ty) * dy, 2 * dx))
+            feats.append({"kind": "hazard", "at_edge": at_edge, "height_spread": 0.0, "on_object": True,
+                          "near_step_A": near_step((twx, twy)), "xy": [round(float(twx), 1), round(float(twy), 1)],
+                          "local_xy": list(tl), "pixel": list(tp), "area_A2": round(float(len(ty) * px_area)),
+                          "length_A": round(ext, 1), "width_A": round(ext, 1), "height_A": round(h, 2),
+                          "bbox_px": [int(r0 + ty.min() * step), int(r0 + ty.max() * step),
+                                      int(c0 + tx.min() * step), int(c0 + tx.max() * step)]})
     feats.sort(key=lambda f: -f["area_A2"])
     # clean flat candidate sites: grid points far from features (and dips), low local roughness
     cands = []
@@ -423,7 +445,8 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
             pxy, lxy, _w = coords(rr, cc)
             cands.append({"xy": [round(float(wx), 1), round(float(wy), 1)], "local_xy": list(lxy),
                           "pixel": list(pxy), "dist_feature_A": round(min(dfeat, 1e6), 1),
-                          "dist_dip_A": round(min(ddip, 1e6), 1), "roughness_A": round(float(rough[rr, cc]), 3)})
+                          "dist_dip_A": round(min(ddip, 1e6), 1), "roughness_A": round(float(rough[rr, cc]), 3),
+                          "dist_step_A": None if ns is None else round(float(ns), 1)})
     cands.sort(key=lambda c: (-min(c["dist_feature_A"], 400), c["roughness_A"]))
     counts = {}
     for f in feats:
@@ -435,6 +458,7 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
             "fresh_window": [r0, r1, c0, c1], "pixel_A": round(dx, 2), "counts": counts,
             "features": feats[:25] + [f for f in feats[25:] if f["kind"] == "hazard"],
             "hazards": [f for f in feats if f["kind"] == "hazard"], "clean_sites": cands[:8],
+            "clean_sites_all": cands,
             "steps": {"present": bool(len(step_pts)), "n_points": int(len(step_pts)),
                       "points_world_A": [[round(float(a_), 1), round(float(b_), 1)] for a_, b_ in step_pts[::8]]}}
 
@@ -694,9 +718,11 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
     for i in range(1, n + 1):                 # tall objects: navigation keeps frames and tip actions away from them
         yy, xx = np.nonzero(lab == i)
         if len(yy) >= 4 and float(zs[yy, xx].max()) >= HAZARD_HEIGHT_A:
-            hazards.append({"xy": world(float(xx.mean()) * dx, float(yy.mean()) * dy),
+            t = zs[yy, xx] >= HAZARD_HEIGHT_A               # position and size of the TALL part, not of the whole object
+            ty, tx = yy[t], xx[t]
+            hazards.append({"xy": world(float(tx.mean()) * dx, float(ty.mean()) * dy),
                             "h_A": round(float(zs[yy, xx].max()), 1),
-                            "size_A": round(float(max(np.ptp(xx) * dx, np.ptp(yy) * dy)), 1)})
+                            "size_A": round(float(max(np.ptp(tx) * dx, np.ptp(ty) * dy, 2 * dx)), 1)})
     yy_all, xx_all = np.mgrid[:z.shape[0], :z.shape[1]]
     X, Y = xx_all * dx, yy_all * dy
     rib = []

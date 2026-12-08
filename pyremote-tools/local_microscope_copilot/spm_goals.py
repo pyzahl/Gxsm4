@@ -127,7 +127,9 @@ def update(name, folder, since_t=None, max_scans=60):
         since_t = time.mktime(time.strptime(str(created), "%Y-%m-%d")) - 14 * 86400 if created else time.time() - 14 * 86400
     scans, gvps = O.session_index(folder, since_t=since_t)
     st["dips"] = [{"xy": d["xy"], "depth_A": d.get("depth_A"), "t": d.get("t")} for d in O.dip_sites(gvps)]
-    new = [s for s in scans if st["processed"].get(s["name"]) != s["mtime"]][-max_scans:]
+    # files written in the last 20 s may still be incomplete (gxsm writes the channels one after another):
+    # leave them for the next update instead of marking them processed with partial data
+    new = [s for s in scans if st["processed"].get(s["name"]) != s["mtime"] and time.time() - s["mtime"] > 20][-max_scans:]
     added = 0
     obs_fn = OBSERVERS.get(meta.get("observer") or "")
     for s in new:
@@ -178,10 +180,21 @@ def update(name, folder, since_t=None, max_scans=60):
         if (st.get("tip") or {}).get("name") != s["name"] or (st.get("tip") or {}).get("mtime") != s["mtime"]:
             try:
                 ts = O.scan_tip_state(s["key"], s["chans"])
+                old = st.get("tip") or {}
+                ref = st.get("tip_ref_prev") or {}
+                if old.get("at_ref_gap") and old.get("base_dF_flat_Hz") is not None and old.get("name") != s["name"]:
+                    ref = {"name": old["name"], "base_dF_Hz": old["base_dF_flat_Hz"], "mtime": old.get("mtime")}
+                    st["tip_ref_prev"] = ref
                 st["tip"] = {"name": s["name"], "mtime": s["mtime"], "mode": ts.get("mode"),
                              "at_ref_gap": ts.get("at_ref_gap"), "base_dF_last_Hz": ts.get("base_dF_last_Hz"),
                              "base_dF_flat_Hz": ts.get("base_dF_flat_Hz"), "unstable": ts.get("unstable"),
                              "double_tip": ts.get("double_tip"), "dF_step_Hz": ts.get("dF_step_Hz")}
+                if st.pop("tip_check_pending", False):
+                    st["tip"]["is_check"] = True            # the tip-check scan itself: the new reference, no jump
+                elif ts.get("at_ref_gap") and ts.get("base_dF_flat_Hz") is not None and ref.get("base_dF_Hz") is not None:
+                    # tip change BETWEEN scans (picked up / dropped something): either sign counts
+                    st["tip"]["jump_Hz"] = round(ts["base_dF_flat_Hz"] - ref["base_dF_Hz"], 2)
+                    st["tip"]["jump_from"] = ref["name"]
             except Exception as e:
                 st["tip"] = {"name": s["name"], "mtime": s["mtime"], "error": str(e)[:100]}
     save_state(name, st)
@@ -216,14 +229,14 @@ def score_pair_contact(c, st, verdicts, period=None):
                                      f"spacing {min(sp):.1f}-{max(sp):.1f} A"})
         if len(sp) >= 2 and max(sp) - min(sp) <= 1.5:
             ev.append({"w": 0.3, "what": f"spacing reproducible within {max(sp) - min(sp):.1f} A over {len(sp)} scans"})
-    if best_px > 0.6:
-        flags.append(f"finest pixel so far {best_px:.2f} A -- zoom at <= 0.5 A/px")
+    if best_px > 0.75:
+        flags.append(f"finest pixel so far {best_px:.2f} A -- zoom at 0.7 A/px")
     pos, neg = _verdict_sets(st["goal"])
     for v in verdicts:
         w = 2.0 if v["verdict"] in pos else -3.0 if v["verdict"] in neg else 0.0
         ev.append({"w": w, "what": f"operator verdict ({v.get('method', '?')}, {v['logged'][:16]}): {v['verdict']}"})
     score = round(sum(e["w"] for e in ev), 2)
-    status = ("rejected" if any(v["verdict"] in neg for v in verdicts) else "STM-supported" if score >= 1.0 and best_px <= 0.6
+    status = ("rejected" if any(v["verdict"] in neg for v in verdicts) else "STM-supported" if score >= 1.0 and best_px <= 0.75
               else "promising (coarse data)" if score >= 0.8 else "touching pair (STM)" if merged else "unclear")
     return {"status": status, "score": score, "evidence": ev, "flags": flags, "best_pixel_A": best_px}
 
@@ -298,14 +311,14 @@ def options(name, assessment, tip=None):
                             f"variable spacing) and backup candidates",
                      "params": {"range_A": 800, "pixel_A": 1.5}})
     if best is not None:
-        if best["best_pixel_A"] > 0.6:
+        if best["best_pixel_A"] > 0.75:
             rng = round(max(120.0, best["length_A"] * 1.5), 0)
             opts.append({"action": "zoom", "candidate": best["id"], "target_xy_A": best["xy"],
                          "value": "high", "cost_min": round(rng / 0.5 * rng / 0.5 * 0.004 / 60 * 2 + 3),
                          "risk": "low",
-                         "why": f"{best['id']} ({best['status']}, score {best['score']}): measure it at 0.5 A/px -- "
+                         "why": f"{best['id']} ({best['status']}, score {best['score']}): measure it at 0.7 A/px -- "
                                 f"decides whether it is worth a CO tip",
-                         "params": {"range_A": rng, "pixel_A": 0.5}})
+                         "params": {"range_A": rng, "pixel_A": 0.7}})
         if best["status"] == "STM-supported" and not co_tip:
             opts.append({"action": "get_co_tip", "candidate": best["id"], "value": "high (unlocks the decisive test)",
                          "cost_min": 90, "risk": "medium: tip conditioning, keep >= 150 A from candidates",
@@ -565,8 +578,21 @@ def load_playbook(name):
         return None, txt
 
 
-def _zoom_obs(c_state, max_px=0.6):
+def _zoom_obs(c_state, max_px=0.75):
     return [o for o in c_state["obs"] if (o.get("pixel_A") or 9) <= max_px and o["kind"] == "merged"]
+
+
+def _empty_zoom(c, st):
+    """a fine frame (<= 0.75 A/px) centred on the candidate, taken after its last sighting, did not see it again:
+    the candidate is not there (e.g. it belongs to an earlier coarse site) -- do not zoom on it again"""
+    last = c.get("last_t") or 0
+    for f in (st.get("frames") or {}).values():
+        if (f.get("pixel_A") or 9) > 0.75 or (f.get("t") or 0) <= last + 60:
+            continue
+        r = float((f.get("range_A") or [0])[0] or 0)
+        if math.hypot(f["offset_A"][0] - c["xy"][0], f["offset_A"][1] - c["xy"][1]) <= 0.25 * r:
+            return True
+    return False
 
 
 def _pick(how, A, st, pb):
@@ -575,11 +601,17 @@ def _pick(how, A, st, pb):
     pos, neg = _verdict_sets(st["goal"])
     sup = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in pos}
     rej = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in neg}
-    C = [c for c in A["candidates"] if c["id"] not in rej and c.get("this_site", True)]
+    C = [c for c in A["candidates"] if c["id"] not in rej and c.get("this_site", True)
+         and not (st["candidates"].get(c["id"]) or {}).get("damaged")]       # buried / altered: never a target again
     if how == "best_unzoomed_touching":
-        C = [c for c in C if c["status"] in TOUCHING and zoomed.get(c["id"]) != "failed"]
+        for c in C:
+            if zoomed.get(c["id"]) not in ("failed", "absent") and _empty_zoom(c, st):
+                zoomed[c["id"]] = "absent"
+                ledger_add(st["goal"], {"kind": "candidate_absent", "candidate": c["id"], "xy": c["xy"],
+                                        "note": "fine zoom on its position found nothing -- not at this place"})
+        C = [c for c in C if c["status"] in TOUCHING and zoomed.get(c["id"]) not in ("failed", "absent")]
         cur = pb.get("candidate")
-        if cur and any(c["id"] == cur for c in C) and zoomed.get(cur) != "failed":
+        if cur and any(c["id"] == cur for c in C) and zoomed.get(cur) not in ("failed", "absent"):
             return next(c for c in C if c["id"] == cur)
         C = [c for c in C if c["id"] not in zoomed] or C
     elif how == "single_reference":
@@ -627,6 +659,23 @@ def _when(cond, A, st, tip):
     t = st.get("tip") or {}
     if k == "tip_degraded":
         op = st.get("tip_operator") or {}
+        if op.get("state") == "tuning":                  # after an agent dip: judged by the next reference-gap scan
+            t_dip = op.get("t_dip") or op.get("t") or 0
+            t_scan = max(float(t.get(k) or 0) for k in ("t_end", "t_start", "mtime"))   # t_end may be missing/invalid
+            done = t.get("at_ref_gap") and t_scan > t_dip and \
+                t.get("base_dF_last_Hz") is not None
+            if not done:
+                return True                              # still degraded until it is measured
+            tgt = op.get("target_dF_Hz")
+            tol = float(v.get("target_tol_Hz", 0.3))
+            if tgt is not None and t["base_dF_last_Hz"] < tgt - tol:
+                return True                              # not back yet -> the next (deeper) dip
+            st.pop("tip_operator", None)                 # recovered: measurements decide again
+            save_state(st["goal"], st)
+            ledger_add(st["goal"], {"kind": "tip_flag", "state": "auto",
+                                    "note": f"recovered: base dF {t['base_dF_last_Hz']} Hz in {t.get('name')} "
+                                            f"(target {tgt})"})
+            return False
         if op.get("state") in ("degraded", "ok"):        # the operator's judgement wins until it is cleared
             return op["state"] == "degraded"
         if t.get("mode") == "CH-AFM":
@@ -640,17 +689,229 @@ def _when(cond, A, st, tip):
         if d is not None and d < float(v.get("dF_worse_than_Hz", -5)):
             bad = True
         return bad
+    if k == "tip_changed":
+        # the base dF jumped between two reference-gap scans (>= jump_Hz, either sign): the tip picked up or dropped
+        # material. Until a tip check on clean terrace (far from all candidates) has run after it, do not scan objects
+        # of interest again -- the tip can drop its load onto them (2026-12-08, P9).
+        if t.get("mode") == "CH-AFM" or t.get("jump_Hz") is None or t.get("is_check"):
+            return False
+        if st.get("tip_check_pending"):
+            return True                                  # check scan started, not measured yet
+        if abs(t["jump_Hz"]) < float((v or {}).get("jump_Hz", 1.0)):
+            return False
+        return float(st.get("tip_checked_t") or 0) < float(t.get("mtime") or 0)
     if k == "co_tip":
         return bool((tip or {}).get("co_tip") or st.get("co_tip")) == bool(v)
     return None
+
+
+DIP_RULES = {"min_from_features_A": 150.0, "min_from_candidates_A": 300.0, "min_from_dips_A": 50.0,
+             "min_from_step_A": 80.0, "min_from_frame_edge_A": 60.0,
+             "first_depth_A": 5.0, "step_A": 2.0, "auto_max_A": 7.0, "max_A": 20.0}
+
+
+def choose_dip_site(name, folder, depth_A=None):
+    """tip fine tune: dip site + depth, deterministic. Site = clean flat Au in the newest scan (feature_map clean_sites:
+    no step edge within 50 A, no hazard within 150 A) that is >= 150 A from every feature (molecules), >= 150 A from
+    the goal's candidates and >= 50 A from earlier dips (last 48 h). Depth: 5 A at 0 V, +2 A per dip of this
+    tune episode (since the tip was flagged degraded) that did not help; above 7 A the operator confirms.
+    Candidates (objects of interest) get 300 A: tip-tune debris must never bury them (operator, 2026-12-08).
+    Also >= 80 A from step edges and >= 60 A inside the frame; flattest site first, then the shortest tip move."""
+    R = DIP_RULES
+    since = time.time() - 48 * 3600
+    sc, gvps = O.session_index(folder, since_t=since)
+    if not sc:
+        return {"error": "no scan in the last 48 h"}
+    dips = O.dip_sites(gvps)
+    fr_new = O.scan_frame(sc[-1]["key"], sc[-1]["chans"])
+    same = [x for x in reversed(sc[-6:]) if O.scan_frame(x["key"], x["chans"])["offset_A"] == fr_new["offset_A"]
+            and O.scan_frame(x["key"], x["chans"])["range_A"] == fr_new["range_A"]][:3]
+    # also the recent overview frames of this coarse site (a small zoom frame rarely has a site 300 A from candidates)
+    import spm_navigation as N
+    t0 = N.site_start(load_state(name))
+    for x in reversed(sc):
+        if len(same) >= 6 or x["mtime"] < t0:
+            break
+        f_ = O.scan_frame(x["key"], x["chans"])
+        if x not in same and float((f_.get("range_A") or [0])[0] or 0) >= 600:
+            same.append(x)
+    A = assess(name)
+    cands = [c["xy"] for c in A["candidates"] if c.get("this_site", True)]
+    tried, best = [], None
+    for s in same:                     # newest first; a scan in progress covers only part of the frame
+        fm = O.feature_map(s["key"], s["chans"])
+        feats = [f["xy"] for f in fm.get("features") or [] if f["kind"] != "dip_mound"]
+        fr = fm.get("frame") or {}
+        half = [float(r) / 2 for r in fr.get("range_A") or [0, 0]]
+        ok_sites, why_not = [], {}
+        for cs in fm.get("clean_sites_all") or fm.get("clean_sites") or []:
+            xy, lxy = cs["xy"], cs["local_xy"]
+            d_f = min([math.hypot(xy[0] - p[0], xy[1] - p[1]) for p in feats] or [1e9])
+            d_c = min([math.hypot(xy[0] - p[0], xy[1] - p[1]) for p in cands] or [1e9])
+            d_d = min([math.hypot(xy[0] - d["xy"][0], xy[1] - d["xy"][1]) for d in dips] or [1e9])
+            d_e = min(half[0] - abs(lxy[0]), half[1] - abs(lxy[1]))
+            d_s = cs.get("dist_step_A")
+            bad = [k for k, ok in (("feature", d_f >= R["min_from_features_A"]),
+                                   ("candidate", d_c >= R["min_from_candidates_A"]), ("dip", d_d >= R["min_from_dips_A"]),
+                                   ("step", d_s is None or d_s >= R["min_from_step_A"]),
+                                   ("frame edge", d_e >= R["min_from_frame_edge_A"])) if not ok]
+            for k in bad:
+                why_not[k] = why_not.get(k, 0) + 1
+            if not bad:
+                ok_sites.append(dict(cs, dist_feature_A=round(d_f, 1), dist_candidate_A=round(min(d_c, 1e6), 1),
+                                     dist_dip_A=round(min(d_d, 1e6), 1), dist_step_A=d_s))
+        # flattest first; among similar ones the shortest tip move (frame centre)
+        ok_sites.sort(key=lambda c: (round(c["roughness_A"] / 0.02), math.hypot(*c["local_xy"])))
+        best = ok_sites[0] if ok_sites else None
+        tried.append(f"{s['name']}: rejected {why_not or 'no clean sites'}")
+        if best is not None:
+            break
+    if best is None:
+        return {"error": "no clean site meets the spacing rules (" + "; ".join(tried) + ") -- move to a cleaner area "
+                         "or choose the site by hand", "scan": sc[-1]["name"]}
+    # depth ladder within this tune episode
+    L = ledger(name)
+    t_flag = max((r["logged"] for r in L if r.get("kind") == "tip_flag" and r.get("state") == "degraded"), default="")
+    mine = [r for r in L if r.get("kind") == "tip_tune_dip" and r["logged"] >= t_flag]
+    d = float(depth_A or (R["first_depth_A"] if not mine else min(R["max_A"], abs(mine[-1]["depth_A"]) + R["step_A"])))
+    return {"scan": s["name"], "frame": fm.get("frame"), "site_xy_A": best["xy"], "site_local_A": best["local_xy"],
+            "depth_A": round(d, 1), "contact_bias_V": 0.0, "auto_ok": d <= R["auto_max_A"], "n_dips_episode": len(mine),
+            "spacing": {k: best[k] for k in ("dist_feature_A", "dist_candidate_A", "dist_dip_A", "dist_step_A",
+                                              "roughness_A")}, "n_sites_ok": len(ok_sites),
+            "dips_world": [x["xy"] for x in dips], "candidates_world": cands, "key": s["key"], "chans": s["chans"],
+            "fmap": fm}
+
+
+def dip_site_figure(site):
+    """the newest scan with the chosen dip site (yellow star + 50 A keep-out ring), earlier dips (x), goal candidates
+    (purple, 150 A keep-out rings)"""
+    import matplotlib.pyplot as plt
+    from microscope_coordinates import ScanGeometry
+    fig = O.plot_map(site["key"], site["chans"], site["fmap"],
+                     proposal={"action": "z_dip", "parameters": {"target_xy_A": site["site_xy_A"]}},
+                     dip_sites_world=site["dips_world"])
+    ax = fig.axes[0]
+    fr = site["frame"]
+    geo = ScanGeometry.from_settings({"RangeX": fr["range_A"][0], "RangeY": fr["range_A"][1], "PointsX": fr["px"][0],
+                                      "PointsY": fr["px"][1], "OffsetX": fr["offset_A"][0],
+                                      "OffsetY": fr["offset_A"][1], "Rotation": fr["alpha_deg"]})
+    l = geo.world_to_local(*site["site_xy_A"])
+    ax.add_patch(plt.Circle((l.x_A, l.y_A), DIP_RULES["min_from_dips_A"], fill=False, ec="#ffdc00", lw=1.2, ls="--"))
+    ax.text(l.x_A + 12, l.y_A + 12, f"DIP {site['depth_A']:.0f} A @ 0 V", color="#ffdc00", fontsize=10, weight="bold",
+            bbox={"facecolor": "black", "alpha": 0.6, "pad": 1, "edgecolor": "none"})
+    for i, c in enumerate(site["candidates_world"]):
+        lc = geo.world_to_local(*c)
+        ax.add_patch(plt.Circle((lc.x_A, lc.y_A), DIP_RULES["min_from_candidates_A"], fill=False, ec="#c070ff", lw=1,
+                                ls=":", label="candidate (150 A keep-out)" if i == 0 else None))
+    ax.set_title(ax.get_title() + f"\ndip site ({site['site_xy_A'][0]:.0f}, {site['site_xy_A'][1]:.0f}) A world", fontsize=9)
+    ax.legend(loc="upper right", fontsize=7, framealpha=0.7)
+    return fig
+
+
+def record_tip_dip(name, site, result):
+    """an agent tip-tune dip was executed: ledger + tip state 'tuning' (the next reference-gap scan decides)"""
+    st = load_state(name)
+    op = st.get("tip_operator") or {}
+    st["tip_operator"] = dict(op, state="tuning", t_dip=time.time())
+    save_state(name, st)
+    ledger_add(name, {"kind": "tip_tune_dip", "t": time.time(), "xy": site["site_xy_A"], "depth_A": site["depth_A"],
+                      "contact_bias_V": site.get("contact_bias_V", 0.0), "result": str(result)[:300]})
+
+
+def record_tip_check(name, xy):
+    """a tip-check frame (clean terrace, far from candidates) was started: the tip_changed interrupt is satisfied once
+    a scan newer than this has been measured"""
+    st = load_state(name)
+    st["tip_checked_t"] = time.time()
+    st["tip_check_pending"] = True
+    save_state(name, st)
+    ledger_add(name, {"kind": "tip_check", "xy": xy})
+
+
+def add_operator_target(name, xy, length_A=100.0, note="", range_A=None, marker_xy=None):
+    """the operator points at something to look at closer (e.g. 'object 5 in the live picture'): it is zoomed next,
+    before further mapping, in the order given. Id O1, O2, ..."""
+    st = load_state(name)
+    T = st.setdefault("operator_targets", [])
+    tid = f"O{len(T) + 1}"
+    T.append({"id": tid, "xy": [round(float(xy[0]), 1), round(float(xy[1]), 1)], "length_A": float(length_A),
+              "note": note, "t": time.time(), "status": "pending"})
+    if range_A:
+        T[-1]["range_A"] = float(range_A)
+    if marker_xy:
+        T[-1]["marker_xy"] = [round(float(marker_xy[0]), 1), round(float(marker_xy[1]), 1)]
+    save_state(name, st)
+    ledger_add(name, {"kind": "operator_target", "candidate": tid, "xy": T[-1]["xy"], "note": note})
+    return tid
+
+
+def _operator_target_frame(tg, st, params):
+    """zoom frame on an operator target: the target + margin; shifted (target kept inside with >= 15 A) so that
+    known tall objects stay outside the frame where possible"""
+    import spm_navigation as N
+    zf = N.zoom_frame({"id": tg["id"], "length_A": tg["length_A"]}, None, params)
+    if tg.get("range_A"):                                  # the operator drew the frame (GXSM rectangle): use it as is
+        zf.update(range_A=float(tg["range_A"]), why=f"operator frame {float(tg['range_A']):.0f} A")
+    r, cx, cy = zf["range_A"], tg["xy"][0], tg["xy"][1]
+    half_t = tg["length_A"] / 2 + 15
+    moved = []
+    t0 = N.site_start(st)
+    hz = [h for h in st.get("hazards") or [] if N._t_of(st, h) >= t0]          # this coarse site only
+    if tg.get("range_A"):                                  # operator-drawn frame: never shifted, only warned
+        inside = [h for h in hz if abs(h["xy"][0] - cx) < r / 2 and abs(h["xy"][1] - cy) < r / 2]
+        zf.update(center=[cx, cy], warn=[f"tall object at ({h['xy'][0]:.0f}, {h['xy'][1]:.0f}) A inside the drawn "
+                                         "frame -- watch the scan" for h in inside])
+        return zf
+    for h in hz:
+        hx, hy = h["xy"]
+        hr = min(30.0, float(h.get("size_A") or 20) / 2) + 10     # big step-like 'hazards' must not inflate this
+        for k, (c, hc, tc) in enumerate(((cx, hx, tg["xy"][0]), (cy, hy, tg["xy"][1]))):
+            if abs(hx - cx) < r / 2 + hr and abs(hy - cy) < r / 2 + hr:
+                need = (r / 2 + hr) - abs(hc - c)            # push the frame away from the hazard along this axis
+                d = -need if hc > c else need
+                lim = r / 2 - half_t                           # the target must stay inside
+                new = max(tc - lim, min(tc + lim, c + d))
+                if k == 0:
+                    cx = new
+                else:
+                    cy = new
+        if abs(hx - cx) < r / 2 + hr and abs(hy - cy) < r / 2 + hr:
+            moved.append(f"tall object at ({hx:.0f}, {hy:.0f}) A still inside -- watch the scan")
+    zf.update(center=[round(cx, 1), round(cy, 1)], warn=moved)
+    return zf
+
+
+def set_afm_spot(name, cid, xy, range_A=60.0, note="", avoid=()):
+    """the AFM target inside a candidate (world A) + frame size; 'avoid' = tall objects that must stay outside the
+    constant-height frame. The AFM prep plan uses it instead of the candidate centre."""
+    st = load_state(name)
+    c = st["candidates"].get(cid)
+    if c is None:
+        return False, f"unknown candidate {cid}"
+    r = float(range_A)
+    for a_ in avoid or []:
+        if abs(a_[0] - xy[0]) < r / 2 + 15 and abs(a_[1] - xy[1]) < r / 2 + 15:
+            return False, f"object at {a_} would be inside (or within 15 A of) the {r:.0f} A AFM frame -- move the spot"
+    c["afm_spot"] = {"xy": [round(float(xy[0]), 1), round(float(xy[1]), 1)], "range_A": r, "note": note,
+                     "avoid": [list(map(float, a_)) for a_ in avoid or []], "t": time.time()}
+    save_state(name, st)
+    ledger_add(name, {"kind": "afm_spot", "candidate": cid, "xy": c["afm_spot"]["xy"], "range_A": r, "note": note})
+    return True, f"AFM spot of {cid}: ({xy[0]:.0f}, {xy[1]:.0f}) A, {r:.0f} A frame" + (f" -- {note}" if note else "")
 
 
 def set_tip_flag(name, state, note=""):
     """operator's tip judgement: 'degraded' (fires tip_degraded interrupts), 'ok' (overrides the measured flags),
     or 'auto' (clear: measurements decide)"""
     st = load_state(name)
-    if state in ("degraded", "ok"):
-        st["tip_operator"] = {"state": state, "t": time.time(), "note": note}
+    if state == "degraded":
+        prev = st.get("tip_operator") or {}
+        tgt = prev.get("target_dF_Hz") if prev.get("state") in ("degraded", "tuning") else None
+        if tgt is None:          # good tip before the degradation: best base dF of the newest scan (start of it)
+            t = st.get("tip") or {}
+            tgt = t.get("base_dF_flat_Hz") if t.get("at_ref_gap") else None
+        st["tip_operator"] = {"state": state, "t": time.time(), "note": note, "target_dF_Hz": tgt}
+    elif state in ("ok", "tuning"):
+        st["tip_operator"] = dict(st.get("tip_operator") or {}, state=state, t=time.time(), note=note)
     else:
         st.pop("tip_operator", None)
     save_state(name, st)
@@ -778,6 +1039,12 @@ def _action(step, cand, st, A=None):
     if cand:
         a["candidate"] = cand["id"]
         a["target_xy_A"] = cand["xy"]
+    spot = (st["candidates"].get(cand["id"]) or {}).get("afm_spot") if cand else None
+    if do == "hrafm" and spot:
+        # operator-set AFM spot inside the candidate (e.g. the clean touching part, clear of a blob)
+        a["target_xy_A"] = spot["xy"]
+        p["range_A"] = spot.get("range_A") or p.get("range_A")
+        a["nav"] = f"AFM spot of {cand['id']}: {spot.get('note') or ''}"
     if do == "zoom" and cand:
         zf = N.zoom_frame(cand, st["candidates"].get(cand["id"]), p)
         p.update(range_A=zf["range_A"], pixel_A=zf["pixel_A"])
@@ -816,9 +1083,37 @@ def playbook_state(name, A=None, tip=None, advance=True):
                "resumes": cur["id"]}
         save_state(name, st)
         return res
+    # operator targets ('look closer at object 5'): zoom on them first, in order
+    zstep = next((s for s in pbdef["steps"] if s.get("do") == "zoom"), {"params": {"pixel_A": 0.7, "margin_frac": 0.25,
+                                                                                  "min_range_A": 120}})
+    for tg in st.get("operator_targets") or []:
+        if tg["status"] != "pending":
+            continue
+        zf = _operator_target_frame(tg, st, zstep.get("params"))
+        done = [f for f in (st.get("frames") or {}).values() if (f.get("pixel_A") or 9) <= 0.75 and
+                (f.get("t") or 0) > tg["t"] and math.hypot(f["offset_A"][0] - zf["center"][0],
+                                                            f["offset_A"][1] - zf["center"][1]) < 0.25 * zf["range_A"]]
+        if done:
+            tg["status"] = "zoomed"
+            ledger_add(name, {"kind": "operator_target_zoomed", "candidate": tg["id"], "xy": tg["xy"]})
+            continue
+        a = {"action": "zoom", "step": "OP_zoom", "candidate": tg["id"], "target_xy_A": zf["center"],
+             "params": {"range_A": zf["range_A"], "pixel_A": zf["pixel_A"], "margin_frac": 0.0},
+             "nav": f"operator target {tg['id']} ({tg.get('note') or ''}): {zf['range_A']:.0f} A frame"
+                    + (", shifted to keep tall objects out" if zf["center"] != tg["xy"] else "")
+                    + ("; " + "; ".join(zf["warn"]) if zf["warn"] else ""),
+             "why": f"operator target {tg['id']}", "value": "operator", "risk": "low", "cost_min": None}
+        save_state(name, st)
+        return {"step": {"id": "OP_zoom", "title": f"Zoom on operator target {tg['id']} -- {tg.get('note') or ''}",
+                         "do": "zoom"}, "candidate": {"id": tg["id"], "xy": tg["xy"], "length_A": tg["length_A"]},
+                "tests": [], "status": "pending", "action": a, "trail": [f"operator target {tg['id']}"],
+                "resumes": pb.get("step")}
     for _ in range(len(order) + 2):
         step = steps.get(pb["step"]) or steps[order[0]]
         cand = _pick(step.get("pick"), A, st, pb) if step.get("pick") else None
+        if not step.get("pick") and step["do"] not in ("survey",) and pb.get("candidate"):
+            # steps without their own pick (operator look, CO tip, ...) continue on the plan's current candidate
+            cand = next((c for c in A["candidates"] if c["id"] == pb["candidate"]), None)
         if step.get("pick") and cand is None and step["do"] == "zoom":
             # nothing left to zoom: back to the nearest earlier scouting step (zoom out, new ground)
             i = order.index(step["id"])
@@ -1115,7 +1410,8 @@ interrupts:            # checked before every step, in order; the interrupted st
   - id: I1_...
     title: ...
     when: {co_tip: true}                              # or {tip_degraded: {dF_worse_than_Hz: -5, dF_drop_Hz: 0.5}}
-    do: hrafm | tip_tune | ask_operator | zoom | survey | get_co_tip
+                                                      # or {tip_changed: {jump_Hz: 1.0}}
+    do: hrafm | tip_tune | tip_check | ask_operator | zoom | survey | get_co_tip
     pick: best_relevant_for_afm                       # optional target choice
     note: "..."
 steps:                 # run in order; a step passes when ALL its tests pass
@@ -1142,7 +1438,8 @@ Actions: survey (the navigation picks the next frame: frontier of the explored a
 travel, away from hazards and dips; after a zoom it returns to survey scale; asks for a coarse move when the
 reachable area is used up), zoom (frame on the target with margin; a context frame first if the target was always
 cut by a frame edge), ask_operator (question), get_co_tip,
-hrafm (AFM prep plan on the target), tip_tune (tip_tune_metal scenario).
+hrafm (AFM prep plan on the target), tip_tune (tip_tune_metal scenario), tip_check (250 A frame on clean terrace >= 300 A
+from all candidates, no dip: re-measure the tip after it changed).
 Keep steps small and checkable. Safety rules of the agent (instructions.md) always apply.
 """
 
@@ -1225,6 +1522,9 @@ def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"
         "## Goal (goal.md, written by the operator)", goal_txt.strip()[:6000],
         "", "## Current plan (plan.md)", plan[:6000],
         "", "## Current plan step", playbook_md(res) if res else "none",
+        "", "## Executor (what the GUI has planned / done; the ONLY source for 'what is happening')",
+        json.dumps(st.get("executor"), indent=1) if st.get("executor") else "no executor plan yet",
+        "tip state (operator / agent): " + json.dumps(st.get("tip_operator")),
         "", "## Measurements", f"scans processed: {len(st.get('processed') or {})}, map frames: "
                                f"{len(st.get('frames') or {})}, tip (newest scan): {json.dumps(st.get('tip'))}",
         "candidates (best first):", json.dumps(cands, indent=1)[:3500],
@@ -1431,9 +1731,9 @@ def draft_plan(name, who="local", gpu=True):
     return txt, msg
 
 
-ACTIONS = ("survey", "zoom", "ask_operator", "get_co_tip", "hrafm", "tip_tune")
+ACTIONS = ("survey", "zoom", "ask_operator", "get_co_tip", "hrafm", "tip_tune", "tip_check")
 PICKS = ("best_unzoomed_touching", "best_supported", "single_reference", "best_relevant_for_afm")
-WHENS = ("co_tip", "tip_degraded")
+WHENS = ("co_tip", "tip_degraded", "tip_changed")
 
 
 def split_front_matter(txt):

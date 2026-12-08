@@ -15,7 +15,8 @@ Outputs (default ~/spm-copilot-experience/, outside the per-user BNLBox2T shares
   summary.md            statistics: tip-action outcomes by kind, depth, contact bias, substrate;
                         exploration patterns (mosaic runs, zoom-ins = "something interesting found")
 
-The game view of an SPM session (operator, 2026-12-03): explore the unknown (mapping), avoid traps (tip hazards),
+NOTE: an ANALOGY only (operator, 2026-12-08) -- not the agent's vocabulary; GUI, plans and prompts use plain
+terms. The game view of an SPM session (operator, 2026-12-03): explore the unknown (mapping), avoid traps (tip hazards),
 find the "gold" (CO, target molecules), keep up "health" (tip tuning), take only calculated risks -- toward the
 goal (molecular features). tip_actions = the health/risk moves, scan_sequences = the exploration moves.
 """

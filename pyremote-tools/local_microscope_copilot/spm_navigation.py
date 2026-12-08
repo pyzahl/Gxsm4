@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exploration and navigation for the SPM agent: the 'fog of war'.
+"""Exploration and navigation for the SPM agent: mapping the unexplored area.
 
 Works on the frames a goal has seen (agent/goals/<goal>/state.json: frames with offset, range, pixel size),
 plus hazards, dip sites and candidates. Deterministic; no instrument access.
@@ -114,6 +114,15 @@ def score_cells(st, cov, candidates=(), weights=None):
     dips = [d for d in st.get("dips") or [] if (d.get("t") or 0) >= t0]
     pool = [c for c in cov["cells"].values() if c["frontier"]] or \
            ([c for c in cov["cells"].values() if not c["explored"]] if cov["n_explored"] == 0 else [])
+    # damaged / buried objects of interest (tip transfer, debris): new frames keep a good distance (operator, 2026-12-08)
+    damaged = [c["xy"] for c in (st.get("candidates") or {}).values() if c.get("damaged")]
+    keep_out = float(w.get("damaged_keep_out_A", 300.0))       # frame edge >= 300 A from a damaged object
+
+    def _clear(c):
+        x, y = c["xy"]
+        return not any(abs(dx_[0] - x) < half + keep_out and abs(dx_[1] - y) < half + keep_out for dx_ in damaged)
+    pool = [c for c in pool if _clear(c)] or \
+        [c for c in cov["cells"].values() if not c["explored"] and c.get("reachable", True) and _clear(c)]
     out = []
     for c in pool:
         x, y = c["xy"]
@@ -137,13 +146,23 @@ def score_cells(st, cov, candidates=(), weights=None):
 def next_survey_frame(st, plan_params=None, candidates=()):
     """the next scouting frame (survey scale), or exhausted"""
     cov = coverage(st, plan_params)
-    ranked = score_cells(st, cov, candidates)
     sp = cov["survey"]
+    if cov["n_explored"] == 0:
+        # fresh site (after a hyperjump / coarse move): the first map at offset 0,0 (operator, 2026-12-08)
+        return {"exhausted": False, "center_xy_A": [0.0, 0.0], "range_A": sp["range_A"], "pixel_A": sp["pixel_A"],
+                "why": "new site: first map at offset 0,0", "ranked": [], "coverage": cov}
+    ranked = score_cells(st, cov, candidates)
     if not ranked:
         return {"exhausted": True, "coverage": cov,
                 "why": f"no reachable unexplored frame left ({cov['n_explored']}/{cov['n_cells']} cells explored within "
-                       f"+-{REACH_A:.0f} A): a coarse move is needed -- operator decision"}
+                       f"+-{REACH_A:.0f} A): time for a 'hyperjump' -- a coarse move to pristine, never seen area "
+                       f"(operator procedure, e.g. 2 coarse steps to the right); then mark 'New site'"}
     best = ranked[0]
+    if best["score"] < float((plan_params or {}).get("messy_score_min", -0.6)):
+        return {"exhausted": True, "coverage": cov, "ranked": ranked[:8],
+                "why": f"the reachable area is getting messy: the best unexplored frame scores {best['score']} "
+                       f"({', '.join(f'{k} {v:+.2f}' for k, v in best['parts'].items())}) -- consider a 'hyperjump' "
+                       f"(coarse move to pristine area, operator procedure); then mark 'New site'"}
     par = parent_overview(st, sp)
     why = (f"frontier cell {best['ij']} at ({best['xy'][0]:.0f}, {best['xy'][1]:.0f}) A: "
            f"{best['finds_near']} ribbon(s)/pair(s) found nearby, travel {best['travel_A']} A, "
@@ -164,10 +183,10 @@ def zoom_frame(cand, cand_state, params):
     full = any(not o.get("at_edge") for o in (cand_state or {}).get("obs", []))
     if edge and not full:
         rng = round(min(2000.0, max(2.0 * L, 200.0)))
-        return {"range_A": rng, "pixel_A": max(0.75, float(p.get("pixel_A", 0.5))), "context": True,
+        return {"range_A": rng, "pixel_A": max(1.0, float(p.get("pixel_A", 0.7))), "context": True,
                 "why": f"{cand['id']} was always cut by the frame edge: context frame {rng} A first to see all of it"}
     rng = round(max(float(p.get("min_range_A", 120)), L * (1 + 2 * m)))
-    return {"range_A": rng, "pixel_A": float(p.get("pixel_A", 0.5)), "context": False,
+    return {"range_A": rng, "pixel_A": max(0.7, float(p.get("pixel_A", 0.7))), "context": False,
             "why": f"zoom on {cand['id']}: {L:.0f} A + {int(m * 100)} % margin each side"}
 
 
