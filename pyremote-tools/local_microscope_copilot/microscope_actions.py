@@ -1609,8 +1609,12 @@ class MicroscopeActionRunner:
         store_last=True,
         pre_fetch_settle_s=0.0,
         chunk_delay_s=0.0,
+        sls_window=None,
     ):
-        """Fetch scan channel data from line 0 through y_current in chunks."""
+        """Fetch scan channel data from line 0 through y_current in chunks.
+
+        sls_window: optional dict {xs, xn, ys, yn} (pixels) of an active Sub Line Scan; then only rows ys..y_current
+        (at most ys+yn) and columns xs..xs+xn are returned -- the part actually being scanned."""
         if self.dry_run:
             return None, {"dry_run": True}
 
@@ -1621,6 +1625,11 @@ class MicroscopeActionRunner:
         if y_current is None:
             y_current = int(float(gxsm.y_current()))
         y_count = ny if y_current >= ny - 1 else max(1, min(ny, int(y_current) + 1))
+        y_start = 0
+        if sls_window:
+            y_start = max(0, min(ny - 1, int(sls_window["ys"])))
+            y_end = min(ny, y_start + int(sls_window["yn"]), max(y_start + 1, int(y_current) + 1))
+            y_count = max(1, y_end - y_start)
 
         # GXSM4 currently provides a 16 MB PySHM block for get_slice data.
         # Keep one returned float image chunk comfortably below that limit.
@@ -1637,8 +1646,8 @@ class MicroscopeActionRunner:
             time.sleep(float(pre_fetch_settle_s))
 
         chunks = []
-        for yi in range(0, y_count, effective_chunk_lines):
-            yn = min(effective_chunk_lines, y_count - yi)
+        for yi in range(y_start, y_start + y_count, effective_chunk_lines):
+            yn = min(effective_chunk_lines, y_start + y_count - yi)
             block = self.get_slice_array(gxsm, channel, 0, 0, yi, yn)
             if block.ndim != 2:
                 raise RuntimeError(
@@ -1652,7 +1661,12 @@ class MicroscopeActionRunner:
                 time.sleep(float(chunk_delay_s))
 
         image = np.vstack(chunks)
+        if sls_window:
+            xs = max(0, min(nx - 1, int(sls_window["xs"])))
+            image = image[:, xs:min(nx, xs + int(sls_window["xn"]))]
         meta = {
+            "sls_window": dict(sls_window) if sls_window else None,
+            "y_start": int(y_start),
             "channel": channel,
             "dimensions": list(dims),
             "y_current": int(y_current),

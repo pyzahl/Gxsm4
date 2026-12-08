@@ -23,6 +23,20 @@
     "Use qwen3:4b as the default CPU-friendly local model.",
     "Use qwen3:8b if local speed is acceptable and better reasoning is needed.",
     "For Gemma testing, use gemma3:12b on a 16 GB GPU first; gemma3:27b may spill or run slowly.",
-    "The LLM may request tools, but this wrapper owns safety checks and confirmations."
-  ]
+    "The LLM may request tools, but this wrapper owns safety checks and confirmations.",
+    "agent_model: model for the SPM Agent decision step (spm_agent.py); must be installed in Ollama."
+  ],
+  "agent_model": "gemma3:12b",
+  "large_model": {
+    "enabled": true,
+    "backend": "claude-code",
+    "model_cli": "opus",
+    "claude_cli": "",
+    "model": "claude-opus-5-5",
+    "base_url": "https://api.anthropic.com",
+    "api_key_env": "ANTHROPIC_API_KEY",
+    "secrets_file": "~/.config/microscope-copilot/secrets.env",
+    "key_header": "x-api-key",
+    "note": "Large model for goal discussions and plan drafts. backend 'claude-code' runs the Claude Code CLI headless (claude -p) under the operator's own Claude Code login, read-only (Read tool only); backend 'api' uses base_url/model with a key from api_key_env or the private secrets_file (chmod 600, outside the repository). Sending goal data there publishes it outside the lab."
+  }
 }

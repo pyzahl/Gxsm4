@@ -609,7 +609,19 @@ Do not commit:
 - `logs/`,
 - `__pycache__/`,
 - live scan output images, `.npy`, `.npz`, and generated reports unless a
-  particular file is intentionally promoted to a documented fixture.
+  particular file is intentionally promoted to a documented fixture,
+- `spm_review_users.json` (lists facility users; template:
+  `spm_review_users.example.json`),
+- `agent/goals/` (unpublished science plus runtime state: state.json,
+  ledger.jsonl, briefing.md, candidate pictures), `agent/sessions/*.md`
+  decision logs and `agent/.history/` backups,
+- LaTeX build products and generated PDFs/PPTX in `slides/`.
+
+SPM agent files that ARE source and belong in git: `agent/instructions.md`,
+`agent/memory.md`, `agent/scenarios/*.md` and the shared knowledge base
+`agent/knowledge/` (see its README; it is sent to the online model when that
+is enabled, so it never holds credentials or personal data). Design:
+`docs/spm_agent_plan.md`.
 
 The working root outside `local_microscope_copilot/` contains many historical
 experiment artifacts from earlier live sessions. Treat them as local data, not

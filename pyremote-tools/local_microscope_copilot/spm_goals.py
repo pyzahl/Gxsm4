@@ -1,0 +1,1535 @@
+#!/usr/bin/env python3
+"""Scientific goals for the SPM agent: hypotheses, evidence, candidates, and the reasoning about what to do next.
+
+A goal is a Markdown file in agent/goals/<name>.md with a YAML front matter block (hypotheses, measurable
+signatures, stages, success criteria, constraints; written by the operator) and free text for the reasoning model.
+Per goal the agent keeps, in agent/goals/<name>/:
+  state.json     candidates (persistent ids, world positions), processed scans, calibration
+  ledger.jsonl   every observation and operator verdict, with the hypothesis it favours and its weight
+  notebook.md    the agent's reasoning entries (what was seen, what it means, what next, and why)
+
+The split of work:
+  observer (deterministic)  -> measurements per scan (e.g. spm_observers.ribbon_pairs for ribbon-pair goals)
+  scorer   (deterministic)  -> evidence items per candidate: transparent rules from the goal's signatures
+  options  (deterministic)  -> what could be done next, with value, cost and risk
+  deliberation (LLM or rules) -> reads all of it plus the goal text and model image, weighs the options, picks one,
+                               says what result would change its mind; the gateway validates, the operator confirms
+"""
+import base64
+import datetime as dt
+import glob
+import json
+import math
+import os
+import time
+
+import yaml
+
+import spm_observers as O
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GOAL_DIR = os.path.join(HERE, "agent", "goals")
+MERGE_RADIUS_A = 35.0          # observations within this distance belong to the same candidate
+
+
+# ------------------------------------------------------------------------------------------------ goal files
+def list_goals():
+    """a goal = a folder agent/goals/<name>/ with goal.md (free text by the operator)"""
+    return sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(GOAL_DIR, "*", "goal.md")))
+
+
+def safe_name(name):
+    import re
+    n = re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "").strip()).strip("_")[:60]
+    return n.lower()
+
+
+def create_goal(name, text=""):
+    n = safe_name(name)
+    if not n:
+        raise ValueError("empty goal name")
+    p = goal_path(n, "goal.md")
+    if not os.path.exists(p):
+        open(p, "w").write(text or f"# Goal: {name}\n\nWhat do you want to find out or achieve? What do you already know, "
+                                   f"what do you suspect, what would count as success?\n")
+        new_discussion(n, "first plan")
+    return n
+
+
+def load_goal(name):
+    txt = open(goal_path(name, "goal.md")).read()
+    meta, body = {}, txt
+    if txt.startswith("---\n") and "\n---\n" in txt[4:]:
+        end = txt.index("\n---\n", 4)
+        meta = yaml.safe_load(txt[4:end]) or {}
+        body = txt[end + 5:]
+    meta.setdefault("goal", name)
+    # optional measurement modules (named in the goal or plan front matter); a goal without them still works:
+    # map coverage, tip state, operator checks and verdicts
+    pm = (load_playbook(name)[0] or {}) if os.path.exists(goal_path(name, "plan.md")) else {}
+    for k in ("observer", "scorer"):
+        if pm.get(k):
+            meta[k] = pm[k]
+    return meta, txt if not meta.get("hypotheses") else body
+
+
+def goal_path(name, *parts):
+    d = os.path.join(GOAL_DIR, name)
+    os.makedirs(d, exist_ok=True)
+    if len(parts) > 1:
+        os.makedirs(os.path.join(d, *parts[:-1]), exist_ok=True)
+    return os.path.join(d, *parts)
+
+
+def load_state(name):
+    p = goal_path(name, "state.json")
+    if os.path.exists(p):
+        return json.load(open(p))
+    return {"goal": name, "candidates": {}, "processed": {}, "calibration": [], "next_id": 1}
+
+
+def save_state(name, st):
+    p = goal_path(name, "state.json")
+    json.dump(st, open(p + ".tmp", "w"), indent=1, default=str)
+    os.replace(p + ".tmp", p)
+
+
+def ledger_add(name, rec):
+    rec = dict(rec, logged=dt.datetime.now().isoformat(timespec="seconds"))
+    with open(goal_path(name, "ledger.jsonl"), "a") as f:
+        f.write(json.dumps(rec, default=str) + "\n")
+
+
+def ledger(name):
+    p = goal_path(name, "ledger.jsonl")
+    if not os.path.exists(p):
+        return []
+    return [json.loads(l) for l in open(p) if l.strip()]
+
+
+# ------------------------------------------------------------------------------------------------ observation
+def _nearest(cands, xy):
+    best, bd = None, 1e9
+    for cid, c in cands.items():
+        d = math.hypot(c["xy"][0] - xy[0], c["xy"][1] - xy[1])
+        if d < bd:
+            best, bd = cid, d
+    return (best, bd) if best is not None else (None, None)
+
+
+def update(name, folder, since_t=None, max_scans=60):
+    """scans not processed yet: map frames and tip state (every goal), plus the goal's observer if it names one
+    (e.g. ribbon_pairs -> candidate pairs)"""
+    meta, _ = load_goal(name)
+    st = load_state(name)
+    if since_t is None:
+        created = meta.get("created")
+        since_t = time.mktime(time.strptime(str(created), "%Y-%m-%d")) - 14 * 86400 if created else time.time() - 14 * 86400
+    scans, gvps = O.session_index(folder, since_t=since_t)
+    st["dips"] = [{"xy": d["xy"], "depth_A": d.get("depth_A"), "t": d.get("t")} for d in O.dip_sites(gvps)]
+    new = [s for s in scans if st["processed"].get(s["name"]) != s["mtime"]][-max_scans:]
+    added = 0
+    obs_fn = OBSERVERS.get(meta.get("observer") or "")
+    for s in new:
+        try:
+            if obs_fn is None:                    # generic goal: only the frame (map coverage)
+                fr = O.scan_frame(s["key"], s["chans"])
+                rp = {"frame": {"range_A": fr["range_A"], "offset_A": fr["offset_A"]}, "pairs": [], "singles": [],
+                      "pixel_A": fr.get("pixel_A")}
+            else:
+                rp = obs_fn(s["key"], s["chans"])
+        except Exception as e:
+            st["processed"][s["name"]] = s["mtime"]
+            ledger_add(name, {"kind": "observer_error", "scan": s["name"], "error": str(e)[:160]})
+            continue
+        st["processed"][s["name"]] = s["mtime"]
+        cal = dict(rp.get("calibration") or {}, scan=s["name"], pixel_A=rp.get("pixel_A"))
+        if rp.get("frame") and (not st.get("last_frame") or s["mtime"] >= st["last_frame"].get("t", 0)):
+            st["last_frame"] = dict(rp["frame"], scan=s["name"], t=s["mtime"])
+        if rp.get("frame"):
+            st.setdefault("frames", {})[s["name"]] = dict(rp["frame"], t=s["mtime"], pixel_A=rp.get("pixel_A"))
+        for hz in rp.get("hazards") or []:
+            hl = st.setdefault("hazards", [])
+            if not any(math.hypot(x["xy"][0] - hz["xy"][0], x["xy"][1] - hz["xy"][1]) < 20 for x in hl):
+                hl.append(dict(hz, scan=s["name"], t=s["mtime"]))
+        for sg in rp.get("singles") or []:
+            sl = st.setdefault("singles", [])
+            if not any(math.hypot(x["xy"][0] - sg["xy"][0], x["xy"][1] - sg["xy"][1]) < MERGE_RADIUS_A for x in sl):
+                sl.append(dict(sg, scan=s["name"], pixel_A=rp.get("pixel_A"), t=s["mtime"]))
+        st["calibration"] = [c for c in st["calibration"] if c.get("scan") != s["name"]] + [cal]
+        for p in rp.get("pairs") or []:
+            cid, d = _nearest(st["candidates"], p["xy"])
+            if cid is None or d > MERGE_RADIUS_A:
+                cid = f"P{st['next_id']}"
+                st["next_id"] += 1
+                st["candidates"][cid] = {"id": cid, "xy": p["xy"], "first_seen": s["name"], "obs": []}
+            c = st["candidates"][cid]
+            c["obs"] = [o for o in c["obs"] if o.get("scan") != s["name"]]
+            c["obs"].append(dict(p, scan=s["name"], t=s["mtime"], pixel_A=rp.get("pixel_A"),
+                                 single_width_A=cal.get("single_width_A"),
+                                 single_period_A=cal.get("single_period_A")))
+            # position = mean of observations (drift between scans is small compared with the merge radius)
+            c["xy"] = [round(sum(o["xy"][0] for o in c["obs"]) / len(c["obs"]), 1),
+                       round(sum(o["xy"][1] for o in c["obs"]) / len(c["obs"]), 1)]
+            added += 1
+    # tip state from the newest scan (the playbook's tip rules use it)
+    if scans:
+        s = scans[-1]
+        if (st.get("tip") or {}).get("name") != s["name"] or (st.get("tip") or {}).get("mtime") != s["mtime"]:
+            try:
+                ts = O.scan_tip_state(s["key"], s["chans"])
+                st["tip"] = {"name": s["name"], "mtime": s["mtime"], "mode": ts.get("mode"),
+                             "at_ref_gap": ts.get("at_ref_gap"), "base_dF_last_Hz": ts.get("base_dF_last_Hz"),
+                             "base_dF_flat_Hz": ts.get("base_dF_flat_Hz"), "unstable": ts.get("unstable"),
+                             "double_tip": ts.get("double_tip"), "dF_step_Hz": ts.get("dF_step_Hz")}
+            except Exception as e:
+                st["tip"] = {"name": s["name"], "mtime": s["mtime"], "error": str(e)[:100]}
+    save_state(name, st)
+    return {"scans_processed": len(new), "observations_added": added, "candidates": len(st["candidates"])}
+
+
+def ribbon_period(st):
+    """session calibration: median single-ribbon period over scans with >= 2 measured ribbons"""
+    v = [c["single_period_A"] for c in st.get("calibration") or []
+         if c.get("single_period_A") and (c.get("single_period_n") or 0) >= 2]
+    v.sort()
+    return round(v[len(v) // 2], 2) if v else None
+
+
+# ------------------------------------------------------------------------------------------------ scoring
+def score_pair_contact(c, st, verdicts, period=None):
+    """generic built-in scorer for ribbon_pairs candidates: touching vs separate, spacing reproducibility, pixel size,
+    operator verdicts (weights from the plan's verdicts_positive / verdicts_negative). Goal-specific scorers live in
+    the goal folder (scorer_<name>.py, see get_scorer)."""
+    obs = c["obs"]
+    merged = [o for o in obs if o["kind"] == "merged"]
+    sep = [o for o in obs if o["kind"] == "separate"]
+    best_px = min((o.get("pixel_A") or 9) for o in obs)
+    ev, flags = [], []
+    if sep and not merged and min(o["spacing_A"] for o in sep) > 1.6 * (sep[0].get("single_width_A") or 25):
+        return {"status": "not touching", "score": -3.0, "evidence": [
+            {"w": -3.0, "what": f"ribbons {min(o['spacing_A'] for o in sep):.0f} A apart with a gap: not in contact"}],
+            "flags": [], "best_pixel_A": best_px}
+    if merged:
+        sp = [o["spacing_A"] for o in merged]
+        ev.append({"w": 0.5, "what": f"two ribbons joined without a visible gap in {len(merged)} scan(s), ridge "
+                                     f"spacing {min(sp):.1f}-{max(sp):.1f} A"})
+        if len(sp) >= 2 and max(sp) - min(sp) <= 1.5:
+            ev.append({"w": 0.3, "what": f"spacing reproducible within {max(sp) - min(sp):.1f} A over {len(sp)} scans"})
+    if best_px > 0.6:
+        flags.append(f"finest pixel so far {best_px:.2f} A -- zoom at <= 0.5 A/px")
+    pos, neg = _verdict_sets(st["goal"])
+    for v in verdicts:
+        w = 2.0 if v["verdict"] in pos else -3.0 if v["verdict"] in neg else 0.0
+        ev.append({"w": w, "what": f"operator verdict ({v.get('method', '?')}, {v['logged'][:16]}): {v['verdict']}"})
+    score = round(sum(e["w"] for e in ev), 2)
+    status = ("rejected" if any(v["verdict"] in neg for v in verdicts) else "STM-supported" if score >= 1.0 and best_px <= 0.6
+              else "promising (coarse data)" if score >= 0.8 else "touching pair (STM)" if merged else "unclear")
+    return {"status": status, "score": score, "evidence": ev, "flags": flags, "best_pixel_A": best_px}
+
+
+def _verdict_sets(name):
+    """(positive, negative) verdict words from the plan front matter: verdicts_positive / verdicts_negative"""
+    pm = (load_playbook(name)[0] or {}) if os.path.exists(goal_path(name, "plan.md")) else {}
+    return set(pm.get("verdicts_positive") or []), set(pm.get("verdicts_negative") or [])
+
+
+def get_scorer(name, scorer):
+    """built-in scorer, or agent/goals/<goal>/scorer_<scorer>.py (function score) -- project-specific scoring stays
+    with the goal (and out of the public code)"""
+    if scorer in SCORERS:
+        return SCORERS[scorer]
+    p = goal_path(name, f"scorer_{scorer}.py")
+    if not os.path.exists(p):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"goal_scorer_{name}_{scorer}", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.score
+
+
+SCORERS = {"pair_contact": score_pair_contact}
+OBSERVERS = {"ribbon_pairs": lambda key, chans: O.ribbon_pairs(key, chans)}
+
+
+def assess(name):
+    meta, _ = load_goal(name)
+    st = load_state(name)
+    L = ledger(name)
+    out = []
+    for cid, c in st["candidates"].items():
+        verdicts = [r for r in L if r.get("kind") == "verdict" and r.get("candidate") == cid]
+        fn = get_scorer(name, meta.get("scorer"))
+        if fn is None:
+            continue
+        sc = fn(c, st, verdicts, ribbon_period(st))
+        last = max(c["obs"], key=lambda o: o["t"])
+        out.append({"id": cid, "xy": c["xy"], "n_scans": len(c["obs"]), "last_scan": last["scan"], "last_t": last["t"],
+                    "length_A": max(o.get("overlap_A") or 0 for o in c["obs"]), **sc})
+    import spm_navigation as N
+    t0 = N.site_start(st)
+    for x in out:
+        x["this_site"] = x["last_t"] >= t0 - 1
+    # travel cost: distance from the current frame centre; similar evidence -> the nearer candidate first
+    # (0.1 score per 1000 A; far areas may be out of reach after coarse moves)
+    lf = (st.get("last_frame") or {}).get("offset_A")
+    for x in out:
+        x["dist_A"] = round(math.hypot(x["xy"][0] - lf[0], x["xy"][1] - lf[1])) if lf else None
+        x["rank_score"] = round(x["score"] - 0.1 * (x["dist_A"] or 0) / 1000.0, 3)
+    out.sort(key=lambda x: (not x["this_site"], -x["rank_score"], -x["last_t"]))
+    return {"goal": name, "ribbon_period_A": ribbon_period(st), "candidates": out,
+            "n_scans_processed": len(st["processed"])}
+
+
+# ------------------------------------------------------------------------------------------------ options
+def options(name, assessment, tip=None):
+    """next moves toward the goal with rough value/cost/risk. 'value' = how much the result can change the
+    assessment; 'cost' = minutes of instrument time; risk = what can be lost."""
+    meta, _ = load_goal(name)
+    C = [c for c in assessment["candidates"] if c["status"] not in ("not touching", "rejected")]
+    best = C[0] if C else None
+    co_tip = bool(tip and tip.get("co_tip"))
+    opts = []
+    if best is None or len(C) < 3:
+        opts.append({"action": "survey", "value": "high" if best is None else "medium", "cost_min": 25, "risk": "low",
+                     "why": "no touching pair yet" if best is None else
+                            f"only {len(C)} touching pair(s): more pairs give the spacing statistics (fixed vs "
+                            f"variable spacing) and backup candidates",
+                     "params": {"range_A": 800, "pixel_A": 1.5}})
+    if best is not None:
+        if best["best_pixel_A"] > 0.6:
+            rng = round(max(120.0, best["length_A"] * 1.5), 0)
+            opts.append({"action": "zoom", "candidate": best["id"], "target_xy_A": best["xy"],
+                         "value": "high", "cost_min": round(rng / 0.5 * rng / 0.5 * 0.004 / 60 * 2 + 3),
+                         "risk": "low",
+                         "why": f"{best['id']} ({best['status']}, score {best['score']}): measure it at 0.5 A/px -- "
+                                f"decides whether it is worth a CO tip",
+                         "params": {"range_A": rng, "pixel_A": 0.5}})
+        if best["status"] == "STM-supported" and not co_tip:
+            opts.append({"action": "get_co_tip", "candidate": best["id"], "value": "high (unlocks the decisive test)",
+                         "cost_min": 90, "risk": "medium: tip conditioning, keep >= 150 A from candidates",
+                         "why": "bond-resolved AFM is the decisive test"})
+        if co_tip:
+            opts.append({"action": "hrafm", "candidate": best["id"], "target_xy_A": best["xy"],
+                         "value": "decisive", "cost_min": 40, "risk": "medium: tip/CO loss",
+                         "why": f"constant-height AFM over one link of {best['id']}"})
+        opts.append({"action": "ask_operator", "value": "medium", "cost_min": 1, "risk": "none",
+                     "why": f"operator judgement on {best['id']} from the images (the signatures named in the goal)"})
+    return opts
+
+
+def baseline_choice(assessment, opts):
+    """deterministic reference reasoning (also the fallback when no model is available)"""
+    # cheap and informative first: a fine zoom (minutes) before a CO tip (1-2 h); the decisive AFM once a CO tip
+    # and a well-supported candidate exist
+    pref = ["hrafm", "zoom", "get_co_tip", "survey", "ask_operator"]
+    for a in pref:
+        for o in opts:
+            if o["action"] == a:
+                return o
+    return {"action": "ask_operator", "why": "nothing to do"}
+
+
+# ------------------------------------------------------------------------------------------------ deliberation
+DELIB_SCHEMA = {
+    "assessment": "2-4 sentences: where the goal stands, in plain words",
+    "evidence": {"H1": "what supports the goal hypothesis H1 (cite candidate ids and numbers)",
+                 "H0": "what supports the null hypothesis H0", "H2": "what supports an alternative", "missing": "what is not known yet"},
+    "options_considered": [{"action": "one of the offered options", "for": "why", "against": "why not"}],
+    "choice": {"action": "one offered action", "candidate": "id or null", "why": "the reason, with numbers"},
+    "would_change_my_mind": "which result of the chosen step would make you switch plans",
+    "question_for_operator": "one question, or null",
+}
+
+
+def build_prompt(name, assessment, opts, tip=None, extra=None):
+    meta, body = load_goal(name)
+    cands = [{k: c[k] for k in ("id", "xy", "status", "score", "n_scans", "best_pixel_A", "length_A")} |
+             {"evidence": [f"{e['w']:+.1f} {e['what']}" for e in c["evidence"]], "flags": c["flags"]}
+             for c in assessment["candidates"][:8]]
+    return "\n".join([
+        "You are the reasoning part of an SPM (LT-STM/qPlus-AFM) agent working toward a scientific goal.",
+        "Deterministic code has measured the scans and listed the possible next moves. Your job: weigh the evidence",
+        "honestly (say when it is weak), choose ONE of the offered moves, and say what would change your mind.",
+        "Do not invent measurements or positions; cite candidate ids and numbers from the data below.",
+        "", "## Background knowledge (key points)", knowledge_text("compact", samples=meta.get("knowledge"), max_chars=9000),
+        "", "## Goal (operator-written)", body.strip(),
+        "", "## Hypotheses", json.dumps(meta.get("hypotheses"), indent=1),
+        "", "## Signatures", json.dumps(meta.get("signatures"), indent=1),
+        "", "## Success criteria", json.dumps(meta.get("success"), indent=1),
+        "", "## Measurements", f"ribbon period from single ribbons (session): {assessment.get('ribbon_period_A')} A; "
+                                f"scans processed: {assessment.get('n_scans_processed')}",
+        "candidates (best first):", json.dumps(cands, indent=1),
+        "", "## Tip", json.dumps(tip or {"note": "unknown"}),
+        "", "## Playbook (followed step by step; the first offered move is the playbook's)",
+        json.dumps((load_playbook(name)[0] or {}).get("steps"), indent=1)[:2500],
+        "", "## Offered next moves", json.dumps(opts, indent=1),
+        "", (extra or ""),
+        "", "## Answer", "One JSON object with exactly these keys:", json.dumps(DELIB_SCHEMA, indent=1),
+    ])
+
+
+def _ollama(prompt, images=(), model=None, cpu_only=False, timeout=900):
+    import urllib.request
+    cfg = {}
+    try:
+        cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
+    except Exception:
+        pass
+    host = cfg.get("ollama_host") or "http://127.0.0.1:11434"
+    model = model or cfg.get("agent_model") or "gemma3:12b"
+    opts = {"temperature": 0.2, "num_ctx": 12288, "num_thread": 6}
+    if cpu_only:
+        opts["num_gpu"] = 0
+    msg = {"role": "user", "content": prompt}
+    imgs = [base64.b64encode(open(p, "rb").read()).decode() for p in images if p and os.path.exists(p)]
+    if imgs:
+        msg["images"] = imgs                  # gemma3 is multimodal: model picture + candidate crop
+    body = {"model": model, "stream": False, "format": "json", "options": opts, "keep_alive": 0, "messages": [msg]}
+    req = urllib.request.Request(host.rstrip("/") + "/api/chat", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        resp = json.loads(r.read().decode())
+    txt = (resp.get("message") or {}).get("content", "")
+    try:
+        out = json.loads(txt)
+    except Exception:
+        out = {"raw": txt[:2000]}
+    out["_backend"] = f"ollama:{model}{' (cpu)' if cpu_only else ''}"
+    out["_latency_s"] = round(time.time() - t0, 1)
+    return out
+
+
+def validate_choice(out, opts):
+    """the model may only pick an offered move; otherwise fall back to the deterministic choice"""
+    ch = (out or {}).get("choice") or {}
+    acts = {o["action"] for o in opts}
+    if ch.get("action") not in acts:
+        return False, f"model chose '{ch.get('action')}', not an offered move"
+    cid = ch.get("candidate")
+    if cid and not any(o.get("candidate") == cid for o in opts if o["action"] == ch["action"]):
+        ch["candidate"] = next((o.get("candidate") for o in opts if o["action"] == ch["action"]), None)
+    return True, ""
+
+
+def deliberate(name, folder, backend="baseline", tip=None, images=(), cpu_only=False):
+    upd = update(name, folder)
+    A = assess(name)
+    opts = options(name, A, tip)
+    base = baseline_choice(A, opts)
+    pbres = playbook_state(name, A, tip)
+    if pbres:
+        base = pbres["action"]
+        opts = [base] + [o for o in opts if o["action"] != base["action"]]
+    out = {"_backend": "baseline"}
+    problems = []
+    if backend != "baseline":
+        try:
+            out = _ollama(build_prompt(name, A, opts, tip), images=images, cpu_only=cpu_only)
+            ok, why = validate_choice(out, opts)
+            if not ok:
+                problems.append(why)
+        except Exception as e:
+            problems.append(f"model call failed: {e}")
+    if backend == "baseline" or problems:
+        out.setdefault("choice", {"action": base["action"], "candidate": base.get("candidate"), "why": base["why"]})
+        if problems:
+            out["choice"] = {"action": base["action"], "candidate": base.get("candidate"),
+                             "why": base["why"] + " (deterministic fallback)"}
+    chosen = next((o for o in opts if o["action"] == out["choice"]["action"]
+                   and (not out["choice"].get("candidate") or o.get("candidate") in (None, out["choice"]["candidate"]))),
+                  base)
+    if pbres and out.get("choice", {}).get("action") != base["action"]:
+        problems.append(f"model preferred '{out['choice'].get('action')}' -- playbook step {pbres['step']['id']} "
+                        f"says '{base['action']}'; kept the playbook, noted in the discussion")
+        discussion_add(name, f"local agent ({out.get('_backend')})",
+                       f"I would deviate from the playbook: {out['choice'].get('action')} -- {out['choice'].get('why')}")
+        out["choice"] = {"action": base["action"], "candidate": base.get("candidate"), "why": base.get("why")}
+        chosen = base
+    entry = notebook_entry(name, upd, A, opts, out, chosen, problems)
+    if pbres:
+        entry = playbook_md(pbres) + "\n\n" + entry
+    ledger_add(name, {"kind": "deliberation", "backend": out.get("_backend"), "choice": out.get("choice"),
+                      "problems": problems, "top": A["candidates"][:3]})
+    return {"update": upd, "assessment": A, "options": opts, "reasoning": out, "chosen": chosen,
+            "problems": problems, "notebook_md": entry, "playbook": pbres}
+
+
+def notebook_entry(name, upd, A, opts, out, chosen, problems):
+    L = [f"## {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} -- {out.get('_backend')}", ""]
+    L.append(f"Scans processed: {A['n_scans_processed']} (+{upd['scans_processed']} new); ribbon period "
+             f"{A.get('ribbon_period_A')} A; candidates: {len(A['candidates'])}")
+    L.append("")
+    L.append("| id | world xy (A) | status | score | dist (A) | scans | finest px (A) | flags |")
+    L.append("|---|---|---|---|---|---|---|---|")
+    for c in A["candidates"][:6]:
+        L.append(f"| {c['id']} | ({c['xy'][0]:.0f}, {c['xy'][1]:.0f}) | {c['status']} | {c['score']} | {c.get('dist_A')} | {c['n_scans']} "
+                 f"| {c['best_pixel_A']} | {'; '.join(c['flags'])} |")
+    if A["candidates"]:
+        L += ["", f"**Evidence for {A['candidates'][0]['id']}:**"] + \
+             [f"- {e['w']:+.1f} {e['what']}" for e in A["candidates"][0]["evidence"]]
+    if out.get("assessment"):
+        L += ["", f"**Assessment:** {out['assessment']}"]
+    if isinstance(out.get("evidence"), dict):
+        L += [f"- **{k}:** {v}" for k, v in out["evidence"].items()]
+    if out.get("options_considered"):
+        L += ["", "**Options considered:**"] + [f"- {o.get('action')}: for -- {o.get('for')}; against -- "
+                                                f"{o.get('against')}" for o in out["options_considered"]]
+    ch = out.get("choice") or {}
+    L += ["", f"**Choice:** {ch.get('action')} {ch.get('candidate') or ''} -- {ch.get('why')}"]
+    if chosen.get("params"):
+        L.append(f"  parameters: {chosen['params']}" + (f", target {chosen.get('target_xy_A')}" if chosen.get("target_xy_A") else ""))
+    if out.get("would_change_my_mind"):
+        L.append(f"\n**Would change my mind:** {out['would_change_my_mind']}")
+    if out.get("question_for_operator"):
+        L.append(f"\n**Question:** {out['question_for_operator']}")
+    if problems:
+        L.append(f"\n_Gateway: {'; '.join(problems)}_")
+    md = "\n".join(L) + "\n\n"
+    with open(goal_path(name, "notebook.md"), "a") as f:
+        f.write(md)
+    return md
+
+
+def add_verdict(name, candidate, verdict, method, comment=""):
+    ledger_add(name, {"kind": "verdict", "candidate": candidate, "verdict": verdict, "method": method,
+                      "comment": comment})
+
+
+# ------------------------------------------------------------------------------------------------ picture
+def candidate_figure(name, folder, cid=None, out_png=None):
+    """newest scan containing the candidate, with all candidate pairs marked (world-coordinate labels)"""
+    import numpy as np
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    import spm_session_review as R
+    st = load_state(name)
+    A = assess(name)
+    if not A["candidates"]:
+        return None
+    cid = cid or A["candidates"][0]["id"]
+    c = st["candidates"].get(cid)
+    if not c:
+        return None
+    scan = max(c["obs"], key=lambda o: (-(o.get("pixel_A") or 9), o["t"]))["scan"]
+    groups = R.group_scan_files(folder)
+    key = next((k for k in groups if os.path.basename(k) == scan), None)
+    if not key:
+        return None
+    s = R.load_scan(key, groups[key])
+    z = np.asarray(s["_topo"], float)
+    z = np.where(z == 0, np.nan, z)
+    z = z - np.nanmedian(z, axis=1, keepdims=True)
+    rx, ry = float(s["rangex"]), float(s["rangey"])
+    ox, oy = float(s.get("offsetx") or 0), float(s.get("offsety") or 0)
+    ext = (ox - rx / 2, ox + rx / 2, oy - ry / 2, oy + ry / 2)       # world A (rotation ignored for the picture)
+    lo, hi = np.nanpercentile(z, [1, 99.5])
+    fig, ax = plt.subplots(figsize=(6.4, 6.2), constrained_layout=True)
+    ax.imshow(z, cmap="afmhot", vmin=lo, vmax=hi, extent=ext, origin="upper", interpolation="nearest")
+    for cc in A["candidates"]:
+        col = {"STM-supported": "#30ff60", "promising (coarse data)": "#a0ff60", "touching pair (STM)": "#30e0ff", "not touching": "#888888",
+               "rejected": "#ff3030"}.get(cc["status"], "#ffdc00")
+        if ext[0] <= cc["xy"][0] <= ext[1] and ext[2] <= cc["xy"][1] <= ext[3]:
+            ax.plot(*cc["xy"], "o", mfc="none", mec=col, ms=18, mew=2 if cc["id"] == cid else 1)
+            ax.text(cc["xy"][0] + rx * 0.03, cc["xy"][1], f"{cc['id']} {cc['score']:+.1f}", color=col, fontsize=9,
+                    weight="bold")
+    ax.set_title(f"{scan}: goal {name}, pairs marked (score)", fontsize=9)
+    ax.set_xlabel("world X (A)")
+    ax.set_ylabel("world Y (A)")
+    if out_png:
+        fig.savefig(out_png, dpi=90)
+    return fig
+
+
+
+# ================================================================================================ playbook
+# Written by a large model (or the operator) from the goal discussion; followed step by step by the local agent.
+# The code evaluates every test; the local model only narrates, explains and asks.
+TOUCHING = ("touching pair (STM)", "promising (coarse data)", "STM-supported")
+
+
+def load_playbook(name):
+    p = goal_path(name, "plan.md")
+    if not os.path.exists(p):
+        return None, ""
+    txt = open(p).read()
+    ytxt, rest = split_front_matter(txt)
+    if ytxt is None:
+        return None, txt
+    try:
+        return yaml.safe_load(ytxt) or {}, rest
+    except Exception:
+        return None, txt
+
+
+def _zoom_obs(c_state, max_px=0.6):
+    return [o for o in c_state["obs"] if (o.get("pixel_A") or 9) <= max_px and o["kind"] == "merged"]
+
+
+def _pick(how, A, st, pb):
+    zoomed = pb.setdefault("zoomed", {})
+    L = ledger(st["goal"])
+    pos, neg = _verdict_sets(st["goal"])
+    sup = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in pos}
+    rej = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in neg}
+    C = [c for c in A["candidates"] if c["id"] not in rej and c.get("this_site", True)]
+    if how == "best_unzoomed_touching":
+        C = [c for c in C if c["status"] in TOUCHING and zoomed.get(c["id"]) != "failed"]
+        cur = pb.get("candidate")
+        if cur and any(c["id"] == cur for c in C) and zoomed.get(cur) != "failed":
+            return next(c for c in C if c["id"] == cur)
+        C = [c for c in C if c["id"] not in zoomed] or C
+    elif how == "single_reference":
+        return _single_ref(st)
+    elif how == "best_supported":
+        C = [c for c in C if c["id"] in sup or c["status"] == "STM-supported"]
+    return C[0] if C else None
+
+
+def _single_ref(st):
+    """nearest isolated single ribbon to the current frame (baseline / reference target)"""
+    sl = st.get("singles") or []
+    lf = (st.get("last_frame") or {}).get("offset_A") or [0, 0]
+    if not sl:
+        return None
+    i, sg = min(enumerate(sl), key=lambda t: math.hypot(t[1]["xy"][0] - lf[0], t[1]["xy"][1] - lf[1]))
+    return {"id": f"S{i + 1}", "xy": sg["xy"], "length_A": sg["length_A"], "status": "single ribbon (reference)",
+            "score": 0.0}
+
+
+def _afm_done_since_co(L, cid):
+    t_co = max((r["logged"] for r in L if r.get("kind") == "co_tip" and r.get("on")), default="")
+    return any(r.get("kind") == "verdict" and r.get("candidate") == cid and "AFM" in (r.get("method") or "")
+               and r["logged"] >= t_co for r in L)
+
+
+def _best_relevant_for_afm(A, st):
+    """any relevant target while the CO tip lasts: supported/touching pairs not yet imaged with this CO tip, best
+    first; if none, a single ribbon as the AFM baseline (until the baseline exists)"""
+    L = ledger(st["goal"])
+    neg = _verdict_sets(st["goal"])[1]
+    rej = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in neg}
+    C = [c for c in A["candidates"] if c["status"] in TOUCHING and c["id"] not in rej and c.get("this_site", True)
+         and not _afm_done_since_co(L, c["id"])]
+    if C:
+        return C[0]
+    if not any(r.get("kind") == "verdict" and r["verdict"] == "baseline_ok" for r in L):
+        return _single_ref(st)
+    return None
+
+
+def _when(cond, A, st, tip):
+    """interrupt conditions; None = cannot tell"""
+    k, v = next(iter(cond.items()))
+    t = st.get("tip") or {}
+    if k == "tip_degraded":
+        op = st.get("tip_operator") or {}
+        if op.get("state") in ("degraded", "ok"):        # the operator's judgement wins until it is cleared
+            return op["state"] == "degraded"
+        if t.get("mode") == "CH-AFM":
+            return None
+        if t.get("at_ref_gap") and t.get("dF_step_Hz") is not None and \
+                t["dF_step_Hz"] <= -float(v.get("dF_drop_Hz", 99)):
+            return True                                  # tip got blunter within the newest scan
+        # the review's double-tip flag reacts to image asymmetry -- asymmetric molecules trigger it; only with use_flags
+        bad = bool(t.get("unstable")) or (bool(t.get("double_tip")) and bool(v.get("use_double_tip_flag")))
+        d = t.get("base_dF_last_Hz") if t.get("at_ref_gap") else None
+        if d is not None and d < float(v.get("dF_worse_than_Hz", -5)):
+            bad = True
+        return bad
+    if k == "co_tip":
+        return bool((tip or {}).get("co_tip") or st.get("co_tip")) == bool(v)
+    return None
+
+
+def set_tip_flag(name, state, note=""):
+    """operator's tip judgement: 'degraded' (fires tip_degraded interrupts), 'ok' (overrides the measured flags),
+    or 'auto' (clear: measurements decide)"""
+    st = load_state(name)
+    if state in ("degraded", "ok"):
+        st["tip_operator"] = {"state": state, "t": time.time(), "note": note}
+    else:
+        st.pop("tip_operator", None)
+    save_state(name, st)
+    ledger_add(name, {"kind": "tip_flag", "state": state, "note": note})
+    return f"Tip state (operator): {state}" + (f" -- {note}" if note else "")
+
+
+def _interrupt(pbdef, A, st, tip):
+    for it in pbdef.get("interrupts") or []:
+        if all(_when({k: v}, A, st, tip) for k, v in (it.get("when") or {}).items()):
+            cand = _best_relevant_for_afm(A, st) if it.get("pick") == "best_relevant_for_afm" else None
+            if it.get("pick") and cand is None:
+                continue
+            return it, cand
+    return None, None
+
+
+def _tests(step, cand, A, st, pb, tip):
+    """evaluate the step's pass tests. value None = no data yet (pending, not failed)"""
+    out = []
+    L = ledger(st["goal"])
+    cs = st["candidates"].get(cand["id"]) if cand else None
+    zo = _zoom_obs(cs) if cs else []
+    P = ribbon_period(st)
+    for k, need in (step.get("pass") or {}).items():
+        v, ok = None, None
+        if k == "touching_candidates_min":
+            v = sum(1 for c in A["candidates"] if c["status"] in TOUCHING)
+            ok = v >= need
+        elif k == "best_pixel_max_A" and cs:
+            v = min((o.get("pixel_A") or 9) for o in cs["obs"])
+            ok = v <= need
+        elif k == "spacing_spread_max_A" and zo:
+            sp = [o["spacing_A"] for o in zo]
+            v = round(max(sp) - min(sp), 2) if len(sp) >= 2 else 0.0
+            ok = v <= need
+        elif k == "seam_depth_max_A" and zo:
+            d = [o["seam_depth_A"] for o in zo if o.get("seam_depth_A") is not None]
+            v = round(min(d), 2) if d else None
+            ok = None if v is None else v <= need
+        elif k == "seam_period_ratio" and zo and P:
+            r = [o["seam"]["period_A"] / P for o in zo if o.get("seam")]
+            v = round(sorted(r)[len(r) // 2], 3) if r else None
+            ok = None if v is None else need[0] <= v <= need[1]
+        elif k == "verdict_any" and cand:
+            vs = [r["verdict"] for r in L if r.get("kind") == "verdict" and r.get("candidate") == cand["id"]]
+            v = vs[-1] if vs else None
+            ok = None if v is None else v in need
+        elif k == "co_tip":
+            v = bool((tip or {}).get("co_tip") or st.get("co_tip"))
+            ok = v == need if v else None
+        elif k == "map_frames_min":
+            import spm_navigation as N
+            v = len(N._frames(st))
+            ok = v >= need
+        elif k == "map_area_min_A2":
+            fr = list((st.get("frames") or {}).values())
+            v = round(sum(float(f["range_A"][0] or 0) * float(f["range_A"][1] or 0) for f in fr))   # overlaps counted
+            ok = v >= need
+        elif k == "single_reference_px_max_A":
+            px = [c.get("pixel_A") for c in st.get("calibration") or [] if c.get("single_period_A") and c.get("pixel_A")]
+            v = min(px) if px else None
+            ok = None if v is None else v <= need
+        elif k in ("edge_to_edge_pairs_min", "touching_open_min"):
+            # touching pairs still worth a zoom: not zoomed without success, not rejected by a verdict
+            v = sum(1 for c in A["candidates"] if c["status"] in TOUCHING and c.get("this_site", True)
+                    and (pb.get("zoomed") or {}).get(c["id"]) != "failed")
+            ok = v >= need
+        elif k in ("frontier_cells_min", "explored_fraction_min"):
+            import spm_navigation as N
+            cov = N.coverage(st, step.get("params"))
+            v = cov["n_frontier"] if k == "frontier_cells_min" else cov["explored_fraction"]
+            ok = v >= need
+        elif k == "baseline_afm_done":
+            v = any(r.get("kind") == "verdict" and r["verdict"] == "baseline_ok" for r in L)
+            ok = v if v else None
+        elif k == "verdict_count_min":           # {verdict: n, ...}: every listed verdict recorded n times
+            cnt = {w: sum(1 for r in L if r.get("kind") == "verdict" and r["verdict"] == w) for w in need}
+            v = cnt
+            ok = all(cnt[w] >= n for w, n in need.items()) if any(cnt.values()) else None
+        elif k == "operator_check" or k not in KNOWN_TESTS:
+            # not measurable by code: the operator confirms it ('Mark step done' in the GUI)
+            done = [r for r in L if r.get("kind") == "step_done" and r.get("step") == step["id"]]
+            v = done[-1].get("comment") or "confirmed" if done else None
+            ok = True if done else None
+            k = k if k == "operator_check" else f"{k} (operator check)"
+        out.append({"test": k, "value": v, "need": need, "ok": ok})
+    return out
+
+
+KNOWN_TESTS = ("touching_candidates_min", "best_pixel_max_A", "spacing_spread_max_A", "seam_depth_max_A",
+               "seam_period_ratio", "verdict_any", "co_tip", "verdict_count_min", "map_frames_min",
+               "map_area_min_A2", "single_reference_px_max_A", "edge_to_edge_pairs_min", "baseline_afm_done",
+               "touching_open_min", "frontier_cells_min", "explored_fraction_min", "operator_check")
+
+
+def new_site(name, start_scan=None, label=""):
+    """coarse move: a new site starts now, or with the given scan (number or name) -- frames, candidates, hazards
+    of earlier sites no longer count for navigation and targeting (they stay in the record)"""
+    st = load_state(name)
+    t0, what = time.time(), "now"
+    if start_scan:
+        key = str(start_scan).strip()
+        hits = [(n, f["t"]) for n, f in (st.get("frames") or {}).items() if n == key or n.endswith(key.zfill(3))]
+        if not hits:
+            return False, f"scan '{key}' not found among the processed scans"
+        what, t0 = hits[0][0], hits[0][1]
+    st.setdefault("sites", []).append({"start_t": t0, "label": label or what, "set": time.time()})
+    st.get("playbook", {}).pop("candidate", None)
+    save_state(name, st)
+    ledger_add(name, {"kind": "new_site", "start_t": t0, "label": label or what})
+    return True, f"new site from {what} ({time.strftime('%Y-%m-%d %H:%M', time.localtime(t0))})"
+
+
+def mark_step_done(name, step_id, comment=""):
+    ledger_add(name, {"kind": "step_done", "step": step_id, "comment": comment or "confirmed by the operator"})
+
+
+def _action(step, cand, st, A=None):
+    import spm_navigation as N
+    do = step.get("do")
+    p = dict(step.get("params") or {})
+    a = {"action": do, "step": step["id"], "why": step.get("title"), "params": p, "value": "playbook",
+         "risk": "see playbook", "cost_min": None}
+    if cand:
+        a["candidate"] = cand["id"]
+        a["target_xy_A"] = cand["xy"]
+    if do == "zoom" and cand:
+        zf = N.zoom_frame(cand, st["candidates"].get(cand["id"]), p)
+        p.update(range_A=zf["range_A"], pixel_A=zf["pixel_A"])
+        a["nav"] = zf["why"]
+        a["cost_min"] = round((p["range_A"] / p["pixel_A"]) ** 2 * 0.004 / 60 * 2 + 3)
+    if do == "survey":
+        nf = N.next_survey_frame(st, p, (A or {}).get("candidates") or [])
+        if nf["exhausted"]:
+            a.update(action="ask_operator", question=nf["why"], nav=nf["why"])
+        else:
+            p.update(range_A=nf["range_A"], pixel_A=nf["pixel_A"])
+            a.update(target_xy_A=nf["center_xy_A"], nav=nf["why"], candidate=None)
+            a["cost_min"] = round((nf["range_A"] / nf["pixel_A"]) ** 2 * 0.004 / 60 * 2 + 2)
+    if do == "ask_operator":
+        a["question"] = (step.get("question") or "").replace("{candidate}", cand["id"] if cand else "?")
+    return a
+
+
+def playbook_state(name, A=None, tip=None, advance=True):
+    """current step of the playbook with its tests; advances over passed steps, follows fail_next on failure"""
+    pbdef, _ = load_playbook(name)
+    if not pbdef:
+        return None
+    steps = {s["id"]: s for s in pbdef["steps"]}
+    order = [s["id"] for s in pbdef["steps"]]
+    st = load_state(name)
+    A = A or assess(name)
+    pb = st.setdefault("playbook", {"step": order[0], "tries": {}, "zoomed": {}, "history": []})
+    trail = []
+    it, icand = _interrupt(pbdef, A, st, tip)
+    if it:
+        cur = steps.get(pb["step"]) or steps[order[0]]
+        res = {"step": dict(it, title=f"{it.get('title')} (interrupts {cur['id']})"), "candidate": icand,
+               "tests": [{"test": k, "value": True, "need": v, "ok": True} for k, v in (it.get("when") or {}).items()],
+               "status": "interrupt", "action": _action(it, icand, st, A), "trail": [f"interrupt {it['id']}"],
+               "resumes": cur["id"]}
+        save_state(name, st)
+        return res
+    for _ in range(len(order) + 2):
+        step = steps.get(pb["step"]) or steps[order[0]]
+        cand = _pick(step.get("pick"), A, st, pb) if step.get("pick") else None
+        if step.get("pick") and cand is None and step["do"] == "zoom":
+            # nothing left to zoom: back to the nearest earlier scouting step (zoom out, new ground)
+            i = order.index(step["id"])
+            back = next((order[k] for k in range(i - 1, -1, -1) if steps[order[k]].get("do") == "survey"), order[0])
+            pb["step"] = back
+            pb.setdefault("force_survey", {})[back] = True
+            trail.append(f"{step['id']}: no candidate left to zoom -> {back} (zoom out, scout new ground)")
+            res = {"step": steps[back], "candidate": None, "tests": [], "status": "pending",
+                   "action": _action(steps[back], None, st, A)}
+            break
+        if cand:
+            pb["candidate"] = cand["id"]
+        tests = _tests(step, cand, A, st, pb, tip)
+        known = [t for t in tests if t["ok"] is not None]
+        if tests and len(known) == len(tests) and all(t["ok"] for t in tests):
+            status = "passed"
+        elif known and any(t["ok"] is False for t in known) and len(known) == len(tests):
+            status = "failed"
+        else:
+            status = "pending"
+        res = {"step": step, "candidate": cand, "tests": tests, "status": status, "action": _action(step, cand, st, A)}
+        if status == "passed" and pb.get("force_survey", {}).get(step["id"]):
+            # came back here because nothing was left to zoom: scout at least one new frame before passing again
+            nfr = len(st.get("frames") or {})
+            if pb["force_survey"][step["id"]] is True:
+                pb["force_survey"][step["id"]] = nfr
+            if nfr <= pb["force_survey"][step["id"]]:
+                res["status"] = status = "pending"
+                trail.append(f"{step['id']}: scouting a new frame first")
+            else:
+                pb["force_survey"].pop(step["id"], None)
+        if not advance or status == "pending":
+            break
+        if status == "passed":
+            i = order.index(step["id"])
+            if step["do"] == "zoom" and cand:
+                pb["zoomed"][cand["id"]] = "passed"
+            pb["history"].append({"t": time.time(), "step": step["id"], "status": "passed",
+                                  "candidate": cand["id"] if cand else None})
+            trail.append(f"{step['id']} passed")
+            if i + 1 >= len(order):
+                res["status"] = "goal reached"
+                break
+            pb["step"] = order[i + 1]
+            continue
+        # failed
+        if step["do"] == "zoom" and cand:
+            pb["zoomed"][cand["id"]] = "failed"
+        pb["tries"][step["id"]] = pb["tries"].get(step["id"], 0) + 1
+        pb["history"].append({"t": time.time(), "step": step["id"], "status": "failed",
+                              "candidate": cand["id"] if cand else None})
+        trail.append(f"{step['id']} failed ({cand['id'] if cand else '-'})")
+        nxt = step.get("fail_next") or step["id"]
+        if pb["tries"][step["id"]] >= int(step.get("max_tries", 99)):
+            res["status"] = f"failed {pb['tries'][step['id']]}x -- ask the operator / revise the playbook"
+            break
+        pb["step"] = nxt
+        if nxt == step["id"]:
+            continue
+    res["trail"] = trail
+    save_state(name, st)
+    return res
+
+
+def playbook_md(res):
+    if not res:
+        return "_No playbook for this goal yet._"
+    s, c = res["step"], res["candidate"]
+    L = [f"**Step {s['id']}: {s['title']}** -- {res['status']}" + (f" (candidate {c['id']} at ({c['xy'][0]:.0f}, "
+                                                                     f"{c['xy'][1]:.0f}) A)" if c else "")]
+    for t in res["tests"]:
+        mark = "pending" if t["ok"] is None else ("ok" if t["ok"] else "FAIL")
+        L.append(f"- {t['test']}: {t['value']} (need {t['need']}) -> {mark}")
+    a = res["action"]
+    L.append(f"\nNext action: **{a['action']}** {a.get('params') or ''}" + (f" target {a['target_xy_A']}" if a.get("target_xy_A") else ""))
+    if a.get("nav"):
+        L.append(f"\n_navigation: {a['nav']}_")
+    if a.get("question"):
+        L.append(f"\n**Question for you:** {a['question']}")
+    if res.get("resumes"):
+        L.append(f"\n_(then back to step {res['resumes']})_")
+    if res.get("trail"):
+        L.append(f"\n_progress: {'; '.join(res['trail'])}_")
+    if s.get("note"):
+        L.append(f"\n> {s['note']}")
+    return "\n".join(L)
+
+
+# ================================================================================================ discussion
+def list_discussions(name):
+    return sorted(os.path.basename(p) for p in glob.glob(goal_path(name, "discussions", "*.md")))
+
+
+def new_discussion(name, title=""):
+    n = len(list_discussions(name)) + 1
+    fn = f"{n:03d}-{safe_name(title) or 'discussion'}.md"
+    p = goal_path(name, "discussions", fn)
+    open(p, "w").write(f"# Discussion {n}: {title or 'discussion'} ({dt.datetime.now().strftime('%Y-%m-%d')})\n")
+    st = load_state(name)
+    st["discussion"] = fn
+    save_state(name, st)
+    return fn
+
+
+def current_discussion(name, disc=None):
+    ds = list_discussions(name)
+    if disc and disc in ds:
+        return disc
+    cur = load_state(name).get("discussion")
+    return cur if cur in ds else (ds[-1] if ds else new_discussion(name, "first plan"))
+
+
+def discussion_add(name, who, text, disc=None):
+    with open(goal_path(name, "discussions", current_discussion(name, disc)), "a") as f:
+        f.write(f"\n### {who} -- {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n{text.strip()}\n")
+
+
+def discussion_text(name, max_chars=None, disc=None, all_discussions=False):
+    if all_discussions:
+        t = "\n\n".join(open(goal_path(name, "discussions", d)).read() for d in list_discussions(name))
+    else:
+        p = goal_path(name, "discussions", current_discussion(name, disc))
+        t = open(p).read() if os.path.exists(p) else ""
+    return t[-max_chars:] if max_chars else t
+
+
+def discussion_messages(name, disc=None):
+    """the discussion as chat messages: operator = user, everyone else = assistant (name shown)"""
+    import re
+    t = discussion_text(name, disc=disc)
+    out = []
+    for m in re.finditer(r"^### (.+?) -- (\d{4}-\d\d-\d\d \d\d:\d\d)\n(.*?)(?=^### |\Z)", t, re.S | re.M):
+        who, when, body = m.group(1), m.group(2), m.group(3).strip()
+        role = "user" if who.startswith("operator") else "assistant"
+        out.append({"role": role, "content": (f"**{who}** ({when[11:]})\n\n" if role == "assistant" else "") + body})
+    return out
+
+
+def _chat_images(name, n=3):
+    """newest operator images (max n) for the multimodal local model"""
+    return [p for p in (goal_path(name, r["file"]) for r in refs(name) if r["kind"] == "image")][-n:]
+
+
+def _with_images(msg, paths):
+    if paths:
+        msg["images"] = [base64.b64encode(open(p, "rb").read()).decode() for p in paths]
+        msg["content"] += ("\n\nAttached images, in order: " + ", ".join(os.path.basename(p) for p in paths)
+                           + " (reference images attached by the operator, oldest first).")
+    return msg
+
+
+# ================================================================================================ references
+# Operator-provided material for a goal: images (model drawings, literature figures, earlier STM/AFM), structure
+# files (.xyz/.mol/.sdf/.pdb/.cif), PDFs and text. Stored in agent/goals/<goal>/refs/ with an index; the local
+# model sees summaries (and the newest images), the briefing lists everything for the large model.
+IMG_EXT = (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp")
+STRUCT_EXT = (".xyz", ".mol", ".sdf", ".mol2", ".pdb", ".cif", ".cdx", ".cdxml")
+TEXT_EXT = (".txt", ".md", ".csv", ".json", ".dat")
+
+
+def _formula(elems):
+    from collections import Counter
+    c = Counter(elems)
+    order = ["C", "H"] + sorted(k for k in c if k not in ("C", "H"))
+    return "".join(f"{e}{c[e] if c[e] > 1 else ''}" for e in order if e in c)
+
+
+def _struct_summary(p):
+    """atoms, formula and extent of a structure file (no chemistry toolkit needed)"""
+    import numpy as np
+    ext = os.path.splitext(p)[1].lower()
+    el, xyz = [], []
+    try:
+        lines = open(p, errors="replace").read().splitlines()
+        if ext == ".xyz":
+            n = int(lines[0].split()[0])
+            for l in lines[2:2 + n]:
+                f = l.split()
+                el.append(f[0]); xyz.append([float(f[1]), float(f[2]), float(f[3])])
+        elif ext in (".mol", ".sdf"):
+            n = int(lines[3][:3])
+            for l in lines[4:4 + n]:
+                f = l.split()
+                xyz.append([float(f[0]), float(f[1]), float(f[2])]); el.append(f[3])
+        elif ext == ".pdb":
+            for l in lines:
+                if l.startswith(("ATOM", "HETATM")):
+                    xyz.append([float(l[30:38]), float(l[38:46]), float(l[46:54])])
+                    el.append((l[76:78].strip() or l[12:16].strip()[0]).capitalize())
+        elif ext == ".mol2":
+            on = False
+            for l in lines:
+                if l.startswith("@<TRIPOS>"):
+                    on = l.strip() == "@<TRIPOS>ATOM"
+                    continue
+                if on and l.strip():
+                    f = l.split()
+                    xyz.append([float(f[2]), float(f[3]), float(f[4])]); el.append(f[5].split(".")[0])
+        else:
+            return f"{ext} file (stored; no parser -- export .xyz or .mol for geometry)"
+    except Exception as e:
+        return f"could not parse ({e})"
+    if not xyz:
+        return "no atoms found"
+    a = np.array(xyz)
+    span = a.max(axis=0) - a.min(axis=0)
+    flat = "planar" if span.min() < 0.5 else f"thickness {span.min():.1f} A"
+    s = f"{len(el)} atoms, {_formula(el)}, extent {span[0]:.1f} x {span[1]:.1f} x {span[2]:.1f} A ({flat})"
+    # ring statistics: simple cycles of bonded carbons (bond < 1.7 A), sizes 3..8
+    C = a[[i for i, e in enumerate(el) if e == "C"]]
+    if 3 <= len(C) <= 3000:
+        d = np.linalg.norm(C[:, None] - C[None], axis=2)
+        nb = [set(np.nonzero((d[i] > 0.9) & (d[i] < 1.7))[0]) for i in range(len(C))]
+        rings = set()
+
+        def walk(path):
+            if len(path) > 8:
+                return
+            for n in nb[path[-1]]:
+                if n == path[0] and len(path) >= 3:
+                    rings.add(frozenset(path))
+                elif n > path[0] and n not in path:
+                    walk(path + [n])
+        for i in range(len(C)):
+            walk([i])
+        hist = {}
+        for r in rings:
+            hist[len(r)] = hist.get(len(r), 0) + 1
+        if hist:
+            s += "; simple C cycles: " + ", ".join(f"{n}x {k}-membered" for k, n in sorted(hist.items()))
+    return s
+
+
+def ref_summary(p):
+    ext = os.path.splitext(p)[1].lower()
+    if ext in IMG_EXT:
+        try:
+            from PIL import Image
+            w, h = Image.open(p).size
+            return f"image {w} x {h} px"
+        except Exception:
+            return "image"
+    if ext in STRUCT_EXT:
+        return _struct_summary(p)
+    if ext == ".pdf":
+        try:
+            import subprocess
+            t = subprocess.run(["pdftotext", "-l", "3", p, "-"], capture_output=True, text=True, timeout=30).stdout
+            return "PDF, first pages: " + " ".join(t.split())[:1200]
+        except Exception as e:
+            return f"PDF (no text: {e})"
+    if ext in TEXT_EXT:
+        return "text: " + open(p, errors="replace").read()[:1200]
+    return f"{ext} file (stored)"
+
+
+def refs(name):
+    p = goal_path(name, "refs", "index.json")
+    return json.load(open(p)) if os.path.exists(p) else []
+
+
+def add_ref(name, src, note=""):
+    import shutil
+    d = goal_path(name, "refs")
+    os.makedirs(d, exist_ok=True)
+    base = os.path.basename(src).replace(" ", "_")
+    dst = os.path.join(d, dt.datetime.now().strftime("%Y%m%d-%H%M%S_") + base)
+    shutil.copy2(src, dst)
+    rec = {"file": os.path.relpath(dst, goal_path(name)), "name": base, "note": (note or "").strip(),
+           "summary": ref_summary(dst), "added": dt.datetime.now().isoformat(timespec="seconds"),
+           "kind": "image" if base.lower().endswith(IMG_EXT) else
+                   "structure" if base.lower().endswith(STRUCT_EXT) else
+                   "pdf" if base.lower().endswith(".pdf") else "text/other"}
+    idx = refs(name) + [rec]
+    json.dump(idx, open(goal_path(name, "refs", "index.json"), "w"), indent=1)
+    discussion_add(name, "operator", f"(attached {rec['kind']}) `{rec['file']}`" + (f" -- {rec['note']}" if rec["note"] else "")
+                   + f"\n\n> {rec['summary'][:400]}")
+    return rec
+
+
+# ================================================================================================ plan drafting
+PLAN_FORMAT = """\
+plan.md = a YAML front matter block between '---' lines, then free Markdown notes. The code runs the YAML part:
+
+---
+version: <int>
+author: <who wrote it>
+observer: <optional measurement module: ribbon_pairs | none>
+scorer: <optional evidence scorer: pair_contact | <name> for agent/goals/<goal>/scorer_<name>.py | none>
+verdicts: [<words the operator records after looking at data, e.g. feature_seen, not_seen, unclear, baseline_ok>]
+verdicts_positive: [<verdicts that support the goal hypothesis>]
+verdicts_negative: [<verdicts that reject a candidate>]
+interrupts:            # checked before every step, in order; the interrupted step resumes afterwards
+  - id: I1_...
+    title: ...
+    when: {co_tip: true}                              # or {tip_degraded: {dF_worse_than_Hz: -5, dF_drop_Hz: 0.5}}
+    do: hrafm | tip_tune | ask_operator | zoom | survey | get_co_tip
+    pick: best_relevant_for_afm                       # optional target choice
+    note: "..."
+steps:                 # run in order; a step passes when ALL its tests pass
+  - id: S1_...
+    title: ...
+    do: survey | zoom | ask_operator | get_co_tip | hrafm | tip_tune
+    pick: <optional: best_unzoomed_touching | best_supported | single_reference>
+    params: {range_A: 800, pixel_A: 1.5, margin_frac: 0.25, min_range_A: 120}
+    question: "<for ask_operator; {candidate} is replaced>"
+    pass: {<test>: <value>, ...}
+    fail_next: <step id>        # optional
+    max_tries: <int>            # optional
+    note: "..."
+---
+
+Tests the code measures: map_frames_min (number of scan frames), map_area_min_A2, explored_fraction_min (0..1 of
+the reachable area at survey quality), frontier_cells_min, single_reference_px_max_A, touching_open_min,
+touching_candidates_min / edge_to_edge_pairs_min (needs observer ribbon_pairs), best_pixel_max_A,
+spacing_spread_max_A, seam_depth_max_A, seam_period_ratio [lo, hi], verdict_any [verdicts], co_tip true,
+verdict_count_min {verdict: n}, baseline_afm_done.
+ANY OTHER test name, or operator_check: "<what to confirm>", becomes an operator checkpoint: the operator marks the
+step done in the GUI. Use that for everything the code cannot measure -- do not invent measurements.
+Actions: survey (the navigation picks the next frame: frontier of the explored area, near earlier finds, short
+travel, away from hazards and dips; after a zoom it returns to survey scale; asks for a coarse move when the
+reachable area is used up), zoom (frame on the target with margin; a context frame first if the target was always
+cut by a frame edge), ask_operator (question), get_co_tip,
+hrafm (AFM prep plan on the target), tip_tune (tip_tune_metal scenario).
+Keep steps small and checkable. Safety rules of the agent (instructions.md) always apply.
+"""
+
+
+KNOWLEDGE_DIR = os.path.join(HERE, "agent", "knowledge")
+
+
+def _key_points(body):
+    """the '## Key points' section of a knowledge file (whole body if there is none)"""
+    if "## Key points" not in body:
+        return body.strip()
+    part = body.split("## Key points", 1)[1]
+    return part.split("\n## ", 1)[0].strip()
+
+
+def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True):
+    """shared know-how for every model: instructions.md + memory.md (always, in full) + agent/knowledge/*.md.
+    mode 'compact' (small local context): only the Key points of files marked compact: true, titles of the rest.
+    mode 'full' (large model, briefing): every file in full. samples: knowledge/samples/<name> listed by the goal."""
+    agent = os.path.join(HERE, "agent")
+    L = []
+    for f, title in (("instructions.md", "Operator rules (instructions.md, binding)"),
+                     ("memory.md", "Learned facts (memory.md, operator-approved)")):
+        if not rules:
+            break
+        p = os.path.join(agent, f)
+        if os.path.exists(p):
+            L += [f"### {title}", open(p).read().split("\n", 1)[-1].strip(), ""]
+    files = sorted(glob.glob(os.path.join(KNOWLEDGE_DIR, "*.md")))
+    files = [p for p in files if os.path.basename(p) not in ("README.md", "proposed.md")]
+    for sname in samples or []:
+        p = os.path.join(KNOWLEDGE_DIR, "samples", sname.replace("samples/", "").removesuffix(".md") + ".md")
+        if os.path.exists(p):
+            files.append(p)
+    skipped = []
+    for p in files:
+        ytxt, body = split_front_matter(open(p).read())
+        meta = (yaml.safe_load(ytxt) or {}) if ytxt else {}
+        title = meta.get("title") or os.path.basename(p)
+        rel = os.path.relpath(p, KNOWLEDGE_DIR)
+        if mode == "full":
+            L += [f"### {title} (knowledge/{rel})", body.strip(), ""]
+        elif meta.get("compact"):
+            L += [f"### {title} (knowledge/{rel}, key points)", _key_points(body), ""]
+        else:
+            skipped.append(f"{title} (knowledge/{rel})")
+    if skipped:
+        L.append("Not included here (ask the operator or the large model if relevant): " + "; ".join(skipped))
+    txt = "\n".join(L).strip()
+    return txt[:max_chars] if max_chars else txt
+
+
+def knowledge_propose(text, source):
+    """collect 'KNOWLEDGE: ...' lines of a model answer into knowledge/proposed.md for the operator to review"""
+    lines = [ln.split("KNOWLEDGE:", 1)[1].strip() for ln in (text or "").splitlines() if "KNOWLEDGE:" in ln]
+    lines = [x for x in lines if len(x) > 10]
+    if lines:
+        with open(os.path.join(KNOWLEDGE_DIR, "proposed.md"), "a") as f:
+            for x in lines:
+                f.write(f"- {x} ({dt.datetime.now().strftime('%Y-%m-%d')}, proposed by {source})\n")
+    return len(lines)
+
+
+def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"):
+    """everything a model needs about a goal, as text"""
+    _, body = load_goal(name)
+    goal_txt = open(goal_path(name, "goal.md")).read()
+    plan = open(goal_path(name, "plan.md")).read() if os.path.exists(goal_path(name, "plan.md")) else "(no plan yet)"
+    A = assess(name)
+    res = playbook_state(name, A, advance=False) if os.path.exists(goal_path(name, "plan.md")) else None
+    st = load_state(name)
+    cands = [{k: c.get(k) for k in ("id", "xy", "status", "score", "dist_A", "n_scans", "best_pixel_A")} |
+             {"evidence": [f"{e['w']:+.1f} {e['what']}" for e in c["evidence"]][:4], "flags": c["flags"][:2]}
+             for c in A["candidates"][:6]]
+    nb = goal_path(name, "notebook.md")
+    meta, _ = load_goal(name)
+    kn = knowledge_text(knowledge, samples=meta.get("knowledge")) if knowledge else ""
+    return "\n".join([
+        "## Background knowledge (shared by all agents; rules in instructions.md are binding)", kn or "none", "",
+        "## Goal (goal.md, written by the operator)", goal_txt.strip()[:6000],
+        "", "## Current plan (plan.md)", plan[:6000],
+        "", "## Current plan step", playbook_md(res) if res else "none",
+        "", "## Measurements", f"scans processed: {len(st.get('processed') or {})}, map frames: "
+                               f"{len(st.get('frames') or {})}, tip (newest scan): {json.dumps(st.get('tip'))}",
+        "candidates (best first):", json.dumps(cands, indent=1)[:3500],
+        "", "## Reference material (operator attachments)",
+        "\n".join(f"- {r['file']} [{r['kind']}]: {r.get('note') or ''} -- {r['summary'][:500]}" for r in refs(name)) or "none",
+        "", "## Notebook (latest)", open(nb).read()[-2500:] if os.path.exists(nb) else "none",
+        "", "## Discussions so far", discussion_text(name, max_disc, all_discussions=all_discussions),
+    ])
+
+
+def _local_llm(prompt, images=(), gpu=True, fmt=None, timeout=900, num_ctx=16384):
+    import urllib.request
+    cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
+    model = cfg.get("agent_model") or "gemma3:12b"
+    opts = {"temperature": 0.3, "num_ctx": num_ctx, "num_thread": 6}
+    if not gpu:
+        opts["num_gpu"] = 0
+    body = {"model": model, "stream": False, "options": opts, "keep_alive": 0,
+            "messages": [_with_images({"role": "user", "content": prompt}, list(images))]}
+    if fmt:
+        body["format"] = fmt
+    req = urllib.request.Request((cfg.get("ollama_host") or "http://127.0.0.1:11434").rstrip("/") + "/api/chat",
+                                 data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        ans = (json.loads(r.read().decode()).get("message") or {}).get("content", "").strip()
+    return ans, f"{model}, {time.time() - t0:.0f} s"
+
+
+def large_model_config():
+    """online large model (Anthropic API or a compatible endpoint). Off unless configured AND the key is in the
+    environment (never in a file). Sending goal data there publishes it outside the lab -- the operator decides."""
+    lm, key, _ = large_model_status()
+    return lm, key
+
+
+SECRETS_FILE = os.path.expanduser("~/.config/microscope-copilot/secrets.env")
+
+
+def large_model_status():
+    """(config or None, key, reason). The key comes from the environment variable named in the config, or from the
+    private file ~/.config/microscope-copilot/secrets.env (KEY=value lines; only used if it is readable by the owner
+    alone, chmod 600). Never from the repository."""
+    cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
+    lm = cfg.get("large_model") or {}
+    if lm.get("backend") == "claude-code":
+        if not lm.get("enabled"):
+            return None, None, "large_model.enabled is false in local_microscope_copilot_config.json"
+        b = claude_cli(lm)
+        return (lm, None, "ok") if b else (None, None, "Claude Code CLI not found (set large_model.claude_cli)")
+    var = lm.get("api_key_env") or "ANTHROPIC_API_KEY"
+    key = os.environ.get(var)
+    sf = os.path.expanduser(lm.get("secrets_file") or SECRETS_FILE)
+    if not key and os.path.exists(sf):
+        if os.stat(sf).st_mode & 0o077:
+            return None, None, f"{sf} is readable by others -- run: chmod 600 {sf}"
+        for ln in open(sf):
+            k, _, v = ln.strip().partition("=")
+            if k.strip().removeprefix("export ").strip() == var:
+                key = v.strip().strip("'\"")
+    if not lm.get("enabled"):
+        return None, key, "large_model.enabled is false in local_microscope_copilot_config.json"
+    if not key:
+        return None, None, f"no API key: set {var} in the environment or in {sf} (chmod 600)"
+    return lm, key, "ok"
+
+
+def claude_cli(lm=None):
+    """the Claude Code binary: large_model.claude_cli, 'claude' on PATH, or the newest one bundled with the VS Code
+    extension. It runs under the operator's own Claude Code login (claude.ai account) -- no API key."""
+    import shutil
+    p = os.path.expanduser((lm or {}).get("claude_cli") or "")
+    if p and os.access(p, os.X_OK):
+        return p
+    p = shutil.which("claude")
+    if p:
+        return p
+    c = glob.glob(os.path.expanduser("~/.vscode/extensions/anthropic.claude-code-*/resources/native-binary/claude"))
+    return max(c, key=os.path.getmtime) if c else None
+
+
+def _claude_code_llm(lm, prompt, images=(), timeout=900):
+    """one headless Claude Code turn (claude -p): read-only (Read tool only, for the attached images), no session
+    saved, working directory = the folder of the first image or the agent folder"""
+    import subprocess
+    imgs = [os.path.abspath(p) for p in images if p and os.path.exists(p)]
+    if imgs:
+        prompt += "\n\n## Attached images (look at them with the Read tool before answering)\n" + \
+                  "\n".join(f"- {p}" for p in imgs)
+    cwd = os.path.dirname(imgs[0]) if imgs else os.path.join(HERE, "agent")
+    cmd = [claude_cli(lm), "-p", "--output-format", "json", "--model", lm.get("model_cli") or "opus",
+           "--tools", "Read", "--allowedTools", "Read", "--no-session-persistence"]
+    for d in {os.path.dirname(p) for p in imgs}:
+        cmd += ["--add-dir", d]
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY",)}    # use the login, not a key
+    t0 = time.time()
+    r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
+    try:
+        js = json.loads(r.stdout)
+    except Exception:
+        raise RuntimeError(f"claude -p failed (exit {r.returncode}): {(r.stderr or r.stdout)[-300:]}")
+    if js.get("is_error"):
+        raise RuntimeError(f"claude -p: {str(js.get('result'))[:300]}")
+    return (js.get("result") or "").strip(), f"Claude Code {lm.get('model_cli') or 'opus'}, {time.time() - t0:.0f} s"
+
+
+def test_large_model():
+    """connection test with a fixed one-line prompt -- sends no goal or lab data"""
+    lm, key, why = large_model_status()
+    if not lm:
+        return False, why
+    try:
+        txt, info = _large_llm("Connection test. Reply with the single word OK.", max_tokens=10)
+        return True, f"{info}: {txt[:40]}"
+    except Exception as e:
+        return False, f"{lm.get('base_url')} / {lm.get('model')}: {e}"
+
+
+def _large_llm(prompt, images=(), max_tokens=4000):
+    import urllib.request
+    lm, key = large_model_config()
+    if not lm:
+        raise RuntimeError("no online large model: " + large_model_status()[2])
+    if lm.get("backend") == "claude-code":
+        return _claude_code_llm(lm, prompt, images)
+    content = []
+    for p in images:
+        ext = os.path.splitext(p)[1].lower().lstrip(".").replace("jpg", "jpeg")
+        content.append({"type": "image", "source": {"type": "base64", "media_type": f"image/{ext}",
+                                                    "data": base64.b64encode(open(p, "rb").read()).decode()}})
+    content.append({"type": "text", "text": prompt})
+    hdr = {"Content-Type": "application/json", "anthropic-version": "2023-06-01",
+           lm.get("key_header", "x-api-key"): key}
+    req = urllib.request.Request(lm.get("base_url", "https://api.anthropic.com").rstrip("/") + "/v1/messages",
+                                 data=json.dumps({"model": lm.get("model", "claude-opus-5-5"), "max_tokens": max_tokens,
+                                                  "messages": [{"role": "user", "content": content}]}).encode(),
+                                 headers=hdr)
+    t0 = time.time()
+    with urllib.request.urlopen(req, timeout=600) as r:
+        resp = json.loads(r.read().decode())
+    txt = "".join(b.get("text", "") for b in resp.get("content", []) if b.get("type") == "text").strip()
+    return txt, f"{lm.get('model')}, {time.time() - t0:.0f} s"
+
+
+CHAT_ROLE = ("You are the SPM agent's planning partner in a discussion with the operator (LT-STM/qPlus-AFM, GXSM4 + "
+             "RPSPMC). The aim of the discussion is to understand the goal and forge a plan (plan.md) of small, "
+             "checkable steps. Be concrete and short, ask what you need to know, say when you do not know. Use only "
+             "the data below; never invent measurements or positions. You cannot act: you do not run scans, move or tune the "
+             "tip, arm, pause or wait for anything -- only the executor does that, step by step, after the operator "
+             "confirms in the GUI. Never claim or imply that you are doing or will do something yourself; say what "
+             "the next plan step is and what the operator can confirm. No JSON in the discussion. If the operator tells you a lasting, general SPM fact "
+             "(not specific to this discussion), end your answer with a line 'KNOWLEDGE: <the fact>'; the operator "
+             "reviews it before it becomes shared knowledge.")
+
+
+def chat(name, message, who="local", gpu=True, disc=None):
+    """one discussion turn: the operator's message, then the answer of the local or the large model"""
+    if (message or "").strip():
+        discussion_add(name, "operator", message, disc)
+    prompt = "\n".join([CHAT_ROLE, "", goal_context(name, all_discussions=False,
+                                                      knowledge="full" if who == "large" else "compact"), "",
+                        "Answer the operator's last message (Markdown, at most ~250 words for the local model)."])
+    imgs = _chat_images(name)
+    try:
+        if who == "large":
+            ans, info = _large_llm(prompt, imgs)
+            label = f"large model ({info})"
+        else:
+            ans, info = _local_llm(prompt, imgs, gpu=gpu)
+            label = f"local agent ({info})"
+    except Exception as e:
+        ans, label = f"({who} model not available: {e})", f"{who} model"
+    discussion_add(name, label, ans, disc)
+    n = knowledge_propose(ans, label)
+    if n:
+        discussion_add(name, "system", f"{n} KNOWLEDGE line(s) added to agent/knowledge/proposed.md for review", disc)
+    return ans
+
+
+def draft_plan(name, who="local", gpu=True):
+    """a complete plan.md drafted from goal + all discussions + references + measurements. NOT saved: it goes into
+    the plan box for the operator to edit and save."""
+    cur = open(goal_path(name, "plan.md")).read() if os.path.exists(goal_path(name, "plan.md")) else ""
+    prompt = "\n".join([
+        "You write the plan (plan.md) for an SPM agent working toward the operator's goal. The local agent follows",
+        "it step by step; code evaluates the tests. Write small steps with checkable tests, interrupts for recurring",
+        "situations (tip degraded, CO tip), and notes that explain the reasoning. Follow the operator's way of working",
+        "from the discussions. Output ONLY the complete plan.md content.", "", "## Plan format", PLAN_FORMAT, "",
+        goal_context(name, max_disc=20000, knowledge="full" if who == "large" else "compact"), "",
+        "## Revise this plan" if cur else "## There is no plan yet: write the first one", cur[:8000]])
+    try:
+        if who == "large":
+            txt, info = _large_llm(prompt, _chat_images(name), max_tokens=6000)
+        else:
+            txt, info = _local_llm(prompt, _chat_images(name), gpu=gpu, num_ctx=24576)
+    except Exception as e:
+        return None, f"{who} model not available: {e}"
+    txt = txt.strip()
+    if txt.startswith("```"):
+        txt = txt.split("\n", 1)[1].rsplit("```", 1)[0].strip()
+    ok, msg = check_plan_text(txt, name)
+    discussion_add(name, f"{who} model ({info})", f"(drafted a plan -- {'ok: ' if ok else 'NOT runnable: '}{msg}; it is in "
+                                                  f"the plan box, not saved)")
+    return txt, msg
+
+
+ACTIONS = ("survey", "zoom", "ask_operator", "get_co_tip", "hrafm", "tip_tune")
+PICKS = ("best_unzoomed_touching", "best_supported", "single_reference", "best_relevant_for_afm")
+WHENS = ("co_tip", "tip_degraded")
+
+
+def split_front_matter(txt):
+    """(yaml_text, rest) of a '---' block at the top; the closing '---' may also end the file"""
+    if not txt.startswith("---\n"):
+        return None, txt
+    if "\n---\n" in txt[4:]:
+        end = txt.index("\n---\n", 4)
+        return txt[4:end], txt[end + 5:]
+    if txt.rstrip().endswith("\n---"):
+        return txt.rstrip()[4:-4], ""
+    return None, txt
+
+
+def check_plan_text(txt, name=None):
+    """can the code run this plan? Unknown test names become operator checkpoints (reported, allowed).
+    Errors: no YAML, unknown actions/picks/conditions, observer/scorer that does not exist, bad step links."""
+    ytxt, _ = split_front_matter(txt or "")
+    if ytxt is None:
+        return False, "no YAML front matter ('---' block at the top) -- the code cannot run it"
+    try:
+        y = yaml.safe_load(ytxt) or {}
+    except Exception as e:
+        return False, f"YAML error: {e}"
+    steps = y.get("steps") or []
+    if not steps:
+        return False, "no steps"
+    errs = []
+    ids = [x.get("id") for x in steps]
+    if None in ids or len(set(ids)) != len(ids):
+        errs.append("every step needs a unique id")
+    for x in steps + (y.get("interrupts") or []):
+        if x.get("do") not in ACTIONS:
+            errs.append(f"{x.get('id')}: do '{x.get('do')}' is not one action of {ACTIONS}")
+        if x.get("pick") and x["pick"] not in PICKS:
+            errs.append(f"{x.get('id')}: pick '{x['pick']}' unknown")
+        if x.get("fail_next") and x["fail_next"] not in ids:
+            errs.append(f"{x.get('id')}: fail_next '{x['fail_next']}' is not a step")
+    for x in y.get("interrupts") or []:
+        for k in (x.get("when") or {}):
+            if k not in WHENS:
+                errs.append(f"{x.get('id')}: when '{k}' unknown (use {WHENS})")
+    for k, reg in (("observer", OBSERVERS), ("scorer", SCORERS)):
+        if y.get(k) and y[k] not in ("none",) and y[k] not in reg and not \
+                (k == "scorer" and name and os.path.exists(goal_path(name, f"scorer_{y[k]}.py"))):
+            errs.append(f"{k} '{y[k]}' does not exist ({list(reg)}, a goal-local scorer_<name>.py, or none)")
+    if errs:
+        return False, "; ".join(errs[:8])
+    manual = sorted({k for x in steps + (y.get("interrupts") or []) for k in (x.get("pass") or {}) if k not in KNOWN_TESTS})
+    return True, f"{len(steps)} steps, {len(y.get('interrupts') or [])} interrupts" + \
+        (f"; operator checkpoints: {', '.join(manual)}" if manual else "")
+
+
+def save_plan(name, txt):
+    ok, msg = check_plan_text(txt, name)
+    if not ok:
+        return False, msg
+    p = goal_path(name, "plan.md")
+    if os.path.exists(p):
+        import shutil
+        shutil.copy2(p, goal_path(name, "history", "plan." + dt.datetime.now().strftime("%Y%m%d-%H%M%S") + ".md"))
+    open(p, "w").write(txt)
+    st = load_state(name)
+    st.pop("playbook", None)                 # step position restarts from the top (passed steps pass again)
+    save_state(name, st)
+    ledger_add(name, {"kind": "plan_saved", "summary": msg})
+    return True, msg
+
+
+def briefing(name, folder=None):
+    """one file with everything a large model needs (for Claude Code / Opus when no online model is configured)"""
+    figs = []
+    if folder:
+        A = assess(name)
+        for c in A["candidates"][:3]:
+            p = goal_path(name, f"candidate_{c['id']}.png")
+            try:
+                candidate_figure(name, folder, c["id"], p)
+                figs.append(p)
+            except Exception:
+                pass
+    L = [f"# Briefing for the large model: goal {name} ({dt.datetime.now().strftime('%Y-%m-%d %H:%M')})", "",
+         "Task: read this and the files it names, then (a) answer in the current discussion and/or (b) write a",
+         f"revised plan into agent/goals/{name}/plan.md following the plan format. Write your reasoning into the",
+         "discussion (who = 'large model (...)').", "",
+         f"Folder: agent/goals/{name}/ -- goal.md, plan.md, discussions/, refs/ (+ index.json), notebook.md, ledger.jsonl",
+         "", "## Plan format", PLAN_FORMAT, "", "## Candidate pictures"] + [f"- `{p}`" for p in figs] + [
+         "", goal_context(name, max_disc=40000, knowledge="full"),
+         "", "## Proposed knowledge awaiting operator review", open(os.path.join(KNOWLEDGE_DIR, "proposed.md")).read()
+         if os.path.exists(os.path.join(KNOWLEDGE_DIR, "proposed.md")) else "none"]
+    p = goal_path(name, "briefing.md")
+    open(p, "w").write("\n".join(L))
+    return p
+
+
+if __name__ == "__main__":
+    import sys
+    if sys.argv[1:2] == ["--test-large"]:
+        print(*test_large_model())

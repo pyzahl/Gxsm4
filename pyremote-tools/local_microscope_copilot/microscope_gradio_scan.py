@@ -1,6 +1,9 @@
 """Scan plotting, refresh, and analysis mixin for the GXSM4 Gradio GUI."""
 
 import html
+import os
+import re
+import subprocess
 import json
 import time
 import traceback
@@ -14,8 +17,55 @@ from microscope_coordinates import ScanGeometry
 class ScanGuiMixin:
     """Read-only scan image plotting, live refresh, and analysis helpers."""
 
+    def active_sls_window(self, nx=None):
+        """Sub Line Scan window {xs, xn, ys, yn} (pixels) if the CURRENT scan runs in SLS mode, else None.
+        SLS values come from the scan-control settings (dconf, read-only); SLS mode is confirmed from the latest scan
+        vector program in the gxsm event log: SET vector + line length == Xn + line repeats == Yn (and Xn < nx)."""
+        import glob as _glob
+        try:
+            def rd(k):
+                # live value via the PyRemote remote entry id SPMC-sls-xs/xn/ys/yn (read-only get);
+                # fall back to the persisted dconf value (only written when edited / on exit)
+                try:
+                    if not getattr(self.runner, "dry_run", True):
+                        return int(round(float(self.runner.connect().get("SPMC-" + k[5:]))))   # k "spmc-sls-xs" -> "SPMC-sls-xs"
+                except Exception:
+                    pass
+                out = subprocess.run(["dconf", "read", "/org/gnome/gxsm4/pcs/plugin-libspm-scancontrol/" + k],
+                                     capture_output=True, text=True, timeout=5).stdout.strip()
+                return int(round(float(out)))
+            w = {"xs": rd("spmc-sls-xs"), "xn": rd("spmc-sls-xn"), "ys": rd("spmc-sls-ys"), "yn": rd("spmc-sls-yn")}
+            logs = sorted(_glob.glob(os.path.expanduser("~/Ev_*.log")), key=os.path.getmtime)
+            if not logs:
+                return None
+            txt = subprocess.run("tac '{}' | grep -a -m 8 'ProbeVector\\[pc0[0-4]\\]'".format(logs[-1]), shell=True,
+                                 capture_output=True, text=True, timeout=10, errors="replace").stdout.splitlines()[::-1]
+            prog = {}
+            for l in txt:
+                m = re.search(r"ProbeVector\[pc0(\d)\](\S*)\s*:\s*\(n:\s*(\d+),.*?rep:\s*(\d+)", l)
+                if m:
+                    prog[int(m.group(1))] = (m.group(2), int(m.group(3)), int(m.group(4)))
+            set_ok = prog.get(0, ("",))[0] == "SET"
+            n_line = prog.get(1, (None, -1))[1]
+            reps = prog.get(3, (None, -1, -1))[2]
+            if set_ok and n_line == w["xn"] and reps == w["yn"] and (nx is None or w["xn"] < nx):
+                return w
+        except Exception:
+            return None
+        return None
+
     def scan_extent_A(self, image, meta, channel):
         """Return imshow extent in local scan Angstroms, preserving aspect."""
+        sls = (meta or {}).get("sls_window")
+        if sls:                                   # cropped SLS image: extent of the window inside the full frame
+            dims = (meta or {}).get("dimensions") or [image.shape[1], image.shape[0]]
+            nxf, nyf = int(dims[0]), int(dims[1])
+            full = self.scan_extent_A(np.zeros((nyf, nxf)), dict(meta, sls_window=None, fetched_y_count=nyf), channel)
+            xl, xr, yb, yt = full
+            px, py = (xr - xl) / nxf, (yt - yb) / nyf
+            x0 = xl + int(sls["xs"]) * px
+            y0 = yt - int((meta or {}).get("y_start", sls["ys"])) * py
+            return (x0, x0 + image.shape[1] * px, y0 - image.shape[0] * py, y0)
         ny, nx = image.shape
         try:
             settings = (
@@ -410,15 +460,19 @@ class ScanGuiMixin:
         return fig, report
 
     def _fetch_scan_plot_with_profile_locked(self, channel, chunk_lines):
+        sls = self.active_sls_window()
         image, meta = self.runner.fetch_scan_image_to_line(
             channel=int(channel),
             chunk_lines=int(chunk_lines),
+            sls_window=sls,
         )
         fig, extent = self.plot_scan_image_A(
             image,
             meta,
             channel,
-            "Channel {} scan data, line 0 at top".format(channel),
+            ("Channel {} SLS window x {}..{}, y {}..{}".format(channel, sls["xs"], sls["xs"] + sls["xn"], sls["ys"],
+                                                                 sls["ys"] + sls["yn"]) if sls else
+             "Channel {} scan data, line 0 at top".format(channel)),
             "signal",
         )
         report = {

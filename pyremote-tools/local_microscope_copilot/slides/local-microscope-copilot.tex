@@ -2,7 +2,13 @@
 
 \usepackage{svg}
 \usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,calc}
 \usetheme{Boadilla}
+% speaker notes: "make notes" builds a version with notes on a second screen (right)
+\ifdefined\withnotes
+  \usepackage{pgfpages}
+  \setbeameroption{show notes on second screen=right}
+\fi
 \definecolor{gxsmblue}{HTML}{105C78}
 \definecolor{gxsmcyan}{HTML}{00ADDC}
 \definecolor{gxsmlime}{HTML}{B2D33B}
@@ -130,6 +136,7 @@
 {\usebackgroundtemplate{%
   \includegraphics[width=\paperwidth,height=\paperheight]{backgrounds/dark-background.jpeg}}
 \setbeamercolor{normal text}{fg=white}
+\setbeamertemplate{frametitle}{\vspace*{0.25cm}\hspace*{0.1cm}{\usebeamerfont{frametitle}\color{white}\insertframetitle}}% dark (title-slide) style: no blue bar
 \setbeamercolor{itemize/enumerate body}{fg=white}
 \setbeamercolor{itemize item}{fg=white}
 \setbeamertemplate{itemize item}{\color{white}\small$\blacktriangleright$}
@@ -177,49 +184,193 @@
       \textbf{What it learns from}
       \begin{itemize}
         \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
-        \item \textbf{History:} 300 reviewed sessions from 18 projects since 2012 ---
-          $\sim$45\,000 scans and $\sim$11\,600 operator tip-shaping dips, each with
-          tip state before, action, state after, and outcome.
-        \item \textbf{Live sessions:} scans, tip actions, head temperature and
-          drift --- every new session adds experience.
-        \item \textbf{Operator knowledge:} notes, corrections, rules of thumb and
-          procedures, e.g.\ tip quality from the frequency shift at a reference
-          gap (100\,mV, 10\,pA), STM$\leftrightarrow$AFM switching macros.
+        \item \textbf{History:} 300 reviewed sessions, 18 projects, since 2012:
+          $\sim$45\,000 scans, $\sim$11\,600 tip-shaping dips with tip state
+          before and after.
+        \item \textbf{Live sessions:} scans, tip actions, head temperature, drift.
+        \item \textbf{Operator knowledge:} notes, corrections, rules of thumb
+          (tip quality from $\Delta f$ at 100\,mV / 10\,pA), procedures.
       \end{itemize}
       \textbf{A first look at the data}
       \begin{itemize}
         \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
-        \item Deep dips ($>$20\,\AA) sharpened the tip in 77\,\% of cases;
-          shallow ones rarely changed anything --- but deep dips also use up clean area.
-        \item 73\,\% of scan time is repeats; mosaic surveys rarely lead straight to a zoom-in.
+        \item Deep dips ($>$20\,\AA) sharpened the tip in 77\,\% of cases, shallow
+          ones rarely changed anything --- but deep dips use up clean area.
+        \item 73\,\% of scan time is repeats; mosaics rarely lead straight to a zoom-in.
       \end{itemize}
     \column{0.49\textwidth}
       \textbf{How it thinks: like a strategy game}
       \begin{itemize}
         \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
         \item \textbf{Map:} explored areas, clean terraces, molecules, CO.
-        \item \textbf{Health:} the tip state, tracked over the session.
-        \item \textbf{Hazards and resources:} step edges, debris, drift;
-          clean ``playground'', CO, time, cryostat hold.
-        \item \textbf{Moves:} scans, patches, zooms, Z-dips, CO pickup ---
-          each with measured risk and payoff in context.
-        \item \textbf{Goal:} the science --- e.g.\ bond-resolved molecular features.
+        \item \textbf{Health:} the tip state over the session.
+        \item \textbf{Hazards and resources:} steps, debris, drift; clean area, CO, time.
+        \item \textbf{Moves:} scans, patches, zooms, dips, CO pickup ---
+          each with measured risk and payoff.
       \end{itemize}
-      \vspace{2pt}
       \textbf{Roadmap}
       \begin{enumerate}
         \setlength{\itemsep}{1pt}\setlength{\topsep}{0pt}
-        \item \textbf{Experience dataset} --- first version built from the history.
-        \item \textbf{Advisor} --- suggests the next move with reasons and similar past cases; read-only.
-        \item \textbf{Supervised assistant} --- carries out bounded moves with stop conditions, after operator approval.
-        \item \textbf{Smart night runs} --- overview, detect, patch and zoom, keep the tip healthy --- instead of blind repeats.
+        \item \textbf{Experience dataset} --- first version built.
+        \item \textbf{Advisor} --- suggests next moves with reasons; read-only.
+        \item \textbf{Supervised assistant} --- bounded moves, stop conditions, operator approval.
+        \item \textbf{Smart night runs} --- overview, detect, patch, keep the tip healthy.
       \end{enumerate}
   \end{columns}
   \vspace{2pt}
   \begin{block}{Every operator decision is a training example}
     \scriptsize
-    Small, calculated steps instead of fixed rules: the agent weighs trade-offs the way an expert does --- and the expert stays in control.
+    Calculated steps instead of fixed rules --- the agent weighs trade-offs like an expert, and the expert stays in control.
   \end{block}
+  \note{\footnotesize
+    \textbf{Talk track, about 3 min}
+    \begin{enumerate}
+      \item \textbf{(30 s)} We have 14 years of microscope data, and every session is a
+        record of expert decisions: what the tip looked like, what the operator did,
+        and what happened next.
+      \item \textbf{(45 s)} First numbers: deep dips work, but they cost clean area;
+        mosaics rarely find targets directly. These are trade-offs, not rules.
+        Say it is a \emph{first look}: the 77\,\% rests on only 22 dips with a
+        $\Delta f$ reference before and after.
+      \item \textbf{(45 s)} The game picture. Example from Dec 3: the tip went from
+        $-10$ to $-3.7$\,Hz in small steps on clean Au, then CO pickup, then HR-AFM.
+      \item \textbf{(45 s)} Roadmap: first an advisor that only suggests, then
+        supervised steps, finally night runs that explore cleverly instead of
+        scanning blindly in repeats.
+    \end{enumerate}
+    ``18 projects'' counts the user folders, including the operator's own test sessions.
+  }
 \end{frame}
+
+\begin{frame}{Scientific goals drive the agent}
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.36\textwidth}
+      \textbf{Goal types}\par\vspace{3pt}
+      \begin{tikzpicture}[goal/.style={draw=gxsmblue,fill=gxsmhighlightbody,rounded corners=2pt,
+            text width=0.92\linewidth,inner sep=3pt,align=left,font=\scriptsize}]
+        \node[goal] (a) {\textbf{a) Single molecules, GNRs} --- bond-resolved images (HR-AFM, CO tip)};
+        \node[goal,below=4pt of a] (b) {\textbf{b) Mixtures} --- image many molecules, identify the species};
+        \node[goal,below=4pt of b] (c) {\textbf{c) Topography} --- terraces, domains, reconstructions};
+        \node[goal,below=4pt of c] (d) {\textbf{d) Spectroscopy} --- STS, $\Delta f(z)$ on structures of interest};
+        \node[goal,below=4pt of d] (e) {\textbf{e) Statistics} --- positions on the lattice, distributions, coverage};
+      \end{tikzpicture}
+    \column{0.30\textwidth}
+      \centering
+      \begin{tikzpicture}[st/.style={circle,draw=gxsmblue,fill=gxsmblue,text=white,minimum size=1.25cm,
+            font=\scriptsize\bfseries,align=center,inner sep=0pt},
+          ar/.style={-{Stealth[length=4pt]},thick,gxsmblue}]
+        \node[st] (map)   at (90:1.45)  {Map};
+        \node[st] (plan)  at (0:1.45)   {Plan};
+        \node[st] (act)   at (270:1.45) {Act};
+        \node[st] (learn) at (180:1.45) {Learn};
+        \draw[ar] (map)   to[bend left=25] (plan);
+        \draw[ar] (plan)  to[bend left=25] (act);
+        \draw[ar] (act)   to[bend left=25] (learn);
+        \draw[ar] (learn) to[bend left=25] (map);
+        \node[font=\scriptsize,align=center,text=gxsmblue] at (0,0) {tip state\\sample map\\history};
+        \node[draw=gxsmlime!70!black,fill=gxsmlime!25,rounded corners=2pt,font=\tiny\bfseries,
+              align=center] (goal) at (1.45,2.6) {chosen goal(s)};
+        \draw[-{Stealth[length=4pt]},thick,gxsmlime!60!black] (goal.south) -- (plan.north);
+        \node[draw=gray,rounded corners=2pt,font=\tiny,align=center] (op) at (1.45,-2.7) {operator:\\approve, correct, teach};
+        \draw[-{Stealth[length=4pt]},thick,gray] (op.north) -- (plan.south);
+      \end{tikzpicture}
+    \column{0.30\textwidth}
+      \textbf{The goal shapes the strategy}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}\setlength{\topsep}{0pt}
+        \item \textbf{Where and how densely to explore:} find a few targets (a, d) or cover the area evenly (c, e).
+        \item \textbf{Which tip:} sharp metal, CO for bond resolution, or a stable tip for spectra.
+        \item \textbf{Which measurement:} topography, $\Delta f$, single spectra, grids, patches.
+        \item \textbf{When it is done:} one excellent image (a) or enough samples for statistics (b, e).
+      \end{itemize}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item The agent does not just ``tune and scan'': it works toward a scientific goal, and the goal changes every decision.
+      \item Walk through a) to e) with an example each: a bond-resolved GNR; many species in a mixture; domains on a reconstructed surface; STS or $\Delta f(z)$ on a chosen site; adsorption-site statistics on the lattice.
+      \item The loop: map, plan, act, learn. The goal enters at the plan step; the operator approves, corrects and teaches at the same step.
+      \item Contrast: a) needs one perfect image and a CO tip, e) needs hundreds of positions and an even, unbiased survey --- same instrument, opposite strategies.
+    \end{enumerate}
+  }
+\end{frame}
+
+{\usebackgroundtemplate{%
+  \includegraphics[width=\paperwidth,height=\paperheight]{backgrounds/dark-background.jpeg}}
+\setbeamercolor{normal text}{fg=white}
+\setbeamertemplate{frametitle}{\vspace*{0.25cm}\hspace*{0.1cm}{\usebeamerfont{frametitle}\color{white}\insertframetitle}}% dark (title-slide) style: no blue bar
+\begin{frame}{Building a new SPM-aware agent}
+  \usebeamercolor[fg]{normal text}
+  \vspace{0.55cm}
+  \begin{columns}[c,onlytextwidth]
+    \column{0.33\textwidth}
+      \centering
+      \begin{tabular}{@{}c@{\hspace{3pt}}c@{}}
+        \includegraphics[height=2.5cm]{figures/co-tip-hrafm-crop.png} &
+        \includegraphics[height=2.5cm]{figures/meteorite-molecule-hrafm-crop.png} \\[-1pt]
+        {\tiny ExxonMobil (Energy \& Fuels)} &
+        {\tiny Project ``Stardust''}\\[-3pt]
+        & {\tiny (Nat.\ MagLab, FL)}
+      \end{tabular}
+      \par\vspace{4pt}
+      {\small\bfseries The goal: molecules resolved bond by bond}\par
+      \vspace{2pt}
+      {\tiny CO-tip HR-AFM --- from reference molecules to unknown species
+       in meteorite samples.\par}
+    \column{0.24\textwidth}
+      \centering
+      {\scriptsize\bfseries Training/reference data\par}
+      {\tiny context tagged and analysed by Claude\par}
+      \vspace{3pt}
+      {\fontsize{24}{25}\selectfont\bfseries\color{gxsmlime}300\par}
+      {\small sessions since 2012\par}
+      \vspace{3pt}
+      {\fontsize{24}{25}\selectfont\bfseries\color{gxsmlime}45\,k\par}
+      {\small scans\par}
+      \vspace{3pt}
+      {\fontsize{24}{25}\selectfont\bfseries\color{gxsmlime}12\,k\par}
+      {\small tip-tuning actions\par}
+    \column{0.41\textwidth}
+      \centering
+      \begin{tikzpicture}[st/.style={circle,draw=white,fill=gxsmcyan!80!black,text=white,minimum size=0.82cm,
+            font=\scriptsize\bfseries,align=center,inner sep=0pt},
+          ar/.style={-{Stealth[length=4pt]},thick,white}]
+        \node[st] (map)   at (90:0.98)  {Map};
+        \node[st] (plan)  at (0:0.98)   {Plan};
+        \node[st] (act)   at (270:0.98) {Act};
+        \node[st] (learn) at (180:0.98) {Learn};
+        \draw[ar] (map)   to[bend left=25] (plan);
+        \draw[ar] (plan)  to[bend left=25] (act);
+        \draw[ar] (act)   to[bend left=25] (learn);
+        \draw[ar] (learn) to[bend left=25] (map);
+        \node[font=\tiny,align=center,text=white] at (0,0) {tip\\state\\map};
+        \node[draw=gxsmlime,fill=gxsmlime!30!black,text=white,rounded corners=2pt,font=\tiny\bfseries,
+              align=center] (goal) at (2.4,0.1) {science\\goal};
+        \draw[-{Stealth[length=4pt]},thick,gxsmlime] (goal.west) -- (plan.east);
+        \node[draw=white,rounded corners=2pt,font=\tiny,align=center,text=white] (op) at (2.4,-1.05)
+              {expert:\\approve,\\correct,\\teach};
+        \draw[-{Stealth[length=4pt]},thick,white] (op.west) -- (plan.south east);
+      \end{tikzpicture}
+      \par\vspace{2pt}
+      {\scriptsize\bfseries\color{gxsmlime} Runs 24/7}\par
+      {\tiny SPM work is slow and time-consuming ---\\ tired operators make mistakes that cause setbacks.\par}
+  \end{columns}
+  \vspace{2pt}
+  \begin{block}{From 14 years of expert sessions to an agent that plans, acts and learns}
+    \scriptsize
+    Every past decision is a training example --- the agent weighs trade-offs like an expert, the expert stays in control.
+  \end{block}
+  \note{\footnotesize
+    \textbf{Talk track, about 1--2 min}
+    \begin{enumerate}
+      \item Pictures: this is what we want --- molecules resolved bond by bond with a CO tip, up to unknown molecules in meteorite samples.
+      \item Numbers: we already have the experience --- 300 reviewed sessions since 2012, about 45\,000 scans and 12\,000 tip-tuning actions, each with the tip state before and after.
+      \item Loop: the agent maps the sample, plans toward the science goal, acts, and learns from the result; the expert approves, corrects and teaches at the plan step.
+    \end{enumerate}
+    Image credits: CO-tip crop from the Energy \& Fuels cover, March 2019; meteorite molecule crop via BNL / National MagLab (see slide 5).
+  }
+\end{frame}
+}
 
 \end{document}

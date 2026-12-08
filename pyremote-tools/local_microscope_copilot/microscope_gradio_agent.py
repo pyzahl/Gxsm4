@@ -1,0 +1,1234 @@
+"""
+microscope_gradio_agent.py -- "SPM Agent" tab for the copilot GUI (Advisor / Shadow mode, P1).
+
+Proposals only: nothing here executes a microscope action. The operator's response (accept / reject / edit, with a
+comment) is logged as training data. The agent's knowledge files (agent/*.md) can be viewed and edited here.
+
+Backends: baseline (deterministic rules), ollama on GPU (VRAM-checked, model unloaded after each answer),
+ollama on CPU (slow, keeps the GPU free for gxsm4).
+"""
+import datetime as dt
+import glob
+import json
+import os
+import re
+import shutil
+import subprocess
+import time
+
+import spm_agent as A
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DECISION_LOG = os.path.join(HERE, "gui_outputs", "agent_decisions.jsonl")
+VRAM_DEV = "/sys/class/drm/card0/device"
+VRAM_LIMIT_MB = 15000          # refuse a GPU run if VRAM in use + model would exceed this
+MODEL_VRAM_MB = 9500           # gemma3:12b peak observed 2026-12-07: +9.4 GB
+
+BACKENDS = ["baseline (rules, instant)", "ollama GPU (~25 s)", "ollama CPU (~5 min, GPU stays free)"]
+
+
+def latest_session_folder():
+    """data folder of the most recent *Save in the gxsm event logs (the running session)"""
+    best = (0, None)
+    for f in glob.glob(os.path.expanduser("~/Ev_*.log")):
+        try:
+            mt = os.path.getmtime(f)
+            if mt < best[0]:
+                continue
+            out = subprocess.run(["grep", "-a", r"\*Save :", f], capture_output=True, text=True, timeout=30,
+                                 errors="replace").stdout.strip().splitlines()
+            if out:
+                m = re.search(r"\*Save : (\S+)/[^/ ]+ :", out[-1])
+                if m and mt > best[0]:
+                    best = (mt, m.group(1))
+        except Exception:
+            continue
+    return best[1] or ""
+
+
+def agent_files():
+    fs = ["instructions.md", "memory.md"]
+    kd = os.path.join(A.AGENT_DIR, "knowledge")
+    fs += ["knowledge/" + os.path.relpath(p, kd) for p in sorted(glob.glob(os.path.join(kd, "*.md")) +
+                                                                  glob.glob(os.path.join(kd, "samples", "*.md")))]
+    fs += ["scenarios/" + os.path.basename(p) for p in sorted(glob.glob(os.path.join(A.AGENT_DIR, "scenarios", "*.md")))]
+    return fs
+
+
+def scenarios():
+    return [os.path.basename(p)[:-3] for p in sorted(glob.glob(os.path.join(A.AGENT_DIR, "scenarios", "*.md")))]
+
+
+def vram_used_mb():
+    try:
+        return int(open(os.path.join(VRAM_DEV, "mem_info_vram_used")).read()) // 1048576
+    except Exception:
+        return None
+
+
+class AgentGuiMixin:
+    """methods used by the SPM Agent tab; mixed into MicroscopeGradioBackend"""
+
+    def agent_propose(self, folder, scenario, backend, use_live, goal):
+        folder = (folder or "").strip() or latest_session_folder()
+        if not folder or not os.path.isdir(folder):
+            return "**No session folder found.** Enter the data folder of the running session.", {}, folder, None
+        try:
+            ctx = A.build_context(folder, time.time(), scenario=scenario, mode="advisor", live=bool(use_live))
+        except Exception as e:
+            return f"**Context error:** `{e}`", {}, folder, None
+        if goal and goal.strip():
+            ctx["operator_goal"] = goal.strip()
+            ctx["hard_facts"] = A.hard_facts(ctx)
+        kw, be = {}, "baseline"
+        if backend.startswith("ollama"):
+            be = "ollama"
+            gpu = "GPU" in backend
+            if gpu:
+                v = vram_used_mb()
+                if v is None or v + MODEL_VRAM_MB > VRAM_LIMIT_MB:
+                    return (f"**GPU run refused:** VRAM in use {v} MB + model about {MODEL_VRAM_MB} MB would exceed "
+                            f"{VRAM_LIMIT_MB} MB. Use the CPU backend or try later."), {"context": ctx}, folder, None
+            kw["cpu_only"] = not gpu
+        try:
+            prop = A.propose(ctx, backend=be, **kw)
+        except Exception as e:
+            prop = {"action": "invalid", "reason": f"backend error: {e}", "_backend": be}
+        final, ok, probs, appr = A.enforce(prop, ctx)
+        self._agent_last = {"time": ctx["time"], "folder": folder, "scenario": scenario, "backend": backend,
+                            "goal": ctx.get("operator_goal"), "context": ctx, "proposal": final,
+                            "valid": ok, "problems": probs, "needs_operator_approval": appr}
+        md = "```\n" + A.summary(ctx, final, ok, probs, appr) + "\n```"
+        if final.get("evidence"):
+            md += "\n**Evidence:** " + "; ".join(str(x) for x in final["evidence"])
+        if final.get("expected_observation"):
+            md += f"\n\n**Expected observation:** {final['expected_observation']}"
+        md += "\n\n*Advisor mode: nothing is executed. Record your response below.*"
+        fig = None
+        sm = ctx.get("sample_map") or {}
+        if sm.get("name") and not sm.get("error"):
+            try:
+                import spm_session_review as R
+                import spm_observers as O
+                gr_ = R.group_scan_files(folder)
+                key = next((k for k in gr_ if os.path.basename(k) == sm["name"]), None)
+                if key:
+                    dips = [d["xy"] for d in (ctx.get("playground") or {}).get("dip_sites") or []]
+                    fig = O.plot_map(key, gr_[key], sm, proposal=final, dip_sites_world=dips,
+                                     candidates=ctx.get("objects"))
+            except Exception as e:
+                md += f"\n\n(map picture failed: {e})"
+        return md, self._agent_last, folder, fig
+
+    def agent_log_response(self, response, comment):
+        last = getattr(self, "_agent_last", None)
+        if not last:
+            return "No proposal to respond to yet."
+        rec = {"logged": dt.datetime.now().isoformat(timespec="seconds"), "response": response,
+               "comment": (comment or "").strip(), **{k: last[k] for k in last if k != "context"},
+               "context_summary": {k: last["context"].get(k) for k in ("tip_state", "live", "thermal", "hard_facts",
+                                                                      "last_action")}}
+        os.makedirs(os.path.dirname(DECISION_LOG), exist_ok=True)
+        with open(DECISION_LOG, "a") as f:
+            f.write(json.dumps(rec, default=str) + "\n")
+        # human-readable session note
+        day = dt.datetime.now().strftime("%Y-%m-%d")
+        p = os.path.join(A.AGENT_DIR, "sessions", day + ".md")
+        new = not os.path.exists(p)
+        with open(p, "a") as f:
+            if new:
+                f.write(f"# Agent session notes {day}\n\n")
+            pr = last["proposal"]
+            f.write(f"- {last['time']} [{last['scenario']}, {pr.get('_backend')}] proposed **{pr.get('action')}** "
+                    f"{json.dumps(pr.get('parameters') or {})}: {pr.get('reason')}\n"
+                    f"  - operator: **{response}**" + (f" -- {rec['comment']}" if rec["comment"] else "") + "\n")
+        return f"Logged: {response}" + (f" ({rec['comment']})" if rec["comment"] else "") + \
+               f"  ->  gui_outputs/agent_decisions.jsonl, agent/sessions/{day}.md"
+
+    def agent_load_file(self, name):
+        p = os.path.join(A.AGENT_DIR, name)
+        return open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+
+    def agent_save_file(self, name, text):
+        if name == "memory.md" or name.startswith("scenarios/") or name == "instructions.md" or \
+                (name.startswith("knowledge/") and name.endswith(".md") and ".." not in name) or \
+                (name.startswith("goals/") and name.endswith(".md") and ".." not in name):
+            p = os.path.join(A.AGENT_DIR, name)
+            if os.path.exists(p):              # keep every version
+                bdir = os.path.join(A.AGENT_DIR, ".history")
+                os.makedirs(bdir, exist_ok=True)
+                shutil.copy2(p, os.path.join(bdir, name.replace("/", "_") + "." +
+                                             dt.datetime.now().strftime("%Y%m%d-%H%M%S")))
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(text)
+            return f"Saved {name} (previous version kept in agent/.history/)."
+        return "Refused: unknown file."
+
+
+def build_agent_tab(gr, backend):
+    with gr.Tab("SPM Agent"):
+        gr.Markdown(
+            "**SPM Agent: Advisor / Shadow mode.** Proposes the next step from scan/GVP data, live readbacks "
+            "(read-only), head temperature, your rules (`agent/*.md`) and similar past cases. **Nothing is "
+            "executed.** Hard facts (frozen PLL, stale tip state, warm head, ...) override any model proposal. "
+            "Record your response so the agent can learn from it.")
+        with gr.Row():
+            ag_folder = gr.Textbox(label="Session data folder (empty = running session)", value="", scale=3)
+            ag_scen = gr.Dropdown(choices=scenarios(), value="tip_tune_metal", label="Scenario", scale=1)
+        with gr.Row():
+            ag_backend = gr.Dropdown(choices=BACKENDS, value=BACKENDS[0], label="Reasoning backend", scale=2)
+            ag_live = gr.Checkbox(value=True, label="Include live readbacks (read-only, ~2.5 s)", scale=1)
+        with gr.Row():
+            ag_goal = gr.Textbox(label="Goal / hint (optional): 'object 2', 'target X Y' (absolute A as on GXSM)",
+                                 placeholder="e.g. get a CO tip for HR-AFM on the twisted chains", scale=4)
+            ag_pick = gr.Number(label="Pick object # (from the map)", value=None, precision=0, scale=1)
+            ag_pick_btn = gr.Button("Use object #", scale=1)
+        ag_btn = gr.Button("Propose next step", variant="primary")
+        with gr.Row():
+            ag_out = gr.Markdown()
+            ag_map = gr.Plot(label="Sample map: world coordinates in the report = GXSM display; plot axes = local "
+                                   "ScanX/ScanY (frame centre 0)")
+        with gr.Row():
+            ag_resp = gr.Radio(["accept", "reject", "edit / partly right", "not sure"], value="accept",
+                               label="Your response", scale=2)
+            ag_comment = gr.Textbox(label="Comment (why / what you would do instead)", scale=3)
+        ag_log_btn = gr.Button("Record response")
+        ag_log_msg = gr.Markdown()
+        with gr.Accordion("Full context and proposal (JSON)", open=False):
+            ag_json = gr.JSON()
+        with gr.Accordion("Agent knowledge files (agent/*.md)", open=False):
+            with gr.Row():
+                ag_file = gr.Dropdown(choices=agent_files(), value="instructions.md", label="File", scale=3)
+                ag_load = gr.Button("Load", scale=1)
+                ag_save = gr.Button("Save", scale=1)
+            ag_text = gr.Textbox(lines=24, label="Content (Markdown)")
+            ag_file_msg = gr.Markdown()
+        sg_goal, sg_loads = build_goal_controls(gr, backend, ag_folder, ag_backend)
+        build_agent_exec_controls(gr, backend, ui=dict(folder=ag_folder, scen=ag_scen, backend=ag_backend,
+                                                       live=ag_live, goal=ag_goal, out=ag_out, json=ag_json,
+                                                       map=ag_map, sgoal=sg_goal))
+        ag_btn.click(backend.agent_propose, [ag_folder, ag_scen, ag_backend, ag_live, ag_goal],
+                     [ag_out, ag_json, ag_folder, ag_map])
+        ag_log_btn.click(backend.agent_log_response, [ag_resp, ag_comment], ag_log_msg)
+
+        def _pick(n, folder, scen, be, live, goal):
+            g = (goal or "").strip()
+            g = (g + " ; " if g else "") + (f"object {int(n)}" if n else "")
+            return (g,) + tuple(backend.agent_propose(folder, scen, be, live, g))
+        ag_pick_btn.click(_pick, [ag_pick, ag_folder, ag_scen, ag_backend, ag_live, ag_goal],
+                          [ag_goal, ag_out, ag_json, ag_folder, ag_map])
+        ag_load.click(backend.agent_load_file, ag_file, ag_text)
+        ag_file.change(backend.agent_load_file, ag_file, ag_text)
+        ag_save.click(backend.agent_save_file, [ag_file, ag_text], ag_file_msg)
+
+
+# --------------------------------------------------------------------------------------------- GUI restart / quit
+class GuiLifecycleMixin:
+    """restart (re-exec with the same command line, same PID) or quit the Gradio GUI process"""
+
+    def _gui_busy_reason(self):
+        st = getattr(self, "tip_planner_state", {}) or {}
+        if st.get("loop_active"):
+            return "a Tip Tune Planner loop is active -- stop it first"
+        return None
+
+    def gui_restart(self, confirm):
+        import sys
+        import threading
+        if not confirm:
+            return "Tick 'Confirm' first."
+        busy = self._gui_busy_reason()
+        if busy:
+            return f"Refused: {busy}."
+
+        def _go():
+            time.sleep(1.5)                       # let this reply reach the browser
+            os.execv(sys.executable, [sys.executable] + sys.argv)
+        threading.Thread(target=_go, daemon=True).start()
+        return "Restarting the GUI with the same options... reload this page in about 10-20 s."
+
+    def gui_quit(self, confirm):
+        import threading
+        if not confirm:
+            return "Tick 'Confirm' first."
+        busy = self._gui_busy_reason()
+        if busy:
+            return f"Refused: {busy}."
+
+        def _go():
+            time.sleep(1.5)
+            os._exit(0)
+        threading.Thread(target=_go, daemon=True).start()
+        return "GUI is shutting down. Start it again with ./copilot_services.sh start gradio ..."
+
+
+def build_lifecycle_controls(gr, backend):
+    with gr.Accordion("GUI process: restart / quit", open=False):
+        gr.Markdown("Restart reloads all code (e.g. after an update) with the same start options "
+                    "(HTTPS, host, port, auth). Does not touch gxsm4 or the instrument.")
+        with gr.Row():
+            lc_confirm = gr.Checkbox(value=False, label="Confirm")
+            lc_restart = gr.Button("Restart GUI")
+            lc_quit = gr.Button("Quit GUI", variant="stop")
+        lc_msg = gr.Markdown()
+    lc_restart.click(backend.gui_restart, lc_confirm, lc_msg)
+    lc_quit.click(backend.gui_quit, lc_confirm, lc_msg)
+
+
+# --------------------------------------------------------------------------------------------- plan executor (P2)
+APPROACH_TARGET_PA = (50.0, 60.0)     # stop the Z approach in this current window
+APPROACH_ABORT_PA = 80.0              # retract immediately above this (current-level protection is 100 pA)
+APPROACH_STEP_PM = 10.0               # Z step per increment
+APPROACH_MAX_PM = 300.0               # never lower Z by more than this in one approach run
+
+
+class AgentExecutorMixin:
+    """Step-by-step execution of agent plans through the existing gates (control level, arm, operation lock).
+    Level-1 steps can run on auto-confirm; Level-2 steps (AFM mode, Z approach, slow scan) always need a click."""
+
+    # ---- small helpers ----
+    def _ag_get(self, ref):
+        if self.runner.dry_run:
+            return None
+        return float(self.runner.connect().get(ref))
+
+    def _ag_set(self, ref, value):
+        rec = self.runner.set_parameter(ref, value)
+        return {ref: value, "status": getattr(rec, "status", "?")}
+
+    def _ag_live_current_pA(self, n=40, dt_s=0.05):
+        import spm_observers as O
+        if self.runner.dry_run:
+            return None, None
+        st = O.live_state(n=n, dt_s=dt_s)
+        return st.get("current_pA"), st
+
+    # ---- plan builders ----
+    def agent_plan(self, kind, step_A, margin_frac=0.25, range_A=None):
+        last = getattr(self, "_agent_last", None) or {}
+        prop = last.get("proposal") or {}
+        par = prop.get("parameters") or {}
+        center = par.get("center_xy_A") or par.get("target_xy_A")
+        if not center:
+            return "No target: run 'Propose next step' first (a proposal with a target position).", self._ag_plan_md()
+        # target extent: patch range of the proposal (already includes some margin) -> use the object length if known
+        ctx = last.get("context") or {}
+        ext = None
+        for o in ctx.get("objects") or []:
+            if abs(o["xy"][0] - center[0]) < 1 and abs(o["xy"][1] - center[1]) < 1:
+                ext = max(o["length_A"], o["width_A"])
+        ext = ext or float(par.get("range_A") or 100.0) / 1.6
+        rng = round(max(30.0, ext * (1.0 + 2.0 * margin_frac)), 1)
+        if range_A:                               # frame size given by a goal playbook (already includes the margin)
+            rng = float(range_A)
+            ext = rng / (1.0 + 2.0 * margin_frac)
+        step_A = float(step_A or (0.75 if kind == "afm" else 1.0))
+        pts = int(max(32, round(rng / step_A) + 1))
+        P = []
+        P.append({"title": "Stop scan (if running)", "level": 1, "auto": True, "fn": self._ag_step_stop})
+        P.append({"title": f"Frame centre (OffsetX/Y) -> target ({center[0]:.1f}, {center[1]:.1f}) A", "level": 1,
+                  "auto": True, "fn": lambda c=center, r=rng: self._ag_step_offset(c, r)})
+        P.append({"title": f"Scan geometry: range {rng:.0f} A ({ext:.0f} A + {int(margin_frac*100)} % margin each side), "
+                           f"{pts} px ({step_A:.2f} A/px)", "level": 1, "auto": True,
+                  "fn": lambda r=rng, n=pts: self._ag_step_geometry(r, n)})
+        P.append({"title": "Start scan", "level": 1, "auto": True, "fn": self._ag_step_start})
+        if kind == "afm":
+            P.append({"title": "Check: clean scan? (line noise / jumps on the lines scanned so far)", "level": 1,
+                      "auto": True, "fn": self._ag_step_check_clean})
+            P.append({"title": "Stop scan and move tip onto the molecule (frame centre, local 0,0)", "level": 1,
+                      "auto": True, "fn": self._ag_step_tip_to_center})
+            P.append({"title": "AFM mode (as Shift-F4 / sf4.py): Z ref = averaged Z, fast-return 3, current-level "
+                               "0.1 nA, bias 1 mV, 20 A/s", "level": 2, "auto": False, "fn": self._ag_step_afm_mode})
+            P.append({"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps until current "
+                               f"{APPROACH_TARGET_PA[0]:.0f}-{APPROACH_TARGET_PA[1]:.0f} pA (abort > "
+                               f"{APPROACH_ABORT_PA:.0f} pA, max {APPROACH_MAX_PM:.0f} pm)", "level": 2, "auto": False,
+                      "fn": self._ag_step_z_approach})
+            P.append({"title": "Start constant-height scan; then judge: contrast -> 'Slow second pass', "
+                               "only dark -> 'Z closer'", "level": 2, "auto": False, "fn": self._ag_step_start})
+        self._agent_plan = {"kind": kind, "steps": P, "next": 0, "log": [], "target": center, "range_A": rng}
+        warn = ""
+        try:
+            if hasattr(self, "active_sls_window") and self.active_sls_window():
+                warn = ("\n\n**Warning:** SLS (sub line scan) mode is active -- the new frame would only be scanned "
+                        "inside the SLS window. Switch SLS off in Scan Control (or set it to the full frame) first.")
+        except Exception:
+            pass
+        return f"Plan '{kind}' with {len(P)} steps ready. Check it, then execute step by step.{warn}", self._ag_plan_md()
+
+    def _ag_plan_md(self):
+        pl = getattr(self, "_agent_plan", None)
+        if not pl:
+            return "_No plan._"
+        L = [f"**Plan: {pl['kind']}**, target {pl.get('target')} (world A)", ""]
+        for i, s in enumerate(pl["steps"]):
+            mark = "done" if i < pl["next"] else ("**next**" if i == pl["next"] else "")
+            L.append(f"{i+1}. [L{s['level']}{'' if s['auto'] else ', click'}] {s['title']}  {mark}")
+        if pl["log"]:
+            L += ["", "**Log**"] + [f"- {x}" for x in pl["log"][-12:]]
+        return "\n".join(L)
+
+    # ---- execution ----
+    def agent_exec_next(self, arm, auto):
+        pl = getattr(self, "_agent_plan", None)
+        if not pl or pl["next"] >= len(pl["steps"]):
+            return "Nothing to execute.", self._ag_plan_md()
+        msgs = []
+        while pl["next"] < len(pl["steps"]):
+            st = pl["steps"][pl["next"]]
+            blocked = self.require_control_level(st["level"], st["title"])
+            if blocked:
+                msgs.append(f"BLOCKED: needs control level {st['level']} (current {self.control_level}).")
+                break
+            cancelled = self.require_arm(arm, st["title"])
+            if cancelled:
+                msgs.append("CANCELLED: tick 'Arm agent actions'.")
+                break
+            try:
+                res = self.run_microscope_operation("agent: " + st["title"][:40], st["fn"])
+            except Exception as e:
+                res = {"error": str(e)}
+            ok = not (isinstance(res, dict) and (res.get("error") or res.get("blocked") or res.get("stop")))
+            line = f"{time.strftime('%H:%M:%S')} step {pl['next']+1} {'OK' if ok else 'STOPPED'}: {st['title'][:60]} -> " \
+                   f"{json.dumps(res, default=str)[:220]}"
+            pl["log"].append(line)
+            msgs.append(line)
+            if not ok:
+                break
+            pl["next"] += 1
+            # auto-confirm continues only through auto-capable steps; level-2 steps always wait for a click
+            if not auto or pl["next"] >= len(pl["steps"]) or not pl["steps"][pl["next"]]["auto"]:
+                break
+        return "\n\n".join(msgs), self._ag_plan_md()
+
+    def agent_abort_to_stm(self, arm):
+        """safe retract, as Shift-F3 / sf3.py: Z ref = Z + 2 A, fast-return 1, 10 pA, 100 mV, current-level 0, 350 A/s"""
+        cancelled = self.require_arm(arm, "abort to STM")
+        if cancelled:
+            return "CANCELLED: tick 'Arm agent actions'.", self._ag_plan_md()
+        def _do():
+            out = {}
+            try:
+                self.runner.call_gxsm("stopscan", name="agent_abort_stopscan")
+            except Exception as e:
+                out["stopscan"] = str(e)
+            z = self._ag_get("dsp-adv-dsp-zpos-mon")
+            if z is not None:
+                out.update(self._ag_set("dsp-adv-dsp-zpos-ref", round(z + 2.0, 2)))
+            for ref, v in (("dsp-adv-scan-fast-return", 1), ("dsp-fbs-mx0-current-set", 0.01), ("dsp-fbs-bias", 0.1),
+                           ("dsp-fbs-mx0-current-level", 0.0), ("dsp-fbs-scan-speed-scan", 350)):
+                out.update(self._ag_set(ref, v))
+            return out
+        res = self.run_microscope_operation("agent: abort to STM", _do, blocking=True)
+        if getattr(self, "_ag_scanwatch", None) is not None:
+            self._ag_scanwatch.afm_mode = False
+        pl = getattr(self, "_agent_plan", None)
+        if pl:
+            pl["log"].append(f"{time.strftime('%H:%M:%S')} ABORT -> STM: {json.dumps(res, default=str)[:200]}")
+            pl["next"] = len(pl["steps"])
+        return f"Aborted, back to STM mode: {json.dumps(res, default=str)[:300]}", self._ag_plan_md()
+
+    def agent_followup(self, which, arm):
+        """after the first constant-height pass: 'slow' = rescan at 15 A/s, 'closer' = Z 10-20 pm closer"""
+        blocked = self.require_control_level(2, "agent follow-up") or self.require_arm(arm, "agent follow-up")
+        if blocked:
+            return json.dumps(blocked), self._ag_plan_md()
+        def _do():
+            if which == "slow":
+                self.runner.call_gxsm("stopscan", name="agent_stop_for_slow")
+                r = self._ag_set("dsp-fbs-scan-speed-scan", 15)
+                self.runner.call_gxsm("startscan", name="agent_start_slow")
+                return dict(r, started=True)
+            z = self._ag_get("dsp-adv-dsp-zpos-ref")
+            i, info = self._ag_live_current_pA()
+            if i is not None and i > APPROACH_TARGET_PA[1] + 15:
+                return {"stop": f"current already {i:.0f} pA -- not going closer"}
+            if z is None:
+                return {"dry_run": True}
+            return self._ag_set("dsp-adv-dsp-zpos-ref", round(z - 0.15, 3))
+        res = self.run_microscope_operation("agent: follow-up " + which, _do)
+        pl = getattr(self, "_agent_plan", None)
+        if pl:
+            pl["log"].append(f"{time.strftime('%H:%M:%S')} follow-up {which}: {json.dumps(res, default=str)[:200]}")
+        return json.dumps(res, default=str)[:400], self._ag_plan_md()
+
+    # ---- steps ----
+    def _ag_step_stop(self):
+        rec = self.runner.call_gxsm("stopscan", name="agent_stopscan")
+        return {"status": rec.status}
+
+    def _ag_step_offset(self, center, rng):
+        fit = self.nav.scan_frame_fits_reachable_area(center[0], center[1], rng)
+        if not fit.get("fits", True):
+            return {"error": "frame would leave the reachable XY area: " + fit.get("reason", "")}
+        x = self.runner.set_parameter("OffsetX", float(center[0]))
+        y = self.runner.set_parameter("OffsetY", float(center[1]))
+        return {"OffsetX": center[0], "OffsetY": center[1], "status": [x.status, y.status]}
+
+    def _ag_step_geometry(self, rng, pts):
+        lim = self.safety_limits()
+        if not (lim["level1_scan_range_A"][0] <= rng <= lim["level1_scan_range_A"][1]):
+            return {"error": f"range {rng} A outside Level-1 limits {lim['level1_scan_range_A']}"}
+        if not (lim["level1_scan_points"][0] <= pts <= lim["level1_scan_points"][1]):
+            return {"error": f"points {pts} outside Level-1 limits {lim['level1_scan_points']}"}
+        rec = self.runner.setup_scan_geometry(range_A=rng, points=pts)
+        return {"range_A": rng, "points": pts, "status": rec.status}
+
+    def _ag_step_start(self):
+        rec = self.runner.call_gxsm("startscan", name="agent_startscan")
+        return {"status": rec.status}
+
+    def _ag_step_check_clean(self):
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        sls = self.active_sls_window() if hasattr(self, "active_sls_window") else None
+        img, meta = self.runner.fetch_scan_image_to_line(channel=0, store_last=False, sls_window=sls)
+        import numpy as np
+        a = np.asarray(img, float)
+        if a.shape[0] < 20:
+            return {"stop": f"only {a.shape[0]} lines scanned yet -- execute this check again a bit later"}
+        res = self._ag_quality(a)
+        if not res["clean"]:
+            res["stop"] = "scan not clean -- check tip / conditions before AFM"
+        return res
+
+    def _ag_step_tip_to_center(self):
+        self.runner.call_gxsm("stopscan", name="agent_stop_before_move")
+        busy = self.scan_is_busy_report()
+        if busy.get("busy"):
+            time.sleep(2.0)
+            busy = self.scan_is_busy_report()
+            if busy.get("busy"):
+                return {"stop": "scan/GVP still busy: " + busy.get("reason", "")}
+        rec = self.runner.move_to_scan_xy_fields_verified(0.0, 0.0)
+        return {"moved_to_local": [0.0, 0.0], "status": getattr(rec, "status", rec if isinstance(rec, dict) else "?")}
+
+    def _ag_step_afm_mode(self):
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        zs = []
+        for _ in range(11):                       # sf4.py measure_z(): average of 11 readings over ~1 s
+            zs.append(self._ag_get("dsp-adv-dsp-zpos-mon"))
+            time.sleep(0.1)
+        z = float(sum(zs) / len(zs))
+        out = self._ag_set("dsp-adv-dsp-zpos-ref", round(z, 2))
+        for ref, v in (("dsp-adv-scan-fast-return", 3), ("dsp-fbs-mx0-current-level", 0.1), ("dsp-fbs-bias", 0.001),
+                       ("dsp-fbs-scan-speed-scan", 20)):
+            out.update(self._ag_set(ref, v))
+        out["z_ref_A"] = round(z, 2)
+        if getattr(self, "_ag_scanwatch", None) is not None:
+            self._ag_scanwatch.afm_mode = True
+        self._agent_plan["z_start"] = z
+        return out
+
+    def _ag_step_z_approach(self):
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        z0 = self._ag_get("dsp-adv-dsp-zpos-ref")
+        z = z0
+        trace = []
+        for k in range(int(APPROACH_MAX_PM / APPROACH_STEP_PM)):
+            i, st = self._ag_live_current_pA()
+            trace.append(round(i, 1) if i is not None else None)
+            if i is not None and i > APPROACH_ABORT_PA:
+                self._ag_set("dsp-adv-dsp-zpos-ref", round(z + 0.3, 3))        # back off 30 pm at once
+                return {"stop": f"current {i:.0f} pA > {APPROACH_ABORT_PA:.0f} pA: backed off 30 pm",
+                        "dz_pm": round((z + 0.3 - z0) * 100, 1), "current_trace_pA": trace}
+            if i is not None and i >= APPROACH_TARGET_PA[0]:
+                return {"reached_pA": round(i, 1), "dz_pm": round((z - z0) * 100, 1), "current_trace_pA": trace}
+            if st and st.get("dF_frozen"):
+                return {"stop": "dF frozen (PLL?) during approach", "current_trace_pA": trace}
+            z = z - APPROACH_STEP_PM / 100.0
+            self._ag_set("dsp-adv-dsp-zpos-ref", round(z, 3))
+            time.sleep(0.5)
+        return {"stop": f"max approach {APPROACH_MAX_PM:.0f} pm reached without {APPROACH_TARGET_PA[0]:.0f} pA",
+                "dz_pm": round((z - z0) * 100, 1), "current_trace_pA": trace}
+
+
+def build_agent_exec_controls(gr, backend, ui=None):
+    with gr.Accordion("Execute (approve each step)", open=True):
+        gr.Markdown("Uses the GUI control level and gates. **Level-1** steps (stop/start scan, frame, geometry, tip move) "
+                    "can run on auto-confirm. **Level-2** steps (AFM mode, Z approach, slow scan) always need a click. "
+                    "**Abort -> STM** retracts like Shift-F3 at any time.")
+        with gr.Row():
+            ex_arm = gr.Checkbox(value=False, label="Arm agent actions")
+            ex_auto = gr.Checkbox(value=False, label="Auto-confirm Level-1 steps")
+            ex_step = gr.Number(value=None, label="Step size A/px (empty: 1.0 zoom / 0.75 AFM)", precision=2)
+        with gr.Row():
+            ex_zoom = gr.Button("Plan: zoom & scan target")
+            ex_afm = gr.Button("Plan: AFM prep on target")
+            ex_next = gr.Button("Execute next step", variant="primary")
+            ex_abort = gr.Button("Abort -> STM", variant="stop")
+        with gr.Row():
+            ex_slow = gr.Button("Contrast: slow second pass (15 A/s)")
+            ex_closer = gr.Button("Only dark: Z 15 pm closer")
+        ex_msg = gr.Markdown()
+        ex_plan = gr.Markdown()
+    ex_zoom.click(lambda s: backend.agent_plan("zoom", s), ex_step, [ex_msg, ex_plan])
+    ex_afm.click(lambda s: backend.agent_plan("afm", s), ex_step, [ex_msg, ex_plan])
+    ex_next.click(backend.agent_exec_next, [ex_arm, ex_auto], [ex_msg, ex_plan])
+    ex_abort.click(backend.agent_abort_to_stm, ex_arm, [ex_msg, ex_plan])
+    ex_slow.click(lambda a: backend.agent_followup("slow", a), ex_arm, [ex_msg, ex_plan])
+    ex_closer.click(lambda a: backend.agent_followup("closer", a), ex_arm, [ex_msg, ex_plan])
+    if ui is None:
+        return
+    with gr.Accordion("Scan watch and game loop", open=True):
+        gr.Markdown("While a scan runs the agent shows it live (every few s, as lines come in), marks what it sees "
+                    "(red: hazard > 3.5 A, cyan: chain, yellow: island/cluster, white: dot, orange: dip mound) and "
+                    "reports tip changes, current spikes, Z jumps and noise. When the scan ends it **continues**: the "
+                    "next step of the active plan, or a new proposal toward the goal -- executed only with your click, "
+                    "or by auto-confirm for Level-1 steps that need no operator approval.")
+        with gr.Row():
+            lw_on = gr.Checkbox(value=False, label="Watch scan")
+            lw_cont = gr.Checkbox(value=True, label="Continue toward goal when the scan ends")
+            lw_protect = gr.Dropdown(choices=PROTECT_CHOICES, value=PROTECT_CHOICES[0],
+                                     label="On severe event (needs Arm + level >= 1)")
+        with gr.Row():
+            lw_fig = gr.Plot(label="Live scan (local ScanX/ScanY, frame centre 0)")
+            lw_md = gr.Markdown("_Scan watch off._")
+    lw_timer = gr.Timer(value=2.0, active=True)
+    lw_timer.tick(backend.agent_live_tick,
+                  [lw_on, lw_cont, ex_auto, ex_arm, lw_protect, ui["folder"], ui["scen"], ui["backend"], ui["live"],
+                   ui["goal"], ui["sgoal"]],
+                  [lw_fig, lw_md, ui["out"], ui["json"], ui["map"], ex_plan, ex_msg], show_progress="hidden")
+
+
+# --------------------------------------------------------------------------------------------- live scan watch (P2)
+LIVE_FETCH_MIN_S = 4.0          # at most one live image fetch per 4 s, and only when new lines came in
+CONTINUE_AFTER_S = 10.0         # after a scan ends, wait for the autosave before the next proposal
+PROTECT_CHOICES = ["warn only", "stop scan", "stop scan + retract to STM"]
+KIND_STYLE = {"hazard": ("#ff3030", "hazard"), "chain": ("#30e0ff", "chain"), "molecule_cluster": ("#ffdc00", "cluster"),
+              "island": ("#ffdc00", "island"), "dot": ("#ffffff", "dot"), "dip_mound": ("#ff9900", "mound")}
+
+
+class AgentLiveMixin:
+    """The agent watches the running scan: live picture with marked features (every few s, as lines come in), hazard /
+    tip-change events (spm_scan_watch), and when the scan ends it continues the game: next step of the active plan,
+    or a new proposal toward the goal -- executed only through the normal gates and confirm rules."""
+
+    def _ag_live_state(self):
+        if not hasattr(self, "_ag_live"):
+            self._ag_live = {"y": -1, "t_fetch": 0.0, "settings": None, "scanning": False, "finished_t": None,
+                             "fig": None, "fmap": None, "quality": None, "hazards": set(), "msg": ""}
+        return self._ag_live
+
+    def _ag_watch_obj(self, folder):
+        import spm_scan_watch as W
+        w = getattr(self, "_ag_scanwatch", None)
+        if w is None:
+            w = W.ScanWatch(folder=folder, on_event=self._ag_on_event)
+            self._ag_scanwatch = w
+        w.folder = folder or w.folder
+        return w
+
+    # ---- protective action on severe events (operator option; default: warn only) ----
+    def _ag_on_event(self, ev):
+        if ev.get("severity") != "severe":
+            return
+        how = getattr(self, "_ag_protect", PROTECT_CHOICES[0])
+        if how == PROTECT_CHOICES[0] or self.runner.dry_run:
+            return
+        if self.control_level < 1 or not getattr(self, "_ag_armed", False):
+            ev["action"] = "no action (control level < 1 or agent not armed)"
+            return
+        try:
+            if how == PROTECT_CHOICES[2]:
+                msg, _ = self.agent_abort_to_stm(True)
+                ev["action"] = "stopped scan + retracted to STM"
+            else:
+                self.run_microscope_operation("agent: protective stop", lambda: self.runner.call_gxsm(
+                    "stopscan", name="agent_protect_stopscan"), blocking=True)
+                ev["action"] = "stopped scan"
+        except Exception as e:
+            ev["action"] = f"protective action failed: {e}"
+
+    # ---- live analysis ----
+    @staticmethod
+    def _ag_quality(a):
+        import numpy as np
+        a = np.asarray(a, float)
+        if a.ndim != 2 or a.shape[0] < 5:
+            return None
+        a = a - np.median(a, axis=1, keepdims=True)
+        dl = np.abs(np.diff(np.median(a, axis=1)))
+        noise = float(np.median(np.std(np.diff(a, axis=1), axis=1)))
+        jumps = int((dl > 0.5).sum())
+        return {"lines": int(a.shape[0]), "line_noise_A": round(noise, 3), "line_jumps": jumps,
+                "clean": noise < 0.15 and jumps <= 1}
+
+    def _ag_live_analyse(self, st):
+        import numpy as np
+        import spm_observers as O
+        sls = self.active_sls_window() if hasattr(self, "active_sls_window") else None
+        img, meta = self.runner.fetch_scan_image_to_line(channel=0, store_last=False, sls_window=sls)
+        img = np.asarray(img, float)
+        if img.ndim != 2 or img.shape[0] < 3:
+            return
+        if not st["settings"]:
+            st["settings"] = self.runner._scan_settings(0)
+        S = st["settings"]
+        nx, ny = int(S.get("PointsX") or img.shape[1]), int(S.get("PointsY") or img.shape[0])
+        h, w = img.shape[0] - 1, img.shape[1]                    # last fetched line may be partial
+        y0 = int(meta.get("y_start", sls["ys"])) if sls else 0
+        x0 = int(sls["xs"]) if sls else 0
+        full = np.zeros((ny, nx))
+        full[y0:y0 + h, x0:x0 + w] = img[:h]
+        scan = {"_topo": full, "nx": nx, "ny": ny, "rangex": float(S.get("RangeX")), "rangey": float(S.get("RangeY")),
+                "dx": float(S.get("RangeX")) / nx, "dy": float(S.get("RangeY")) / ny,
+                "offsetx": float(S.get("OffsetX") or 0), "offsety": float(S.get("OffsetY") or 0),
+                "alpha": float(S.get("Rotation") or 0), "name": "live scan"}
+        fmap = O.feature_map(None, None, scan=scan, window=(y0, y0 + h, x0, x0 + w)) if h >= 16 else {}
+        st["fmap"], st["quality"] = fmap, self._ag_quality(img[:h])
+        st["rows"], st["ny"] = y0 + h, ny
+        # new tall objects appearing in the fresh lines -> event (the first ones of a scan are just learned)
+        w_ = getattr(self, "_ag_scanwatch", None)
+        for hz in (fmap or {}).get("hazards") or []:
+            k = (round(hz["xy"][0] / 20), round(hz["xy"][1] / 20))
+            if k not in st["hazards"]:
+                st["hazards"].add(k)
+                if w_ is not None:
+                    w_._last_kind.pop("LIVE-HAZARD", None)
+                    w_._emit("LIVE-HAZARD", f"tall object (> 3.5 A, h {hz.get('height_A')} A) at ({hz['xy'][0]:.0f}, "
+                                            f"{hz['xy'][1]:.0f}) A world -- keep the tip away", "warn", xy=hz["xy"])
+        q = st["quality"] or {}
+        if w_ is not None and q and not q.get("clean") and q.get("lines", 0) >= 20:
+            w_._emit("NOISY-SCAN", f"line noise {q['line_noise_A']} A, {q['line_jumps']} line jumps -- unstable tip or "
+                                   f"external noise?", "warn")
+        st["fig"] = self._ag_live_figure(img[:h], meta, fmap, st)
+
+    def _ag_live_figure(self, img, meta, fmap, st):
+        import numpy as np
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        if st.get("fig") is not None:
+            plt.close(st["fig"])
+        a = img - np.median(img, axis=1, keepdims=True)
+        lo, hi = np.percentile(a, [1, 99.5])
+        try:
+            ext = self.scan_extent_A(img, meta, 0)
+        except Exception:
+            ext = None
+        fig, ax = plt.subplots(figsize=(6.4, 6.0), constrained_layout=True)
+        ax.imshow(a, cmap="afmhot", vmin=lo, vmax=hi, extent=ext, origin="upper", interpolation="nearest")
+        n = 0
+        fr = (fmap or {}).get("frame") or {}
+        (rx, ry), (pnx, pny) = fr.get("range_A") or (None, None), fr.get("px") or (None, None)
+        for f in (fmap or {}).get("features") or []:
+            col, lab = KIND_STYLE.get(f["kind"], ("#bbbbbb", f["kind"]))
+            lx, ly = f["local_xy"]
+            lw = 2.0 if f["kind"] == "hazard" else 1.4
+            if rx and pnx and f.get("bbox_px"):          # tight box from the pixel bbox (full frame -> local A)
+                r0, r1, c0, c1 = f["bbox_px"]
+                dx, dy = float(rx) / pnx, float(ry) / pny
+                x0, x1 = c0 * dx - rx / 2, (c1 + 1) * dx - rx / 2
+                y1, y0 = ry / 2 - r0 * dy, ry / 2 - (r1 + 1) * dy
+                ax.add_patch(plt.Rectangle((x0, y0), x1 - x0, y1 - y0, fill=False, ec=col, lw=lw))
+                tx, ty = x1, y1
+            else:
+                r = max(f.get("width_A") or 10.0, 10.0) / 2
+                ax.add_patch(plt.Circle((lx, ly), r, fill=False, color=col, lw=lw))
+                tx, ty = lx + r, ly
+            if f["kind"] in ("chain", "molecule_cluster", "island") and n < 9:
+                n += 1
+                ax.text(tx, ty, str(n), color=col, fontsize=9, weight="bold")
+            elif f["kind"] == "hazard":
+                ax.text(tx, ty, "!", color=col, fontsize=11, weight="bold")
+        q = st.get("quality") or {}
+        cnt = (fmap or {}).get("counts") or {}
+        ax.set_title(f"live {time.strftime('%H:%M:%S')}: rows {st.get('rows')}/{st.get('ny')} | "
+                     + ", ".join(f"{k} {v}" for k, v in cnt.items())
+                     + (f"\nnoise {q.get('line_noise_A')} A, jumps {q.get('line_jumps')}"
+                        f" -> {'clean' if q.get('clean') else 'NOT clean'}" if q else ""), fontsize=9)
+        ax.set_xlabel("local ScanX (A)")
+        ax.set_ylabel("local ScanY (A)")
+        return fig
+
+    # ---- continue the game when a scan ends ----
+    def _ag_continue(self, cont, auto, arm, folder, scen, be, live, goal, sgoal=None):
+        out = {}
+        _pl = getattr(self, "_agent_plan", None)
+        plan_pending = bool(_pl and _pl["next"] < len(_pl["steps"]))
+        if cont and sgoal and sgoal != "(none)" and not plan_pending:
+            # a scientific goal is active and no plan is pending: update the evidence, follow the playbook
+            md, fig, js = self._goal_think(sgoal, folder, "baseline (rules, instant)")
+            m, plan = self.goal_plan_next(sgoal)
+            out.update(prop_md=md, prop_map=fig, prop_json=js, plan=plan,
+                       msg="**Scan done -> goal step:** " + m + ("" if not auto else
+                           "\n\n(auto-confirm applies to the Level-1 steps once you start the plan)"))
+            return out
+        pl = getattr(self, "_agent_plan", None)
+        if pl and pl["next"] < len(pl["steps"]):
+            nxt = pl["steps"][pl["next"]]
+            if auto and nxt["auto"]:
+                out["msg"], out["plan"] = self.agent_exec_next(arm, True)
+                out["msg"] = "**Scan done -> continuing the plan.**\n\n" + out["msg"]
+            else:
+                out["msg"] = (f"**Scan done.** Next plan step: *{nxt['title']}* -- "
+                              f"{'click Execute next step' if not nxt['auto'] else 'click Execute (auto-confirm off)'}.")
+                out["plan"] = self._ag_plan_md()
+            return out
+        if not cont:
+            return out
+        md, js, folder, fig = self.agent_propose(folder, scen, be, live, goal)
+        out.update(prop_md=md, prop_json=js, prop_map=fig)
+        prop = (getattr(self, "_agent_last", None) or {}).get("proposal") or {}
+        act = prop.get("action")
+        kind = {"rescan_patch": "zoom", "move_tip_to_candidate": "afm"}.get(act)
+        if kind and (getattr(self, "_agent_last", {}) or {}).get("valid"):
+            if kind == "afm" and "afm" not in (goal or "").lower() and "co" not in (scen or ""):
+                kind = "zoom"
+            m, plan = self.agent_plan(kind, None)
+            out["plan"] = plan
+            appr = self._agent_last.get("needs_operator_approval")
+            if auto and not appr:
+                m2, plan = self.agent_exec_next(arm, True)
+                out["plan"], m = plan, m + "\n\n" + m2
+            else:
+                m += "\n\n**Waiting for your confirmation:** click *Execute next step*."
+            out["msg"] = "**Scan done -> next move toward the goal:** " + m
+        else:
+            out["msg"] = f"**Scan done -> proposal: {act}** (no automatic plan for this action; see the proposal above)."
+        return out
+
+    def agent_live_tick(self, watch_on, cont, auto, arm, protect, folder, scen, be, live, goal, sgoal=None):
+        import gradio as gr
+        keep = gr.update()
+        st = self._ag_live_state()
+        if not watch_on:
+            w = getattr(self, "_ag_scanwatch", None)
+            if w is not None and w.running:
+                w.stop()
+            return keep, "_Scan watch off._", keep, keep, keep, keep, keep
+        folder = (folder or "").strip() or latest_session_folder()
+        w = self._ag_watch_obj(folder)
+        if not w.running:
+            w.start()
+        self._ag_armed, self._ag_protect = bool(arm), protect
+        res = dict(fig=keep, prop_md=keep, prop_json=keep, prop_map=keep, plan=keep, msg=keep)
+        if not self.runner.dry_run and not getattr(self, "microscope_operation_owner", None):
+            try:
+                busy = bool(self.scan_is_busy_report().get("busy"))
+                y = self.current_scan_line_index(0)
+                wrapped = st["scanning"] and 0 <= y < st["y"] - 10      # repeat mode: next scan started
+                if (busy and not st["scanning"]) or wrapped:
+                    if wrapped:
+                        st["finished_t"] = time.time()
+                    st.update(scanning=True, settings=None, y=-1, hazards=set())
+                    w.afm_mode = w.afm_mode and busy
+                if st["scanning"] and y != st["y"] and time.time() - st["t_fetch"] >= LIVE_FETCH_MIN_S:
+                    st["t_fetch"], st["y"] = time.time(), y
+                    self._ag_live_analyse(st)
+                    res["fig"] = st["fig"]
+                if st["scanning"] and not busy:
+                    st["scanning"], st["finished_t"] = False, time.time()
+                    self._ag_live_analyse(st)
+                    res["fig"] = st["fig"]
+            except Exception as e:
+                st["msg"] = f"live view: {str(e)[:120]}"
+            if st["finished_t"] and time.time() - st["finished_t"] > CONTINUE_AFTER_S:
+                st["finished_t"] = None
+                try:
+                    c = self._ag_continue(cont, auto, arm, folder, scen, be, live, goal, sgoal)
+                    for k in ("prop_md", "prop_json", "prop_map", "plan", "msg"):
+                        if k in c:
+                            res[k] = c[k]
+                except Exception as e:
+                    res["msg"] = f"continue failed: {e}"
+        md = w.summary_md() + (f"\n\n_{st['msg']}_" if st.get("msg") else "")
+        return res["fig"], md, res["prop_md"], res["prop_json"], res["prop_map"], res["plan"], res["msg"]
+
+
+# --------------------------------------------------------------------------------------------- goals and plans
+METHODS = ["STM zoom", "HR-AFM (CO tip)", "STS / dI/dV", "manipulation", "other"]
+
+
+def _goal_ok(goal):
+    return bool(goal) and goal != "(none)"
+
+
+class GoalGuiMixin:
+    """Universal goals: agent/goals/<goal>/goal.md (operator's text), discussions/*.md (chat with the local agent or
+    a large model), plan.md (drafted by the agents, edited and saved by the operator; the code runs its steps),
+    refs/ (attached images, structures, documents), notebook/ledger/state (evidence)."""
+
+    # ---- goal ----
+    def goal_choices(self):
+        import spm_goals as G
+        return ["(none)"] + G.list_goals()
+
+    def goal_create(self, name):
+        import gradio as gr
+        import spm_goals as G
+        if not (name or "").strip():
+            return gr.update(), "Enter a short name for the new goal.", ""
+        n = G.create_goal(name)
+        return gr.update(choices=self.goal_choices(), value=n), f"Goal **{n}** created. Describe it below and save.", \
+            open(G.goal_path(n, "goal.md")).read()
+
+    def goal_load(self, goal):
+        """everything the goal panel shows when a goal is selected"""
+        import gradio as gr
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "", "", gr.update(choices=[], value=None), [], gr.update(choices=[])
+        txt = open(G.goal_path(goal, "goal.md")).read()
+        plan = open(G.goal_path(goal, "plan.md")).read() if os.path.exists(G.goal_path(goal, "plan.md")) else ""
+        cur = G.current_discussion(goal)
+        verd = ((G.load_playbook(goal)[0] or {}).get("verdicts") if plan else None) or ["confirmed", "not seen", "unclear"]
+        return txt, plan, gr.update(choices=G.list_discussions(goal), value=cur), G.discussion_messages(goal, cur), \
+            gr.update(choices=verd, value=verd[-1])
+
+    def goal_save(self, goal, txt):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose or create a goal first."
+        p = G.goal_path(goal, "goal.md")
+        if os.path.exists(p):
+            shutil.copy2(p, G.goal_path(goal, "history", "goal." + dt.datetime.now().strftime("%Y%m%d-%H%M%S") + ".md"))
+        open(p, "w").write(txt)
+        return "goal.md saved (previous version in history/)."
+
+    # ---- discussion ----
+    def goal_disc_select(self, goal, disc):
+        import spm_goals as G
+        if not _goal_ok(goal) or not disc:
+            return []
+        st = G.load_state(goal)
+        st["discussion"] = disc
+        G.save_state(goal, st)
+        return G.discussion_messages(goal, disc)
+
+    def goal_disc_new(self, goal, title):
+        import gradio as gr
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return gr.update(), [], ""
+        fn = G.new_discussion(goal, title or "discussion")
+        return gr.update(choices=G.list_discussions(goal), value=fn), [], ""
+
+    def goal_chat_turn(self, goal, disc, msg, who, backend):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return [], msg
+        if who == "note":
+            if (msg or "").strip():
+                G.discussion_add(goal, "operator", msg, disc)
+            return G.discussion_messages(goal, disc), ""
+        gpu = True
+        if who == "local":
+            gpu = "CPU" not in backend
+            if gpu:
+                v = vram_used_mb()
+                gpu = v is not None and v + MODEL_VRAM_MB <= VRAM_LIMIT_MB
+        G.chat(goal, msg, who=who, gpu=gpu, disc=disc)
+        return G.discussion_messages(goal, disc), ""
+
+    def goal_attach(self, goal, disc, files, pasted, note):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal first.", [], None, None, note
+        paths = [f if isinstance(f, str) else getattr(f, "name", None) for f in (files or [])]
+        if pasted:
+            paths.append(pasted if isinstance(pasted, str) else getattr(pasted, "name", None))
+        paths = [p for p in paths if p and os.path.exists(p)]
+        if not paths:
+            return "Nothing to attach (upload files or paste an image).", G.discussion_messages(goal, disc), None, None, note
+        st = G.load_state(goal)
+        st["discussion"] = disc or st.get("discussion")
+        G.save_state(goal, st)
+        out = [G.add_ref(goal, p, note) for p in paths]
+        return ("Attached: " + "; ".join(f"`{r['file']}` ({r['summary'][:100]})" for r in out),
+                G.discussion_messages(goal, disc), None, None, "")
+
+    # ---- plan ----
+    def goal_plan_draft(self, goal, who, backend):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "", "Choose a goal first."
+        gpu = "CPU" not in backend
+        txt, msg = G.draft_plan(goal, who=who, gpu=gpu)
+        if txt is None:
+            return (open(G.goal_path(goal, "plan.md")).read() if os.path.exists(G.goal_path(goal, "plan.md")) else ""), msg
+        return txt, f"Draft from the {who} model: {msg}. **Not saved** -- edit it, then 'Save plan'."
+
+    def goal_plan_save(self, goal, txt):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal first."
+        ok, msg = G.save_plan(goal, txt)
+        return (f"plan.md saved: {msg}. The step position restarts at the top (steps already met pass again)."
+                if ok else f"**Not saved:** {msg}")
+
+    def goal_plan_reload(self, goal):
+        import spm_goals as G
+        p = G.goal_path(goal, "plan.md") if _goal_ok(goal) else None
+        return open(p).read() if p and os.path.exists(p) else ""
+
+    def goal_briefing(self, goal, folder):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal first."
+        folder = (folder or "").strip() or latest_session_folder()
+        p = G.briefing(goal, folder)
+        lm, _ = G.large_model_config()
+        return (f"Briefing written: `{p}`. Hand it to the large model, e.g. in Claude Code: *\"read "
+                f"agent/goals/{goal}/briefing.md, answer in the discussion and revise the plan\"*."
+                + ("" if lm else " (No online large model is configured; 'Ask the large model' needs `large_model` in "
+                                 "the config and the API key in the environment.)"))
+
+    # ---- run ----
+    def goal_think(self, goal, folder, backend):
+        md, fig, js = self._goal_think(goal, folder, backend)
+        return md, fig, js, self.goal_nav_figure(goal)
+
+    def goal_nav_figure(self, goal):
+        import spm_goals as G
+        import spm_navigation as N
+        if not _goal_ok(goal):
+            return None
+        try:
+            st = G.load_state(goal)
+            A = G.assess(goal)
+            pbdef, _ = G.load_playbook(goal)
+            sp = next((x.get("params") for x in (pbdef or {}).get("steps", []) if x.get("do") == "survey"), None)
+            nf = N.next_survey_frame(st, sp, A["candidates"])
+            return N.plot(st, sp, A["candidates"], nf)
+        except Exception:
+            return None
+
+    def _goal_think(self, goal, folder, backend):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal.", None, {}
+        if not os.path.exists(G.goal_path(goal, "plan.md")):
+            return "No plan yet: develop one in the Discussion and Plan tabs first.", None, {}
+        folder = (folder or "").strip() or latest_session_folder()
+        be, cpu = "baseline", False
+        if backend.startswith("ollama"):
+            be, cpu = "ollama", "CPU" in backend
+            if not cpu:
+                v = vram_used_mb()
+                if v is None or v + MODEL_VRAM_MB > VRAM_LIMIT_MB:
+                    be = "baseline"
+        r = G.deliberate(goal, folder, backend=be, images=G._chat_images(goal) if be != "baseline" else (),
+                         cpu_only=cpu)
+        fig = None
+        try:
+            cid = (r.get("chosen") or {}).get("candidate")
+            if r["assessment"]["candidates"]:
+                fig = G.candidate_figure(goal, folder, cid)
+        except Exception as e:
+            r["notebook_md"] += f"\n\n(candidate picture failed: {e})"
+        self._goal_last = r
+        js = {"playbook": {k: v for k, v in (r.get("playbook") or {}).items() if k in ("tests", "status", "trail", "action")},
+              "candidates": r["assessment"]["candidates"][:10], "reasoning": r["reasoning"], "problems": r["problems"]}
+        return r["notebook_md"], fig, js
+
+    def goal_plan_next(self, goal):
+        """the plan's current action as an executor plan (zoom / AFM prep) -- nothing runs yet"""
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal.", self._ag_plan_md()
+        res = G.playbook_state(goal, advance=False)
+        if not res:
+            return "No plan for this goal.", self._ag_plan_md()
+        a = res["action"]
+        sid = res["step"]["id"]
+        if a["action"] in ("zoom", "hrafm", "survey") and a.get("target_xy_A"):
+            p = a.get("params") or {}
+            self._agent_last = {"proposal": {"action": "rescan_patch", "parameters": {"center_xy_A": a["target_xy_A"]}},
+                                "context": {"objects": []}, "valid": True, "needs_operator_approval": True,
+                                "goal": goal, "candidate": a.get("candidate")}
+            if a["action"] in ("zoom", "survey"):
+                m, plan = self.agent_plan(a["action"], p.get("pixel_A", 0.5), range_A=p.get("range_A"),
+                                          margin_frac=0.0 if a["action"] == "survey" else 0.25)
+            else:
+                m, plan = self.agent_plan("afm", 0.75)
+            nav = f"\n\n_{a['nav']}_" if a.get("nav") else ""
+            what = f"on {a.get('candidate')}" if a.get("candidate") else f"at {a['target_xy_A']}"
+            return f"Plan step {sid}: {a['action']} {what}. " + m + nav, plan
+        hints = {"ask_operator": f"Plan step {sid} asks you: {a.get('question')}",
+                 "tip_tune": f"Plan step {sid}: tune the tip (scenario tip_tune_metal, 'Propose next step'); dip only "
+                             f">= 150 A from candidates. Resumes {res.get('resumes')} afterwards.",
+                 "get_co_tip": f"Plan step {sid}: get a CO tip (scenario co_tip_hrafm). Tick 'CO tip on now' when you have it.",
+                 "survey": f"Plan step {sid}: survey -- {a.get('nav') or 'no frame found'}"}
+        return hints.get(a["action"], f"Plan step {sid}: {a['action']} -- no executor plan for it; do it and "
+                                      f"'Mark step done'."), self._ag_plan_md()
+
+    def goal_step_done(self, goal, comment):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal."
+        res = G.playbook_state(goal, advance=False)
+        if not res:
+            return "No plan."
+        G.mark_step_done(goal, res["step"]["id"], comment)
+        G.discussion_add(goal, "operator", f"(step done) {res['step']['id']}" + (f" -- {comment}" if comment else ""))
+        return f"Step {res['step']['id']} marked done. 'Update evidence + next step' moves on."
+
+    def goal_focus(self, goal, cid):
+        import spm_goals as G
+        cid = (cid or "").strip().upper()
+        if not _goal_ok(goal):
+            return "Choose a goal."
+        st = G.load_state(goal)
+        if cid not in st["candidates"]:
+            return f"Unknown candidate '{cid}'."
+        st.setdefault("playbook", {}).update(candidate=cid)
+        st["playbook"].setdefault("zoomed", {}).pop(cid, None)
+        G.save_state(goal, st)
+        G.ledger_add(goal, {"kind": "operator_focus", "candidate": cid})
+        G.discussion_add(goal, "operator", f"(focus) Work on candidate {cid} next.")
+        return f"Focus set: {cid} at {st['candidates'][cid]['xy']}."
+
+    def goal_verdict(self, goal, cid, verdict, method, comment):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal."
+        cid = (cid or "").strip().upper() or None
+        G.add_verdict(goal, cid, verdict, method, comment or "")
+        G.discussion_add(goal, "operator", f"(verdict) {cid or '-'}: **{verdict}** by {method}" + (f" -- {comment}" if comment else ""))
+        return f"Recorded: {cid or '-'} {verdict} ({method})."
+
+    def goal_new_site(self, goal, start_scan):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Choose a goal.", None
+        ok, msg = G.new_site(goal, (start_scan or "").strip() or None)
+        G.discussion_add(goal, "operator", f"(coarse move) {msg}") if ok else None
+        return (msg if ok else f"**Not set:** {msg}"), self.goal_nav_figure(goal)
+
+    def goal_co_tip(self, goal, on):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return ""
+        st = G.load_state(goal)
+        st["co_tip"] = bool(on)
+        G.save_state(goal, st)
+        G.ledger_add(goal, {"kind": "co_tip", "on": bool(on)})
+        return f"CO tip {'on' if on else 'off'} recorded."
+
+    def goal_tip_flag(self, goal, state, note):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return ""
+        msg = G.set_tip_flag(goal, state, (note or "").strip())
+        G.discussion_add(goal, "operator", f"({msg})")
+        return msg + (" -- the plan's tip interrupt fires at the next step." if state == "degraded" else "")
+
+
+def build_goal_controls(gr, backend, ag_folder, ag_backend):
+    import spm_goals as G
+    goals = backend.goal_choices()
+    g0 = goals[1] if len(goals) > 1 else "(none)"
+    i_text, i_plan, i_disc, i_msgs, i_verd = "", "", ([], None), [], ([], None)
+    if _goal_ok(g0):
+        i_text = open(G.goal_path(g0, "goal.md")).read()
+        pp = G.goal_path(g0, "plan.md")
+        i_plan = open(pp).read() if os.path.exists(pp) else ""
+        i_disc = (G.list_discussions(g0), G.current_discussion(g0))
+        i_msgs = G.discussion_messages(g0, i_disc[1])
+        vv = ((G.load_playbook(g0)[0] or {}).get("verdicts") if i_plan else None) or ["confirmed", "not seen", "unclear"]
+        i_verd = (vv, vv[-1])
+    with gr.Accordion("Goal, discussion and plan", open=True):
+        with gr.Row():
+            sg_goal = gr.Dropdown(choices=goals, value=g0, label="Goal", scale=2)
+            sg_newname = gr.Textbox(label="New goal (short name)", scale=2)
+            sg_create = gr.Button("Create goal", scale=1)
+        sg_status = gr.Markdown()
+        with gr.Tabs():
+            with gr.Tab("Goal"):
+                gr.Markdown("Free text: what you want to find out or achieve, what you know and suspect, what would "
+                            "count as success, constraints. The agents read it before every answer.")
+                sg_text = gr.Textbox(value=i_text, lines=16, label="goal.md", show_label=True)
+                sg_tsave = gr.Button("Save goal")
+            with gr.Tab("Discussion"):
+                with gr.Row():
+                    sg_disc = gr.Dropdown(choices=i_disc[0], value=i_disc[1], label="Discussion", scale=2)
+                    sg_dtitle = gr.Textbox(label="New discussion title", scale=2)
+                    sg_dnew = gr.Button("New discussion", scale=1)
+                sg_chat = gr.Chatbot(value=i_msgs, label="Discussion (you / local agent / large model)", height=460)
+                sg_in = gr.Textbox(label="Your message", lines=3)
+                with gr.Row():
+                    sg_ask = gr.Button("Ask the local agent", variant="primary")
+                    sg_ask_large = gr.Button("Ask the large model (online)")
+                    sg_note = gr.Button("Add to the log only")
+                with gr.Row():
+                    sg_files = gr.File(file_count="multiple", type="filepath", scale=2,
+                                       label="Attach files: images, structures (.xyz .mol .sdf .pdb .cif), PDF, text")
+                    sg_paste = gr.Image(sources=["clipboard", "upload"], type="filepath", scale=2,
+                                        label="Paste an image (Ctrl-V / clipboard button)")
+                    with gr.Column(scale=1):
+                        sg_ref_note = gr.Textbox(label="What is it? (note)", lines=2)
+                        sg_attach = gr.Button("Attach")
+            with gr.Tab("Plan"):
+                gr.Markdown("**plan.md**: drafted by the agents from the goal, the discussions and the attachments; edit "
+                            "it here and save. The YAML block (steps, tests, interrupts) is what the code runs; "
+                            "anything the code cannot measure becomes a checkpoint you confirm.")
+                sg_plan = gr.Textbox(value=i_plan, lines=26, label="plan.md")
+                with gr.Row():
+                    sg_draft = gr.Button("Draft / revise with the local agent")
+                    sg_draft_large = gr.Button("Draft / revise with the large model (online)")
+                    sg_psave = gr.Button("Save plan", variant="primary")
+                    sg_preload = gr.Button("Reload saved plan")
+                sg_brief = gr.Button("Briefing for Claude Code / Opus (by hand)")
+                with gr.Accordion("Plan format (what the code understands)", open=False):
+                    gr.Markdown("```\n" + G.PLAN_FORMAT + "\n```")
+            with gr.Tab("Run"):
+                with gr.Row():
+                    sg_think = gr.Button("Update evidence + next step", variant="primary")
+                    sg_next = gr.Button("Plan the next step (executor)")
+                    sg_done_c = gr.Textbox(label="Comment", scale=2)
+                    sg_done = gr.Button("Mark current step done (operator check)")
+                sg_md = gr.Markdown()
+                with gr.Row():
+                    sg_fig = gr.Plot(label="Candidates on the scan (world A)")
+                    sg_nav = gr.Plot(label="Exploration map: explored area, frontier scores, next scouting frame")
+                with gr.Accordion("Candidates / reasoning (JSON)", open=False):
+                    sg_json = gr.JSON()
+                with gr.Row():
+                    sg_cid = gr.Textbox(label="Target / candidate id", placeholder="P1", scale=1)
+                    sg_focus = gr.Button("Focus on it", scale=1)
+                    sg_verdict = gr.Dropdown(choices=i_verd[0], value=i_verd[1], allow_custom_value=True,
+                                             label="Your verdict", scale=2)
+                    sg_method = gr.Dropdown(METHODS, value=METHODS[0], label="Method", scale=1)
+                with gr.Row():
+                    sg_site_scan = gr.Textbox(label="Site starts with scan # (empty = now)", scale=2)
+                    sg_site = gr.Button("New site (coarse move done)", scale=1)
+                with gr.Row():
+                    sg_comment = gr.Textbox(label="Comment", scale=3)
+                    sg_rec = gr.Button("Record verdict", scale=1)
+                    sg_co = gr.Checkbox(value=False, label="CO tip on now", scale=1)
+                with gr.Row():
+                    sg_tip = gr.Radio(["auto", "degraded", "ok"], value="auto", label="Tip (operator judgement)",
+                                      info="degraded: tip-tune interrupt fires; ok: ignore measured flags; auto: measured",
+                                      scale=2)
+                    sg_tip_set = gr.Button("Set tip state", scale=1)
+    loads = [sg_text, sg_plan, sg_disc, sg_chat, sg_verdict]
+    sg_goal.change(backend.goal_load, sg_goal, loads)
+    sg_create.click(backend.goal_create, sg_newname, [sg_goal, sg_status, sg_text])
+    sg_tsave.click(backend.goal_save, [sg_goal, sg_text], sg_status)
+    sg_disc.change(backend.goal_disc_select, [sg_goal, sg_disc], sg_chat)
+    sg_dnew.click(backend.goal_disc_new, [sg_goal, sg_dtitle], [sg_disc, sg_chat, sg_dtitle])
+    sg_ask.click(lambda g, d, m, b: backend.goal_chat_turn(g, d, m, "local", b), [sg_goal, sg_disc, sg_in, ag_backend],
+                 [sg_chat, sg_in])
+    sg_ask_large.click(lambda g, d, m, b: backend.goal_chat_turn(g, d, m, "large", b),
+                       [sg_goal, sg_disc, sg_in, ag_backend], [sg_chat, sg_in])
+    sg_note.click(lambda g, d, m, b: backend.goal_chat_turn(g, d, m, "note", b), [sg_goal, sg_disc, sg_in, ag_backend],
+                  [sg_chat, sg_in])
+    sg_attach.click(backend.goal_attach, [sg_goal, sg_disc, sg_files, sg_paste, sg_ref_note],
+                    [sg_status, sg_chat, sg_files, sg_paste, sg_ref_note])
+    sg_draft.click(lambda g, b: backend.goal_plan_draft(g, "local", b), [sg_goal, ag_backend], [sg_plan, sg_status])
+    sg_draft_large.click(lambda g, b: backend.goal_plan_draft(g, "large", b), [sg_goal, ag_backend], [sg_plan, sg_status])
+    sg_psave.click(backend.goal_plan_save, [sg_goal, sg_plan], sg_status)
+    sg_preload.click(backend.goal_plan_reload, sg_goal, sg_plan)
+    sg_brief.click(backend.goal_briefing, [sg_goal, ag_folder], sg_status)
+    sg_think.click(backend.goal_think, [sg_goal, ag_folder, ag_backend], [sg_md, sg_fig, sg_json, sg_nav])
+    sg_next.click(backend.goal_plan_next, sg_goal, [sg_status, sg_md])
+    sg_done.click(backend.goal_step_done, [sg_goal, sg_done_c], sg_status)
+    sg_focus.click(backend.goal_focus, [sg_goal, sg_cid], sg_status)
+    sg_rec.click(backend.goal_verdict, [sg_goal, sg_cid, sg_verdict, sg_method, sg_comment], sg_status)
+    sg_co.change(backend.goal_co_tip, [sg_goal, sg_co], sg_status)
+    sg_tip_set.click(backend.goal_tip_flag, [sg_goal, sg_tip, sg_comment], sg_status)
+    sg_site.click(backend.goal_new_site, [sg_goal, sg_site_scan], [sg_status, sg_nav])
+    return sg_goal, loads

@@ -1,0 +1,835 @@
+#!/usr/bin/env python3
+"""
+spm_observers.py -- deterministic SPM observers for the copilot agent (no LLM, read-only).
+
+Everything here reads saved data (scan .nc files, GVP .vpdata files, the gxsm event log, InfluxDB) and turns it into
+interpreted numbers the agent can reason with. Nothing here talks to the live instrument.
+
+Observers (see docs/spm_agent_plan.md, section 3.1):
+  gvp_result(path)            what a GVP action did: kind, depth, peak current / limit, contact bias, dF before/after,
+                              net Z, PLL frozen flag, dF-zero check, world position
+  scan_tip_state(key, chans)  tip state from a scan: gap, at_ref_gap, base dF on FLAT terrace, noise/double-tip flags
+  dip_sites(gvps, before_t)   earlier dip sites (world coords) for spacing checks
+  thermal(t)                  head temperature at t and the max over the preceding hour (CryoBox InfluxDB)
+  session_index(folder)       scans + GVP files of a session folder in time order (headers only, cheap)
+"""
+import glob
+import math
+import os
+import time
+
+import numpy as np
+
+import spm_session_review as R
+
+REF_BIAS_V, REF_SETPOINT_NA = 0.1, 0.01      # reference gap for base-dF tip quality
+REF_SETPOINT_RAW = 0.003331                  # monitor-block setpoint value observed at the 10 pA setpoint
+I_LIMIT_NA = 9.5                            # current amplifier limit (~10 nA): Imax above this = limit hit
+DF_ZERO_TOL_HZ = 0.3                        # |mean dF| with tip retracted > 50 A must be below this
+BASE_T_K = 4.31                             # head base temperature
+
+
+def _f(x):
+    try:
+        x = float(x)
+        return x if math.isfinite(x) else None
+    except (TypeError, ValueError):
+        return None
+
+
+# ------------------------------------------------------------------------------------------------ GVP observer
+def gvp_result(path):
+    """Interpret one GVP .vpdata file. Returns a dict (None-valued fields when a channel is missing)."""
+    vp = R.load_vp(path)
+    z, cur, df, u = vp.get("_Z"), vp.get("_I"), vp.get("_F"), vp.get("_U")   # load_vp keeps channels as _Z/_I/_F/_U
+    out = {"name": vp.get("name"), "file": vp.get("file"), "t": vp.get("t"),
+           "fb_bias_V": vp.get("fb_bias_V"), "fb_current_nA": vp.get("fb_current_nA")}
+    w = R.vp_world_xy(vp)
+    out["world_xy_A"] = [round(w[0], 1), round(w[1], 1)] if w else None
+    if z is None or len(z) < 10:
+        out["kind"] = "unknown"
+        return out
+    z = np.asarray(z, float)
+    n = len(z)
+    k = max(3, n // 20)
+    depth = float(z.min() - z[0])
+    out["depth_A"] = round(depth, 2)
+    out["net_dZ_A"] = round(float(z[-1] - z[0]), 2)
+    out["max_rise_A"] = round(float(z.max() - z[0]), 2)
+    if cur is not None:
+        cur = np.asarray(cur, float)
+        out["Imax_nA"] = round(float(np.nanmax(cur)), 3)
+        out["I_at_limit"] = bool(np.nanmax(np.abs(cur)) > I_LIMIT_NA)
+    if u is not None:
+        u = np.asarray(u, float)
+        contact = z <= z.min() + 0.1 * abs(depth) if depth < -1 else np.zeros(n, bool)
+        out["contact_bias_V"] = round(float(np.median(u[contact])), 3) if contact.any() else None
+        out["bias_min_V"], out["bias_max_V"] = round(float(u.min()), 3), round(float(u.max()), 3)
+    if df is not None:
+        df = np.asarray(df, float)
+        out["dF_start_Hz"] = round(float(np.median(df[:k])), 3)
+        out["dF_end_Hz"] = round(float(np.median(df[-k:])), 3)
+        out["dF_range_Hz"] = round(float(np.ptp(df)), 3)
+        # PLL frozen: dF does not move although the tip went into contact
+        out["pll_frozen"] = bool(depth < -2 and np.ptp(df) < 0.05)
+        # dF zero check: only if the program retracted the tip by > 50 A somewhere
+        rise = z - z[0]
+        far = (rise >= 50.0) & (rise <= 300.0)     # plausible retract; > 300 A = glitch (seen: +945 A spike)
+        ok_far = far.sum() > max(10, n // 100) and float(np.std(z[far])) < 5.0   # a real retract is a plateau
+        out["dF_zero_Hz"] = round(float(np.mean(df[far])), 3) if ok_far else None
+        out["dF_zero_ok"] = (abs(out["dF_zero_Hz"]) <= DF_ZERO_TOL_HZ) if out["dF_zero_Hz"] is not None else None
+    # kind
+    if depth < -1.0:
+        out["kind"] = "z_dip"
+    elif out.get("bias_max_V") is not None and max(abs(out["bias_max_V"]), abs(out["bias_min_V"])) > 0.8:
+        out["kind"] = "bias_pulse"
+    else:
+        out["kind"] = "spectroscopy_or_other"
+    return out
+
+
+# ------------------------------------------------------------------------------------- scan progress from event log
+_PROGRESS = None
+
+
+def _load_progress():
+    """(t, row) of all 'Scan Progress [row]' lines in ~/Ev_*.log, sorted by time (cached, grep-filtered: fast)"""
+    global _PROGRESS
+    if _PROGRESS is not None:
+        return _PROGRESS
+    import datetime as dt
+    import re
+    import subprocess
+    rx = re.compile(r"^(\w{3} \w{3} +\d+ \d\d:\d\d:\d\d \d{4}) Scan Progress \[(\d+)\]")
+    pts = []
+    for f in glob.glob(os.path.expanduser("~/Ev_*.log")):
+        try:
+            txt = subprocess.run(["grep", "-a", "Scan Progress", f], capture_output=True, text=True,
+                                 errors="replace", timeout=60).stdout
+        except Exception:
+            continue
+        for l in txt.splitlines():
+            m = rx.match(l)
+            if m:
+                try:
+                    t = dt.datetime.strptime(re.sub(" +", " ", m.group(1)), "%a %b %d %H:%M:%S %Y").timestamp()
+                except ValueError:
+                    continue
+                pts.append((t, int(m.group(2))))
+    pts.sort()
+    _PROGRESS = (np.array([p[0] for p in pts]), np.array([p[1] for p in pts]))
+    return _PROGRESS
+
+
+def fresh_window(s):
+    """(r0, r1, c0, c1) of the pixels actually scanned in this scan: SLS sub-window from the scan's vector program in
+    the event log, rows limited by the log's progress lines. Falls back to the full frame."""
+    ny, nx = int(s.get("ny") or 0), int(s.get("nx") or 0)
+    r0, r1, c0, c1 = 0, ny, 0, nx
+    t0, t1 = s.get("t_start"), s.get("t_end")
+    try:
+        logs = R.default_logs([s])
+        ev = R.parse_logs(logs, t0 - 30, t1 + 30) if logs else []
+        progs = [e for e in ev if e["ev"] == "program" and e["kind"] in ("scan_start", "scan_update")
+                 and t0 - 5 <= e["t"] <= t1]
+        info = R.scan_program_info(progs[0]["program"], s) if progs else None
+        if info and info.get("sls"):
+            w = info["sls"]
+            r0, r1, c0, c1 = w["r0"], w["r1"], w["c0"], w["c1"]
+        if info and info.get("line_period_s") and t1 and t0 and t1 > t0:
+            r1 = min(r1, r0 + int((t1 - t0) / info["line_period_s"]) + 1)   # short scans: no progress lines
+    except Exception:
+        pass
+    n = rows_scanned(t0, t1)
+    if n is not None:
+        r1 = min(r1, r0 + n)
+    return r0, r1, c0, c1
+
+
+def rows_scanned(t_start, t_end):
+    """rows actually scanned between t_start and t_end, from the event log's progress lines (extrapolated to t_end
+    with the observed line rate). None if the log has no progress lines for that window."""
+    ts, rows = _load_progress()
+    if not len(ts) or not t_start or not t_end:
+        return None
+    sel = (ts >= t_start - 5) & (ts <= t_end + 5)
+    if sel.sum() == 0:
+        return None
+    t1, r1 = ts[sel], rows[sel]
+    last_t, last_r = t1[-1], r1[-1]
+    rate = (r1[-1] - r1[0]) / (t1[-1] - t1[0]) if len(t1) >= 2 and t1[-1] > t1[0] else 0.0
+    return int(last_r + max(0.0, rate * (t_end - last_t)))
+
+
+# ----------------------------------------------------------------------------------------------- scan observer
+def _flat_mask(z, frac=0.3):
+    """pixels with the lowest local gradient (flat terrace), as a boolean mask"""
+    gy, gx = np.gradient(z)
+    g = np.hypot(gx, gy)                         # NaN next to invalid pixels -> excluded
+    ok = np.isfinite(g)
+    if ok.sum() < 100:
+        return ok
+    thr = np.quantile(g[ok], frac)
+    return ok & (g <= thr)
+
+
+def scan_tip_state(key, chans, rows_done=None):
+    """Tip state from one scan. rows_done limits the analysis to freshly scanned rows (repeat-mode autosaves)."""
+    s = R.load_scan(key, chans)
+    b, i = _f(s.get("bias_V")), _f(s.get("setpoint_nA"))
+    out = {"name": s.get("name"), "t_start": s.get("t_start"), "t_end": s.get("t_end"),
+           "bias_V": b, "setpoint_nA": i, "nx": s.get("nx"), "ny": s.get("ny"),
+           "range_A": [_f(s.get("rangex")), _f(s.get("rangey"))],
+           "offset_A": [_f(s.get("offsetx")), _f(s.get("offsety"))],
+           "rows_done": s.get("rows_done"), "mode": s.get("mode") or "STM",
+           # oscillation amplitude setpoint (mV of the qPlus signal after the 10^8 x 20 amplifier chain;
+           # 4 mV ~ 80 pm, calibration to be located). dF depends on it in a
+           # complex way -- recorded for later analysis, NOT normalized (operator, 2026-12-07)
+           "ampl_set_mV": _f(s.get("pac_ampl_set_mV")),
+           "flags": [f for f in (s.get("flags") or []) if not f.startswith("SLS")]}
+    out["at_ref_gap"] = bool(b is not None and i is not None and abs(abs(b) - REF_BIAS_V) <= 0.01
+                             and abs(i - REF_SETPOINT_NA) <= 0.002 and out["mode"] != "CH-AFM")
+    q = s.get("quality") or {}
+    out["quality"] = {k: q.get(k) for k in ("noise_x_A", "noise_interline_A", "dt_peak", "psf_core_diam_A",
+                                            "line_jumps", "spike_frac", "dF_median_Hz") if q.get(k) is not None}
+    # base dF on flat terrace (dFrequency channel + topo gradient mask)
+    fc = R.pick_channel(s["_chans"], "dFreq")
+    if fc:
+        try:
+            f_, F, _, Fv = R.read_field(s["_chans"][fc])
+            f_.close()
+            topo = np.asarray(s["_topo"], float)
+            # only pixels scanned in THIS scan: repeat-mode autosaves keep the previous scan in unscanned rows, and
+            # SLS sub-window scans keep it outside the window (scan 355, Dec 4: -8.5 Hz outside vs -4 Hz inside)
+            r0, r1, c0, c1 = fresh_window(s)
+            if rows_done:
+                r1 = min(r1, r0 + rows_done)
+            out["fresh_window"] = [r0, r1, c0, c1]
+            if r1 - r0 < 8 or c1 - c0 < 16:
+                raise ValueError("fresh window too small")
+            zt, Ft, vt = topo[r0:r1, c0:c1], F[r0:r1, c0:c1], Fv[r0:r1, c0:c1]
+            nr = r1 - r0
+            # constant-height detection from the data itself: the header bias can be from AFTER the scan
+            # (Shift-F3 back to 100 mV before the save; scan 370, Dec 4)
+            # residual Z per line after a linear fit: constant height 0.005-0.03 A, STM 0.5-0.6 A (Dec 4 scans)
+            xs, res = np.arange(zt.shape[1]), []
+            for row in zt[::max(1, nr // 60)]:
+                ok_ = row != 0
+                if ok_.sum() >= 20:
+                    pf = np.polyfit(xs[ok_], row[ok_], 1)
+                    res.append(float(np.std(row[ok_] - np.polyval(pf, xs[ok_]))))
+            z_res = float(np.median(res)) if res else None
+            out["z_line_residual_A"] = None if z_res is None else round(z_res, 4)
+            if z_res is not None and z_res < 0.05:
+                out["mode"] = "CH-AFM"
+                out["at_ref_gap"] = False
+            vt = vt & (zt != 0)                  # _topo has invalid/glitch pixels set to exactly 0: never "flat"
+            zt = np.where(vt, zt, np.nan)
+            zt = zt - np.nanmedian(zt, axis=1, keepdims=True)       # line-flatten for the gradient mask
+            m = _flat_mask(zt) & vt
+            if m.sum() > 200:
+                out["base_dF_flat_Hz"] = round(float(np.median(Ft[m])), 3)
+                out["dF_flat_spread_Hz"] = round(float(np.std(Ft[m])), 3)
+                # the tip can change DURING a scan: report the latest state and the in-scan trend
+                blk = 50
+                lastm = m.copy(); lastm[:max(0, nr - blk)] = False
+                firstm = m.copy(); firstm[min(nr, blk):] = False
+                if lastm.sum() > 50:
+                    out["base_dF_last_Hz"] = round(float(np.median(Ft[lastm])), 3)
+                if firstm.sum() > 50 and lastm.sum() > 50:
+                    out["dF_trend_Hz"] = round(out["base_dF_last_Hz"] - float(np.median(Ft[firstm])), 3)
+                rowmed = np.array([np.median(Ft[r][m[r]]) if m[r].sum() > 10 else np.nan for r in range(nr)])
+                ok = np.isfinite(rowmed)
+                if ok.sum() > 2 * blk:            # largest persistent step in row medians (tip change in this scan)
+                    rr = np.where(ok)[0]; v = rowmed[ok]
+                    best = (0.0, None)
+                    for j in range(20, len(v) - 20):
+                        d = np.median(v[j:j + 20]) - np.median(v[j - 20:j])
+                        if abs(d) > abs(best[0]):
+                            best = (float(d), int(rr[j]))
+                    if abs(best[0]) >= 0.5:
+                        out["dF_step_Hz"], out["dF_step_row"] = round(best[0], 2), best[1] + r0
+        except Exception as e:
+            out["dF_error"] = str(e)[:120]
+    bad = [f for f in out["flags"] if any(x in f for x in R.BAD_TIP)]
+    out["bad_tip_flags"] = bad
+    out["unstable"] = any(x in " ".join(bad) for x in ("streaky", "tip-change", "spike", "I_not_tracking"))
+    out["double_tip"] = any(x in " ".join(bad) for x in ("double", "shadow", "asymmetric"))
+    return out
+
+
+# ---------------------------------------------------------------------------------------------- feature map
+def _smooth(z, k=2):
+    """box smoothing (separable), NaN-aware enough for flattened topo with NaN set to 0"""
+    if k <= 0:
+        return z
+    w = np.ones(2 * k + 1) / (2 * k + 1)
+    z = np.apply_along_axis(lambda r: np.convolve(r, w, mode="same"), 1, z)
+    return np.apply_along_axis(lambda c: np.convolve(c, w, mode="same"), 0, z)
+
+
+def _label(mask):
+    """4-connected component labels (numpy + iterative flood fill; no scipy)"""
+    lab = np.zeros(mask.shape, np.int32)
+    n = 0
+    ys, xs = np.nonzero(mask)
+    for y0, x0 in zip(ys, xs):
+        if lab[y0, x0]:
+            continue
+        n += 1
+        stack = [(y0, x0)]
+        lab[y0, x0] = n
+        while stack:
+            y, x = stack.pop()
+            for yy, xx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= yy < mask.shape[0] and 0 <= xx < mask.shape[1] and mask[yy, xx] and not lab[yy, xx]:
+                    lab[yy, xx] = n
+                    stack.append((yy, xx))
+    return lab, n
+
+
+HAZARD_HEIGHT_A = 3.5      # taller than molecules (~1.5-2.5 A) and Au steps (2.4 A): a trap for the tip
+
+
+def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_height_A=HAZARD_HEIGHT_A, scan=None,
+                window=None):
+    """Features in the freshly scanned part of a topography scan, in WORLD coordinates (A):
+       chains (elongated molecular rows), islands (large compact), molecules (medium), dots (small: CO?/adatom/
+       debris), mounds (small bumps at earlier dip sites), plus clean flat candidate sites far from everything.
+    Herringbone (~0.2-0.5 A) stays below the height threshold. Downsampled to <= max_px for speed."""
+    # scan/window: a live scan already in memory (agent scan watch: image fetched line by line from the running scan;
+    # dict with _topo [A], nx, ny, dx, dy, rangex, rangey, offsetx, offsety, alpha, name) and its scanned window
+    import spm_session_review as _R
+    s = scan if scan is not None else _R.load_scan(key, chans)
+    r0, r1, c0, c1 = window if window is not None else fresh_window(s)
+    z = np.asarray(s["_topo"], float)[r0:r1, c0:c1]
+    z = np.where(z == 0, np.nan, z)
+    if np.isfinite(z).sum() < 1000:
+        return {"name": s.get("name"), "error": "too few valid pixels"}
+    z = z - np.nanmedian(z, axis=1, keepdims=True)                 # line flatten
+    step = max(1, int(math.ceil(max(z.shape) / max_px)))
+    z = z[::step, ::step]
+    dx, dy = float(s["dx"]) * step, float(s["dy"]) * step
+    nan = ~np.isfinite(z)
+    z = np.where(nan, 0.0, z)
+    zs = _smooth(z, 1)
+    mask = (zs > height_thr_A) & ~nan
+    lab, n = _label(mask)
+    nx, ny, ox, oy = s["nx"], s["ny"], float(s.get("offsetx") or 0), float(s.get("offsety") or 0)
+    # the copilot's authoritative transforms (microscope_coordinates.ScanGeometry): local ScanX/ScanY relative
+    # to the frame centre (X right, Y up, line 0 = top), world = OffsetX/Y + rotated local
+    from microscope_coordinates import ScanGeometry
+    geo = ScanGeometry.from_settings({"RangeX": s.get("rangex"), "RangeY": s.get("rangey"), "PointsX": nx,
+                                      "PointsY": ny, "OffsetX": ox, "OffsetY": oy,
+                                      "Rotation": float(s.get("alpha") or 0.0)})
+
+    def coords(rr, cc):         # rr, cc in the downsampled window -> pixel, local, world
+        col, row = c0 + cc * step, r0 + rr * step
+        loc = geo.pixel_to_local(col, row)
+        w = geo.local_to_world(loc.x_A, loc.y_A)
+        return (int(round(col)), int(round(row))), (round(float(loc.x_A), 1), round(float(loc.y_A), 1)), \
+               (round(float(w.x_A), 1), round(float(w.y_A), 1))
+
+    def world(rr, cc):
+        return coords(rr, cc)[2]
+
+    # --- step edges: plane-flattened (row-median flattening hides terrace jumps), features masked out,
+    # local height jump over +-4 A > 1.2 A (Au(111) monatomic step 2.4 A; herringbone ~0.2-0.5 A)
+    zraw = np.asarray(s["_topo"], float)[r0:r1, c0:c1][::step, ::step]
+    okp = np.isfinite(zraw) & (zraw != 0)
+    step_pts = np.zeros((0, 2))
+    if okp.sum() > 1000:
+        yy_, xx_ = np.mgrid[:zraw.shape[0], :zraw.shape[1]]
+        cf = np.linalg.lstsq(np.c_[xx_[okp], yy_[okp], np.ones(okp.sum())], zraw[okp], rcond=None)[0]
+        zp = np.where(okp, zraw - (cf[0] * xx_ + cf[1] * yy_ + cf[2]), np.nan)
+        featd = _smooth(mask.astype(float), max(2, int(8.0 / dx))) > 0      # features dilated by ~8 A
+        zq = _smooth(np.where(np.isfinite(zp), zp, np.nanmedian(zp)), 1)
+        k = max(1, int(round(4.0 / dx)))
+        jx = np.zeros_like(zq); jy = np.zeros_like(zq)
+        jx[:, k:-k] = np.abs(zq[:, 2 * k:] - zq[:, :-2 * k])
+        jy[k:-k, :] = np.abs(zq[2 * k:, :] - zq[:-2 * k, :])
+        stepm = (np.maximum(jx, jy) > 1.2) & ~featd & okp
+        if stepm.sum() > max(20, int(30.0 / dx)):                      # at least ~30 A of edge
+            ry_, rx_ = np.nonzero(stepm)
+            sel = slice(None, None, max(1, len(ry_) // 400))
+            step_pts = np.array([coords(a_, b_)[2] for a_, b_ in zip(ry_[sel], rx_[sel])], float)
+
+    def near_step(xy):
+        if not len(step_pts):
+            return None
+        return round(float(np.min(np.hypot(step_pts[:, 0] - xy[0], step_pts[:, 1] - xy[1]))), 1)
+
+    feats = []
+    px_area = dx * dy
+    for i in range(1, n + 1):
+        yy, xx = np.nonzero(lab == i)
+        area = len(yy) * px_area
+        if area < 20.0:                                           # < 20 A^2: noise
+            continue
+        h = float(zs[yy, xx].max())
+        cy, cx = yy.mean(), xx.mean()
+        cov = np.cov(np.vstack([xx * dx, yy * dy])) if len(yy) > 2 else np.eye(2)
+        ev = np.sort(np.linalg.eigvalsh(cov))[::-1]
+        length = 4.0 * math.sqrt(max(ev[0], 1e-6))
+        width = 4.0 * math.sqrt(max(ev[1], 1e-6))
+        elong = length / max(width, 1e-6)
+        wx, wy = world(cy, cx)
+        near_dip = None
+        if dip_xy:
+            near_dip = min(math.hypot(wx - d[0], wy - d[1]) for d in dip_xy)
+        if h >= hazard_height_A:
+            kind = "hazard"                   # tall bump / cluster / debris: navigate around, never a target
+        elif near_dip is not None and near_dip < 40 and area < 1500:
+            kind = "dip_mound"
+        elif area < 150:
+            kind = "dot"                      # CO? / adatom / small debris -- needs a closer look
+        elif elong > 2.5 and width < 50:
+            kind = "chain"
+        elif area > 5000:
+            kind = "island"
+        else:
+            kind = "molecule_cluster"
+        pxy, lxy, _w = coords(cy, cx)
+        # touches the border of the freshly scanned window (SLS / partial frame): only partly imaged
+        at_edge = bool(yy.min() <= 1 or xx.min() <= 1 or yy.max() >= z.shape[0] - 2 or xx.max() >= z.shape[1] - 2)
+        hv = zs[yy, xx]
+        uniform = float(np.std(hv[hv > 0.5 * h]) / max(h, 1e-6))  # height spread along the feature (0 = even)
+        feats.append({"kind": kind, "at_edge": at_edge, "height_spread": round(uniform, 3),
+                      "near_step_A": near_step((wx, wy)), "xy": [round(float(wx), 1), round(float(wy), 1)],
+                      "local_xy": list(lxy), "pixel": list(pxy), "area_A2": round(float(area)),
+                      "length_A": round(length, 1), "width_A": round(width, 1), "height_A": round(h, 2),
+                      "bbox_px": [int(r0 + yy.min() * step), int(r0 + yy.max() * step),
+                                  int(c0 + xx.min() * step), int(c0 + xx.max() * step)]})
+    feats.sort(key=lambda f: -f["area_A2"])
+    # clean flat candidate sites: grid points far from features (and dips), low local roughness
+    cands = []
+    fxy = [f["xy"] for f in feats]
+    g = max(4, int(40.0 / dx))                                     # ~40 A grid
+    rough = _smooth(np.abs(z - zs), 3)
+    for rr in range(g, z.shape[0] - g, g):
+        for cc in range(g, z.shape[1] - g, g):
+            if nan[rr, cc] or mask[max(0, rr - g):rr + g, max(0, cc - g):cc + g].any():
+                continue
+            wx, wy = world(rr, cc)
+            dfeat = min([math.hypot(wx - p[0], wy - p[1]) for p in fxy] or [1e9])
+            dhaz = min([math.hypot(wx - f["xy"][0], wy - f["xy"][1]) - f["length_A"] / 2
+                        for f in feats if f["kind"] == "hazard"] or [1e9])
+            if dhaz < 150:                                         # never tune/approach close to a hazard
+                continue
+            ns = near_step((wx, wy))
+            if ns is not None and ns < 50:                         # clean terrace only, not at a step edge
+                continue
+            ddip = min([math.hypot(wx - d[0], wy - d[1]) for d in (dip_xy or [])] or [1e9])
+            pxy, lxy, _w = coords(rr, cc)
+            cands.append({"xy": [round(float(wx), 1), round(float(wy), 1)], "local_xy": list(lxy),
+                          "pixel": list(pxy), "dist_feature_A": round(min(dfeat, 1e6), 1),
+                          "dist_dip_A": round(min(ddip, 1e6), 1), "roughness_A": round(float(rough[rr, cc]), 3)})
+    cands.sort(key=lambda c: (-min(c["dist_feature_A"], 400), c["roughness_A"]))
+    counts = {}
+    for f in feats:
+        counts[f["kind"]] = counts.get(f["kind"], 0) + 1
+    return {"name": s.get("name"), "coords_note": "xy = absolute world A (OffsetX/Y + rotated local); "
+            "local_xy = ScanX/ScanY in A relative to the frame centre (X right, Y up); pixel = (column, line from top)",
+            "frame": {"offset_A": [ox, oy], "range_A": [s.get("rangex"), s.get("rangey")],
+                      "alpha_deg": float(s.get("alpha") or 0), "px": [nx, ny]},
+            "fresh_window": [r0, r1, c0, c1], "pixel_A": round(dx, 2), "counts": counts,
+            "features": feats[:25] + [f for f in feats[25:] if f["kind"] == "hazard"],
+            "hazards": [f for f in feats if f["kind"] == "hazard"], "clean_sites": cands[:8],
+            "steps": {"present": bool(len(step_pts)), "n_points": int(len(step_pts)),
+                      "points_world_A": [[round(float(a_), 1), round(float(b_), 1)] for a_, b_ in step_pts[::8]]}}
+
+
+def scan_frame(key, chans):
+    """frame of a scan from the NetCDF header only (cheap): offset, range, alpha, time"""
+    import netCDF4
+    import spm_session_review as _R
+    p = chans.get(_R.pick_channel(chans, "Topo") or sorted(chans)[0])
+    with netCDF4.Dataset(p) as f:
+        g = lambda k: _R.nc_num(f, k)
+        nx = len(f.dimensions["dimx"]) if "dimx" in f.dimensions else None
+        rx = g("rangex")
+        return {"name": os.path.basename(key), "offset_A": [g("offsetx"), g("offsety")],
+                "range_A": [rx, g("rangey")], "alpha_deg": g("alpha") if "alpha" in f.variables else 0.0,
+                "t_start": g("t_start"), "t_end": g("t_end"), "points": nx,
+                "pixel_A": round(float(rx) / nx, 3) if nx and rx else None}
+
+
+# ---------------------------------------------------------------------------------------------- spacing / map
+def dip_sites(gvps, before_t=None):
+    """world positions of earlier dips (and their depth), optionally only those before a time"""
+    out = []
+    for g in gvps:
+        if g.get("kind") != "z_dip" or not g.get("world_xy_A"):
+            continue
+        if before_t is not None and (g.get("t") or 0) >= before_t:
+            continue
+        out.append({"name": g["name"], "xy": g["world_xy_A"], "depth_A": g.get("depth_A"), "t": g.get("t")})
+    return out
+
+
+def min_distance_A(xy, sites):
+    if not xy or not sites:
+        return None
+    return round(min(math.hypot(xy[0] - s["xy"][0], xy[1] - s["xy"][1]) for s in sites), 1)
+
+
+# ------------------------------------------------------------------------------------------------ live monitor
+SHM_MONITORS = "/dev/shm/gxsm4rpspmc_monitors"   # read-only block written by the RPSPMC plugin (never opened for write)
+
+
+def live_state(n=10, dt_s=0.25):
+    """median of n passive reads of the RPSPMC monitor block (about 2.5 s): bias, current, dF, amplitude, Z.
+    This is NOT the PySHM command channel -- it is a plain file read of shared memory, no request to gxsm4.
+    at_ref_gap: bias 100 mV and current near 10 pA (feedback on). The tip LOCATION is unknown here (it may be over a
+    molecule or a mound) -- treat live dF as provisional, the scan-based value on flat terrace stays the reference."""
+    import struct
+    vals = []
+    for _ in range(max(1, n)):
+        try:
+            with open(SHM_MONITORS, "rb") as f:
+                d = struct.unpack("<101d", f.read(808))
+        except Exception as e:
+            return {"available": False, "error": str(e)[:80]}
+        vals.append((d[10], d[19] * 1000.0, d[43], d[44], d[7], d[50], d[100], d[51]))
+        time.sleep(dt_s)
+    a = np.array(vals)
+    med = np.median(a, axis=0)
+    bias, i_pA, dF, ampl, z_V, zmode, t_fpga, set_raw = (float(x) for x in med)
+    out = {"available": True, "t": time.time(), "bias_V": round(bias, 4), "current_pA": round(i_pA, 2),
+           "dF_Hz": round(dF, 3), "dF_std_Hz": round(float(np.std(a[:, 2])), 3),
+           "amplitude_mon": round(ampl, 3), "z_mon_V": round(z_V, 5), "zservo_mode": int(round(zmode))}
+    # the monitored current reads well below the setpoint (2-5 pA at a 10 pA setpoint, 2026-12-07), so the gap is
+    # judged from the SETPOINT: raw monitor value 0.003331 after sf3.py set 10 pA (Dec 4 and Dec 7)
+    out["setpoint_raw"] = set_raw
+    out["at_ref_gap"] = bool(abs(abs(bias) - REF_BIAS_V) <= 0.005 and abs(set_raw - REF_SETPOINT_RAW) <= 0.1 * REF_SETPOINT_RAW)
+    # gap relative to the reference: lower |bias| or higher setpoint = closer -> dF more negative than at the
+    # reference gap (operator, 2026-12-07). A dF measured CLOSER is a lower bound: reference dF is at least as good.
+    closer = abs(bias) <= REF_BIAS_V + 0.005 and set_raw >= 0.9 * REF_SETPOINT_RAW
+    farther = abs(bias) >= REF_BIAS_V - 0.005 and set_raw <= 1.1 * REF_SETPOINT_RAW
+    out["gap_vs_ref"] = "ref" if out["at_ref_gap"] else ("closer" if closer else ("farther" if farther else "mixed"))
+    # frozen dF over the sampling window while the FPGA clock advances: possible PLL problem
+    out["dF_frozen"] = bool(np.ptp(a[:, 2]) == 0.0 and np.ptp(a[:, 6]) > 0)
+    return out
+
+
+# ------------------------------------------------------------------------------------------------ thermal
+def thermal(t, lookback_s=3600):
+    """head temperature at time t and max over the lookback window; None if InfluxDB/token unavailable"""
+    try:
+        ser = R.head_temperature_series(t - lookback_s, t + 60)
+    except Exception:
+        ser = None
+    if ser is None or len(ser[0]) == 0:
+        return None
+    ts, Ts = np.asarray(ser[0]), np.asarray(ser[1])
+    j = int(np.argmin(np.abs(ts - t)))
+    return {"T_head_K": round(float(Ts[j]), 3), "T_max_1h_K": round(float(Ts.max()), 3),
+            "above_base_K": round(float(Ts[j] - BASE_T_K), 3)}
+
+
+# --------------------------------------------------------------------------------------------- session index
+def session_index(folder, since_t=None, until_t=None):
+    """scans and GVP files of a session folder in time order. Cheap: GVP files are parsed fully (small), scans are
+    listed with their file mtime only; call scan_tip_state() for the ones you need."""
+    gv = []
+    for p in sorted(glob.glob(os.path.join(folder, "*-VP.vpdata"))):
+        mt = os.path.getmtime(p)
+        if (since_t and mt < since_t) or (until_t and mt > until_t + 3600):
+            continue
+        try:
+            g = gvp_result(p)
+        except Exception as e:
+            g = {"name": os.path.basename(p), "file": os.path.basename(p), "kind": "unreadable", "error": str(e)[:80]}
+        g["t"] = g.get("t") or mt
+        gv.append(g)
+    sc = []
+    for key, chans in sorted(R.group_scan_files(folder).items()):
+        topo = chans.get(R.pick_channel(chans, "Topo") or sorted(chans)[0])
+        mt = os.path.getmtime(topo)
+        if (since_t and mt < since_t) or (until_t and mt > until_t + 6 * 3600):
+            continue
+        sc.append({"key": key, "chans": chans, "mtime": mt, "name": os.path.basename(key)})
+    gv.sort(key=lambda g: g.get("t") or 0)
+    sc.sort(key=lambda s: s["mtime"])
+    return sc, gv
+
+
+if __name__ == "__main__":
+    import json, sys
+    for p in sys.argv[1:]:
+        print(json.dumps(gvp_result(p), indent=1, default=str))
+
+
+# ------------------------------------------------------------------------------------------------ map picture
+def plot_map(key, chans, fmap, proposal=None, out_png=None, dip_sites_world=None, candidates=None):
+    """picture of the sample map: flattened topo of the fresh window in LOCAL ScanX/ScanY (A, frame centre = 0,
+    as in the copilot scan view), features colour-coded, hazards red, clean sites green, dip sites x,
+    proposed target / patch in yellow. Returns a matplotlib figure (and saves it if out_png)."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+    from microscope_coordinates import ScanGeometry
+    import spm_session_review as _R
+    s = _R.load_scan(key, chans)
+    r0, r1, c0, c1 = fmap.get("fresh_window") or fresh_window(s)
+    z = np.asarray(s["_topo"], float)[r0:r1, c0:c1]
+    z = np.where(z == 0, np.nan, z)
+    z = z - np.nanmedian(z, axis=1, keepdims=True)
+    fr = fmap["frame"]
+    geo = ScanGeometry.from_settings({"RangeX": fr["range_A"][0], "RangeY": fr["range_A"][1], "PointsX": fr["px"][0],
+                                      "PointsY": fr["px"][1], "OffsetX": fr["offset_A"][0],
+                                      "OffsetY": fr["offset_A"][1], "Rotation": fr["alpha_deg"]})
+    tl, br = geo.pixel_to_local(c0, r0), geo.pixel_to_local(c1, r1)
+    fig, ax = plt.subplots(figsize=(6.4, 6.0), constrained_layout=True)
+    lo, hi = np.nanpercentile(z, [1, 99.5])
+    ax.imshow(z, cmap="gray", vmin=lo, vmax=hi, extent=(tl.x_A, br.x_A, br.y_A, tl.y_A), origin="upper")
+    col = {"chain": "#00e5ff", "molecule_cluster": "#7cfc00", "island": "#ff9f1c", "dot": "#ff4fd8",
+           "dip_mound": "#bbbbbb", "hazard": "#ff2020"}
+    seen = set()
+    for f in fmap.get("features") or []:
+        lx, ly = f["local_xy"]
+        lab = f["kind"] if f["kind"] not in seen else None
+        seen.add(f["kind"])
+        r = max(f["length_A"], 15) / 2
+        ax.add_patch(plt.Circle((lx, ly), r, fill=False, ec=col.get(f["kind"], "w"),
+                                lw=2.5 if f["kind"] == "hazard" else 1.3, label=lab))
+        if f["kind"] == "hazard":
+            ax.text(lx, ly, f"!{f['height_A']:.1f}A", color="#ff2020", fontsize=8, ha="center", va="center",
+                    weight="bold")
+    for c in candidates or []:                    # numbered objects: pick one by number
+        l = geo.world_to_local(*c["xy"])
+        top = c["rank"] <= 3 and c.get("score", 0) > 0
+        ax.text(l.x_A + max(c["length_A"], 15) / 2, l.y_A, f"{c['rank']}", color="#ffdc00" if top else "white",
+                fontsize=13 if top else 10, weight="bold", va="center",
+                bbox={"facecolor": "black", "alpha": 0.55, "pad": 1, "edgecolor": "none"})
+    if (fmap.get("steps") or {}).get("present"):
+        pts = [geo.world_to_local(*p_) for p_ in fmap["steps"]["points_world_A"]]
+        ax.plot([p_.x_A for p_ in pts], [p_.y_A for p_ in pts], ".", color="#ff8c00", ms=2, label="step edge")
+    for i, c in enumerate(fmap.get("clean_sites") or []):
+        ax.plot(*c["local_xy"], "s", ms=5, mfc="none", mec="#2ecc40", label="clean site" if i == 0 else None)
+    for i, d in enumerate(dip_sites_world or []):
+        l = geo.world_to_local(*d)
+        ax.plot(l.x_A, l.y_A, "x", color="#ffdc00", ms=7, mew=2, label="earlier dip" if i == 0 else None)
+    if proposal:
+        par = proposal.get("parameters") or {}
+        c = par.get("center_xy_A") or par.get("target_xy_A")
+        if c:
+            l = geo.world_to_local(*c)
+            if par.get("range_A"):
+                w = float(par["range_A"])
+                ax.add_patch(Rectangle((l.x_A - w / 2, l.y_A - w / 2), w, w, fill=False, ec="#ffdc00", lw=2,
+                                       ls="--", label="proposed patch"))
+            ax.plot(l.x_A, l.y_A, "*", color="#ffdc00", ms=16, mec="k", label="proposed target")
+    rx, ry = fr["range_A"]                         # always show the whole frame (targets may lie outside the window)
+    ax.set_xlim(-rx / 2, rx / 2)
+    ax.set_ylim(-ry / 2, ry / 2)
+    ax.add_patch(Rectangle((-rx / 2, -ry / 2), rx, ry, fill=False, ec="#888888", lw=1, ls=":"))
+    ax.set_facecolor("#202020")
+    ax.set_xlabel("ScanX local (A), frame centre = 0")
+    ax.set_ylabel("ScanY local (A), up")
+    ttl = (f"{fmap.get('name')}  frame centre (world) ({fr['offset_A'][0]:.0f}, {fr['offset_A'][1]:.0f}) A, "
+           f"{rx:.0f} A")
+    if proposal:
+        ttl += f"\nproposal: {proposal.get('action')}"
+    ax.set_title(ttl, fontsize=9)
+    ax.legend(loc="upper right", fontsize=7, framealpha=0.7)
+    if out_png:
+        fig.savefig(out_png, dpi=90)
+    return fig
+
+
+# ------------------------------------------------------------------------------------------- ribbon pairs (goals)
+def _axis(xs, ys):
+    """centre, unit axis (along), unit normal of a point cloud (A)"""
+    c = np.array([xs.mean(), ys.mean()])
+    cov = np.cov(np.vstack([xs - c[0], ys - c[1]]))
+    w, v = np.linalg.eigh(cov)
+    a = v[:, np.argmax(w)]
+    return c, a, np.array([-a[1], a[0]])
+
+
+def _peaks_1d(p, min_sep):
+    """indices of local maxima of a 1D profile, separated by >= min_sep samples, strongest first"""
+    idx = [i for i in range(1, len(p) - 1) if p[i] >= p[i - 1] and p[i] >= p[i + 1] and np.isfinite(p[i])]
+    idx.sort(key=lambda i: -p[i])
+    keep = []
+    for i in idx:
+        if all(abs(i - k) >= min_sep for k in keep):
+            keep.append(i)
+    return keep
+
+
+def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_gap_A=45.0, max_angle_deg=12.0):
+    """Pairs of neighbouring, parallel ribbons in a topography scan -- the observable for ribbon-pair goals.
+    For every pair: centre-line spacing across the pair (A), overlap length along the pair, height of the seam
+    relative to the ribbons, and the strongest periodicity of the height along the seam.
+    Two kinds: 'separate' = two ribbons with a gap above the height threshold, 'merged' = one blob whose
+    cross-section shows two ridges (closely joined pair). Coordinates: world A (as on GXSM)."""
+    import spm_session_review as _R
+    s = scan if scan is not None else _R.load_scan(key, chans)
+    r0, r1, c0, c1 = window if window is not None else fresh_window(s)
+    z = np.asarray(s["_topo"], float)[r0:r1, c0:c1]
+    z = np.where(z == 0, np.nan, z)
+    if np.isfinite(z).sum() < 1000:
+        return {"name": s.get("name"), "error": "too few valid pixels", "pairs": []}
+    z = z - np.nanmedian(z, axis=1, keepdims=True)
+    dx, dy = float(s["dx"]), float(s["dy"])
+    nan = ~np.isfinite(z)
+    z0 = np.where(nan, 0.0, z)
+    zs = _smooth(z0, 1)
+    lab, n = _label((zs > height_thr_A) & ~nan)
+    from microscope_coordinates import ScanGeometry
+    nx, ny = s["nx"], s["ny"]
+    geo = ScanGeometry.from_settings({"RangeX": s.get("rangex"), "RangeY": s.get("rangey"), "PointsX": nx,
+                                      "PointsY": ny, "OffsetX": float(s.get("offsetx") or 0),
+                                      "OffsetY": float(s.get("offsety") or 0), "Rotation": float(s.get("alpha") or 0)})
+
+    def world(xA, yA):          # window-local A (x right, y down in rows) -> world A
+        loc = geo.pixel_to_local(c0 + xA / dx, r0 + yA / dy)
+        w = geo.local_to_world(loc.x_A, loc.y_A)
+        return [round(float(w.x_A), 1), round(float(w.y_A), 1)]
+
+    hazards = []
+    for i in range(1, n + 1):                 # tall objects: navigation keeps frames and tip actions away from them
+        yy, xx = np.nonzero(lab == i)
+        if len(yy) >= 4 and float(zs[yy, xx].max()) >= HAZARD_HEIGHT_A:
+            hazards.append({"xy": world(float(xx.mean()) * dx, float(yy.mean()) * dy),
+                            "h_A": round(float(zs[yy, xx].max()), 1),
+                            "size_A": round(float(max(np.ptp(xx) * dx, np.ptp(yy) * dy)), 1)})
+    yy_all, xx_all = np.mgrid[:z.shape[0], :z.shape[1]]
+    X, Y = xx_all * dx, yy_all * dy
+    rib = []
+    for i in range(1, n + 1):
+        yy, xx = np.nonzero(lab == i)
+        if len(yy) * dx * dy < 300:
+            continue
+        c, a, nrm = _axis(xx * dx, yy * dy)
+        u = (xx * dx - c[0]) * a[0] + (yy * dy - c[1]) * a[1]
+        v = (xx * dx - c[0]) * nrm[0] + (yy * dy - c[1]) * nrm[1]
+        L, W = float(np.ptp(u)), float(np.ptp(v))
+        if L < 2.0 * W or L < 40:
+            continue
+        h = float(np.percentile(zs[yy, xx], 90))
+        if h >= HAZARD_HEIGHT_A:
+            continue
+        edge = bool(yy.min() <= 1 or xx.min() <= 1 or yy.max() >= z.shape[0] - 2 or xx.max() >= z.shape[1] - 2)
+        rib.append({"id": i, "c": c, "a": a, "n": nrm, "u": (float(u.min()), float(u.max())), "W": W, "L": L, "h": h,
+                    "edge": edge})
+
+    def cross_profile(c, a, nrm, ulim, vlim, step=0.5):
+        u = (X - c[0]) * a[0] + (Y - c[1]) * a[1]
+        v = (X - c[0]) * nrm[0] + (Y - c[1]) * nrm[1]
+        sel = (u >= ulim[0]) & (u <= ulim[1]) & (np.abs(v) <= vlim) & ~nan
+        if sel.sum() < 50:
+            return None, None
+        bins = np.arange(-vlim, vlim + step, step)
+        k = np.digitize(v[sel], bins)
+        prof = np.array([np.median(zs[sel][k == j]) if (k == j).sum() >= 3 else np.nan for j in range(1, len(bins))])
+        return bins[:-1] + step / 2, prof
+
+    def seam_period(c, a, nrm, ulim, voff, step=0.5):
+        """height along the seam line (offset voff across) -> strongest period (A) and its relative amplitude"""
+        us = np.arange(ulim[0], ulim[1], step)
+        if len(us) < 40:
+            return None
+        px = (c[0] + us * a[0] + voff * nrm[0]) / dx
+        py = (c[1] + us * a[1] + voff * nrm[1]) / dy
+        ok = (px >= 0) & (py >= 0) & (px < z.shape[1] - 1) & (py < z.shape[0] - 1)
+        if ok.sum() < 40:
+            return None
+        line = zs[py[ok].astype(int), px[ok].astype(int)]
+        line = line - np.polyval(np.polyfit(np.arange(len(line)), line, 1), np.arange(len(line)))
+        nfft = 4096                                             # zero padding: period resolution ~0.1 A
+        f = np.abs(np.fft.rfft(line * np.hanning(len(line)), n=nfft))
+        fr = np.fft.rfftfreq(nfft, d=step)
+        okf = (fr > 1 / 40.0) & (fr < 1 / 6.0)                 # periods 6..40 A
+        if not okf.any():
+            return None
+        j = np.argmax(np.where(okf, f, 0))
+        # sub-harmonic guard: a clear peak at half the period means the true period is the shorter one
+        jh = int(round(2 * j))
+        if jh < len(f) and okf[min(jh, len(f) - 1)]:
+            win = slice(max(0, jh - 8), min(len(f), jh + 9))
+            jj = win.start + int(np.argmax(f[win]))
+            if f[jj] >= 0.4 * f[j]:
+                j = jj
+        return {"period_A": round(float(1 / fr[j]), 1),
+                "rel_amp": round(float(f[j] / (np.median(f[okf]) + 1e-9)), 2),
+                "seam_rms_A": round(float(np.std(line)), 3)}
+
+    # calibration from single ribbons: apparent width and the period along the centre line (backbone period)
+    wsingle = sorted(r["W"] for r in rib)
+    w1 = float(np.median([w for w in wsingle if w <= 1.3 * wsingle[0]] or [0])) if wsingle else 0.0
+    per = []
+    for R_ in rib:
+        R_["single"] = w1 > 0 and R_["W"] < 1.4 * w1
+        if R_["single"]:
+            sp = seam_period(R_["c"], R_["a"], R_["n"], R_["u"], 0.0)
+            if sp and sp["rel_amp"] >= 4:
+                per.append(sp["period_A"])
+    calib = {"single_width_A": round(w1, 1), "single_period_A": round(float(np.median(per)), 2) if per else None,
+             "single_period_n": len(per)}
+    pairs = []
+    # separate ribbons, parallel and close
+    for i in range(len(rib)):
+        for j in range(i + 1, len(rib)):
+            A_, B_ = rib[i], rib[j]
+            ang = math.degrees(math.acos(min(1.0, abs(float(A_["a"] @ B_["a"])))))
+            if ang > max_angle_deg:
+                continue
+            d = B_["c"] - A_["c"]
+            sep = abs(float(d @ A_["n"]))
+            if sep > max_pair_gap_A + 0.5 * (A_["W"] + B_["W"]):
+                continue
+            ub = float(d @ A_["a"])
+            lo, hi = max(A_["u"][0], ub + B_["u"][0]), min(A_["u"][1], ub + B_["u"][1])
+            if hi - lo < 30:
+                continue
+            mid = A_["c"] + 0.5 * sep * A_["n"] * np.sign(float(d @ A_["n"]))
+            umid = (lo + hi) / 2 - float((mid - A_["c"]) @ A_["a"])
+            ul = (umid - (hi - lo) / 2, umid + (hi - lo) / 2)
+            vs, prof = cross_profile(mid, A_["a"], A_["n"], ul, sep / 2 + max(A_["W"], B_["W"]) / 2 + 5)
+            seam_h = None
+            if prof is not None:
+                pk = _peaks_1d(prof, int(max(6, sep * 0.6) / 0.5))[:2]
+                if len(pk) == 2:
+                    sep = abs(vs[pk[0]] - vs[pk[1]])
+                    lo_, hi_ = sorted(pk)
+                    seam_h = round(float(np.nanmin(prof[lo_:hi_ + 1]) - 0.5 * (prof[lo_] + prof[hi_])), 2)
+            pairs.append({"kind": "separate", "ribbons": [A_["id"], B_["id"]], "angle_deg": round(ang, 1),
+                          "spacing_A": round(float(sep), 1), "overlap_A": round(hi - lo, 1), "seam_depth_A": seam_h,
+                          "seam": seam_period(mid, A_["a"], A_["n"], ul, 0.0),
+                          "xy": world(*mid), "width_A": [round(A_["W"], 1), round(B_["W"], 1)],
+                          "at_edge": bool(A_["edge"] or B_["edge"])})
+    # merged blobs with two ridges
+    for R_ in rib:
+        if R_["single"] or not w1 or R_["W"] < 1.6 * w1:
+            continue                         # a single kinked ribbon can show two ridges -- not a pair
+        vs, prof = cross_profile(R_["c"], R_["a"], R_["n"], R_["u"], R_["W"] / 2 + 3)
+        if prof is None:
+            continue
+        pk = _peaks_1d(prof, int(6 / 0.5))[:2]
+        if len(pk) < 2:
+            continue
+        lo_, hi_ = sorted(pk)
+        dip = float(np.nanmin(prof[lo_:hi_ + 1]) - 0.5 * (prof[lo_] + prof[hi_]))
+        if dip > -0.15 or abs(vs[hi_] - vs[lo_]) < 0.6 * w1:                      # no real dip between the ridges: one wide ribbon, not a pair
+            continue
+        voff = float(vs[lo_ + int(np.nanargmin(prof[lo_:hi_ + 1]))])
+        pairs.append({"kind": "merged", "ribbons": [R_["id"]], "angle_deg": 0.0,
+                      "spacing_A": round(float(abs(vs[hi_] - vs[lo_])), 1), "overlap_A": round(R_["L"], 1),
+                      "seam_depth_A": round(dip, 2), "seam": seam_period(R_["c"], R_["a"], R_["n"], R_["u"], voff),
+                      "xy": world(*(R_["c"] + voff * R_["n"])), "width_A": [round(R_["W"], 1)], "at_edge": R_["edge"]})
+    pairs.sort(key=lambda p: p["spacing_A"])
+    # isolated single ribbons (baseline / reference targets): single width, not part of a pair, >= 60 A long
+    in_pair = {i for p_ in pairs for i in p_["ribbons"]}
+    singles = [{"xy": world(*R_["c"]), "length_A": round(R_["L"], 1), "width_A": round(R_["W"], 1)}
+               for R_ in rib if R_["single"] and R_["id"] not in in_pair and R_["L"] >= 60]
+    for p_ in pairs:                         # seam period relative to the period of the single ribbons
+        if calib["single_period_A"] and p_.get("seam"):
+            p_["seam"]["period_vs_single"] = round(p_["seam"]["period_A"] / calib["single_period_A"], 3)
+    return {"name": s.get("name"), "n_ribbons": len(rib), "ribbon_widths_A": [round(r["W"], 1) for r in rib],
+            "calibration": calib, "pairs": pairs, "singles": singles, "hazards": hazards, "pixel_A": round(dx, 2),
+            "frame": {"range_A": [s.get("rangex"), s.get("rangey")],
+                      "offset_A": [float(s.get("offsetx") or 0), float(s.get("offsety") or 0)]}}

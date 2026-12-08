@@ -68,6 +68,7 @@ from microscope_gradio_policy import (
 )
 from microscope_gradio_scan import ScanGuiMixin
 from microscope_gradio_tip_planner import TipPlannerGuiMixin
+from microscope_gradio_agent import AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin, build_agent_tab, build_lifecycle_controls
 
 
 EMERGENCY_STOP_CSS = """
@@ -134,7 +135,7 @@ def load_config(path, controller_config_path=None, gui_config_path=None):
     return config
 
 
-class MicroscopeGradioBackend(ScanGuiMixin, GvpGuiMixin, TipPlannerGuiMixin):
+class MicroscopeGradioBackend(ScanGuiMixin, GvpGuiMixin, TipPlannerGuiMixin, AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin):
     def __init__(self, config, live=False, output_dir=None):
         defaults = {}
         defaults = deep_merge_dict(defaults, load_optional_json_file(DEFAULT_CONTROLLER_CONFIG))
@@ -4764,6 +4765,7 @@ def build_ui(backend):
             )
             operation_report = gr.JSON(label="GUI busy-flag status")
             dconf_report = gr.JSON(label="Read-only GXSM dconf report")
+            build_lifecycle_controls(gr, backend)
         control_level.change(backend.set_control_level, control_level, [status, level_report])
         op_status_btn.click(backend.microscope_operation_status, outputs=operation_report)
         op_clear_btn.click(backend.clear_microscope_operation_gate, outputs=operation_report)
@@ -4793,6 +4795,8 @@ def build_ui(backend):
                 [prompt, chat, chat_arm, llm_intent_mode],
                 [prompt, chat],
             )
+
+        build_agent_tab(gr, backend)
 
         with gr.Tab("Live Microscope State Monitor"):
             gr.Markdown(

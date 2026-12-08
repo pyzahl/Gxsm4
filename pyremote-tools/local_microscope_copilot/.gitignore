@@ -6,3 +6,33 @@ gui_outputs/
 logs/
 .microscope_gui_password
 session_review/
+
+# local site config listing facility users (template: spm_review_users.example.json)
+spm_review_users.json
+
+# SPM agent: runtime state, decision logs and version backups
+agent/.history/
+agent/sessions/*.md
+!agent/sessions/README.md
+# goals hold unpublished science (goal, plan, discussions, reference images) plus runtime state:
+# kept local by default; to share one goal deliberately use `git add -f agent/goals/<name>/{goal,plan}.md ...`
+agent/goals/
+
+# slides: LaTeX/beamer build products and generated files
+slides/*.aux
+slides/*.log
+slides/*.nav
+slides/*.out
+slides/*.snm
+slides/*.toc
+slides/*.fls
+slides/*.fdb_latexmk
+slides/*.synctex.gz
+slides/*.pdf
+slides/svg-inkscape/
+slides/spm-agent-slide.pptx
+
+# SPM agent knowledge: sample/project-specific files and the unreviewed proposal queue stay local
+agent/knowledge/samples/*
+!agent/knowledge/samples/README.md
+agent/knowledge/proposed.md

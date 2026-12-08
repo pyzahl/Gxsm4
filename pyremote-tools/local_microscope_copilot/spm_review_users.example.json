@@ -1,0 +1,10 @@
+{
+  "comment": "Copy to spm_review_users.json (git-ignored: it lists facility users). User/project root folders in the data share that get per-user review data in <root>/_spm-review/. Anything else is not touched.",
+  "bnlbox_root_name": "BNLBox2T",
+  "review_dir_name": "_spm-review",
+  "user_roots": [
+    "Name-P00000"
+  ],
+  "extra_sessions": {},
+  "extra_log_dirs": []
+}
