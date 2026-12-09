@@ -2,7 +2,8 @@
 
 \usepackage{svg}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,positioning,calc}
+\usepackage{colortbl}
+\usetikzlibrary{arrows.meta,positioning,calc,fit,backgrounds,shapes.geometric}
 \usetheme{Boadilla}
 % speaker notes: "make notes" builds a version with notes on a second screen (right)
 \ifdefined\withnotes
@@ -372,5 +373,744 @@
   }
 \end{frame}
 }
+
+% ======================================================================================================
+\setbeamerfont{block title}{size=\scriptsize\bfseries}
+% Under the hood: the SPM agent (work in progress, December 2026)
+% ======================================================================================================
+{\usebackgroundtemplate{%
+  \includegraphics[width=\paperwidth,height=\paperheight]{backgrounds/dark-background.jpeg}}
+\setbeamercolor{normal text}{fg=white}
+\begin{frame}[plain]
+  \usebeamercolor[fg]{normal text}
+  \centering
+  \vspace{1.2cm}
+  {\LARGE\bfseries Under the hood: the SPM agent\par}
+  \vspace{0.15cm}
+  {\large\color{gxsmlime} work in progress --- status December 2026\par}
+  \vspace{0.7cm}
+  \begin{minipage}{0.7\textwidth}
+    \small
+    \begin{itemize}
+      \setlength{\itemsep}{3pt}
+      \item[\color{gxsmlime}1] The key elements and how they connect
+      \item[\color{gxsmlime}2] The \texttt{.md} inputs: who writes them, who reads them
+      \item[\color{gxsmlime}3] How the local and the large model use them --- and what the code decides
+      \item[\color{gxsmlime}4] From the operator's goal text to the exact plan the local agent follows
+      \item[\color{gxsmlime}5] One cycle of the agent: exploring, finding and ranking targets, tip-action sites, memory
+      \item[\color{gxsmlime}6] Operator know-how as executable \texttt{.md}; status and next steps
+    \end{itemize}
+  \end{minipage}
+  \note{\footnotesize
+    \textbf{Talk track, about 30 s}
+    The following slides show how the agent is built today. It runs on the LT-STM/qPlus-AFM with GXSM4 and the
+    RPSPMC controller and has done supervised night runs on Au(111). Everything here is work in progress; the
+    numbers and thresholds come from the operator and from the session history.
+  }
+\end{frame}
+}
+
+\tikzset{agentkeys/.style={},
+      blk/.style={draw=gxsmblue,fill=gxsmhighlightbody,rounded corners=2pt,align=center,inner sep=2.5pt,
+                  text width=#1},
+      blk/.default=2.6cm,
+      code/.style={blk=#1,fill=gxsmblue!10},
+      code/.default=2.6cm,
+      llm/.style={blk=#1,draw=gxsmlime!60!black,fill=gxsmlime!20},
+      llm/.default=2.6cm,
+      hw/.style={blk=#1,draw=black!60,fill=black!8},
+      hw/.default=2.6cm,
+      op/.style={blk=#1,draw=orange!70!black,fill=orange!12},
+      op/.default=2.6cm,
+      ar/.style={-{Stealth[length=3pt]},thick,gxsmblue},
+      gate/.style={-{Stealth[length=3pt]},very thick,red!70!black},
+      lab/.style={font=\tiny\itshape,text=black!70}}
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}{Key elements of the agent}
+  \centering
+  \begin{tikzpicture}[font=\tiny,agentkeys]
+    % row 1: act        row 2: measure and decide        row 3: live
+    \node[hw=2.85cm]   (gx)    at (0,3.0)    {\textbf{GXSM4 + RPSPMC}\\LT-STM / qPlus-AFM};
+    \node[hw=2.85cm]   (files) at (0,1.5)   {\textbf{Data on disk}\\scan autosaves (.nc), GVP data, event log, head temperature};
+    \node[hw=2.85cm]   (live)  at (0,0)      {\textbf{Live readbacks}\\monitor SHM, PySHM reads --- read-only};
+    \node[code=2.85cm] (ex)    at (3.85,3.0) {\textbf{Executor}\\concrete steps, scan policy, hard limits};
+    \node[code=2.85cm] (obs)   at (3.85,1.5){\textbf{Observers}\\frames, candidates, tip state ($\Delta f$), hazards, dips};
+    \node[code=2.85cm] (watch) at (3.85,0)   {\textbf{Scan watch}\\current, Z jump, $\Delta f$ step; AFM: Z lift, current, $\Delta f$};
+    \node[code=2.85cm] (pb)    at (7.7,3.0)  {\textbf{Playbook engine}\\plan.md: interrupts, steps, tests $\rightarrow$ next action};
+    \node[code=2.85cm] (state) at (7.7,1.5) {\textbf{Goal state}\\state.json, ledger.jsonl: every decision and its reason};
+    \node[op=2.85cm]   (gui)   at (7.7,0)    {\textbf{Operator (GUI)}\\goal, approve, pause, steer, answer, edit .md};
+    \node[blk=2.85cm]  (kn)    at (11.55,3.0){\textbf{Knowledge (.md)}\\rules, memory, know-how, procedures, goal, plan};
+    \node[llm=2.85cm]  (loc)   at (11.55,1.5){\textbf{Local model}\\gemma3:12b (Ollama) on the instrument PC};
+    \node[llm=2.85cm]  (lrg)   at (11.55,0)  {\textbf{Large model}\\Claude Opus (Claude Code login), opt-in};
+    \draw[ar,dashed] (gx) -- (files);
+    \draw[ar] (files) -- (obs);
+    \draw[ar] (obs) -- (state);
+    \draw[ar] (state) -- (pb);
+    \draw[ar] (pb) -- (ex);
+    \draw[gate] (ex) -- node[below,lab,text=red!70!black,font=\tiny\bfseries] {gated} (gx);
+    \draw[ar] (live) -- (watch);
+    \draw[ar] (watch) -- (gui);
+    \draw[ar] (gui.north west) -- node[left,lab,pos=0.18] {Arm, levels} (ex.south east);
+    \draw[ar] (kn) -- (loc);
+    \draw[ar] (kn.east) to[bend left=40] (lrg.east);
+    \draw[ar] (loc.north west) -- node[above,lab,sloped] {plan.md, choice} (pb.south east);
+    \draw[ar,{Stealth[length=3pt]}-{Stealth[length=3pt]}] (lrg) -- node[above,lab] {discussion} (gui);
+  \end{tikzpicture}
+  \par\vspace{4pt}
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.32\textwidth}
+      \colorbox{gxsmblue!10}{\strut\textbf{Code}} measures, tests, computes frames and dip sites, enforces limits.
+    \column{0.32\textwidth}
+      \colorbox{gxsmlime!20}{\strut\textbf{Models}} discuss, draft plans, choose among offered moves --- they never act.
+    \column{0.32\textwidth}
+      \colorbox{orange!12}{\strut\textbf{Operator}} sets the goal, approves, corrects and teaches.
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item Left: the instrument. The agent reads the autosaved scan files, the GVP data and the event log; live
+        readbacks are read-only.
+      \item Middle: deterministic code. Observers turn scans into a map: frames, candidate molecules, tip state
+        from the base $\Delta f$, hazards and old dip sites. The goal state and the ledger record every decision.
+      \item The playbook engine reads plan.md and decides the next action; the executor turns it into concrete
+        steps (stop, offset, frame, start, Z-dip, \dots). Only the executor touches the microscope, and only
+        through the gates the operator sets.
+      \item Right: the models. Both read the same knowledge files. They talk with the operator and draft the plan;
+        at run time the local model may choose among moves the code offers. They never act.
+      \item The scan watch reports events live; the operator can pause, steer or take over at any time.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}{The \texttt{.md} inputs: sources and readers}
+  \tiny
+  \renewcommand{\arraystretch}{1.12}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}p{3.0cm}p{2.7cm}p{2.8cm}p{1.55cm}p{3.9cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{File (agent/\dots)}} & \textcolor{white}{\textbf{Written by}} &
+      \textcolor{white}{\textbf{Local model}} & \textcolor{white}{\textbf{Large model}} &
+      \textcolor{white}{\textbf{Code}} \\
+    \texttt{instructions.md} & operator & every prompt, in full & in full & limits enforced separately in code \\
+    \rowcolor{gxsmhighlightbody}\texttt{memory.md} & agent proposes, operator approves & every prompt, in full & in full & --- \\
+    \texttt{knowledge/*.md} & curated: operator + Claude Code (from sessions and corrections) & ``Key points'' of files marked \texttt{compact: true} & all files in full & --- \\
+    \rowcolor{gxsmhighlightbody}\texttt{knowledge/procedures/*.md} (e.g.\ \texttt{co\_tip.md}) & operator & key points + the section of the goal's substrate & in full & parses \texttt{co\_pick} and rule blocks into steps \\
+    \texttt{knowledge/samples/*.md} & curated (private) & when listed in goal.md & in full & --- \\
+    \rowcolor{gxsmhighlightbody}\texttt{knowledge/proposed.md} & models (\texttt{KNOWLEDGE:} lines) & --- & in the briefing & operator moves or deletes \\
+    \texttt{scenarios/*.md} & operator & advisor prompt & --- & allowed actions per scenario \\
+    \rowcolor{gxsmhighlightbody}\texttt{goals/<g>/goal.md} & operator (+ discussion) & cut to 4\,k chars & 6\,k chars & front matter: substrate, knowledge, hypotheses, signatures, success \\
+    \texttt{goals/<g>/plan.md} & large model drafts, operator edits and saves & cut to 4\,k chars & 6\,k chars & YAML runs the playbook \\
+    \rowcolor{gxsmhighlightbody}\texttt{goals/<g>/discussions/}, \texttt{refs/} & operator and models; images, structures (.xyz, .mol) & shortened to fit & all, with images & structure files summarised \\
+    \texttt{notebook.md}, \texttt{ledger.jsonl} & code & latest part & more & history, reasons, verdicts \\
+  \end{tabular}
+  \par\vspace{5pt}
+  \scriptsize
+  \textbf{Maintenance rule:} one fact per bullet, with date and source (operator / measured / literature); correct
+  wrong facts instead of adding contradictions; never credentials or personal data --- the text may go to the online
+  model.
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item All know-how is plain Markdown in the repository: the operator can read and edit every word the agent
+        gets.
+      \item Two files are always in every prompt: the binding rules (instructions.md) and the approved memory.
+      \item Topic files carry a ``Key points'' section. The small local model only gets those; the large model gets
+        everything.
+      \item Procedures such as co\_tip.md are special: they hold small machine-readable blocks the code executes,
+        with a substrate section chosen by the goal.
+      \item Models can only \emph{propose} knowledge (KNOWLEDGE: lines); the operator decides what is kept.
+      \item Goal files hold unpublished science and stay out of the public repository.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Two models, one knowledge base --- the code has the last word}
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.32\textwidth}
+      \begin{block}{Local model --- always on}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item gemma3:12b via Ollama on the instrument PC; nothing leaves the lab.
+          \item Context 16\,k tokens: prompt budget $\approx$ (16\,384 $-$ 2\,500) $\times$ 3 chars.
+          \item Gets: rules + memory in full, \emph{key points} of the know-how, the substrate section, goal and plan
+            cut short, the discussion shortened step by step until it fits.
+          \item Uses: discussion partner; at each decision it may pick \emph{one} of the moves the code offers
+            (strict JSON, validated). If it disagrees with the plan, the plan wins and the disagreement goes into
+            the discussion.
+        \end{itemize}
+      \end{block}
+    \column{0.32\textwidth}
+      \begin{block}{Large model --- operator opt-in}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Claude Opus via the Claude Code CLI under the operator's login (read-only, only for reading images),
+            or the API with a key from the environment or a chmod-600 file.
+          \item Off by default: sending goal data publishes it outside the lab.
+          \item Gets: \emph{all} knowledge files in full, all discussions, reference images and structures,
+            candidate pictures.
+          \item Uses: drafting and revising plan.md, deeper discussion, review. \texttt{briefing.md} packs the same
+            for an interactive Claude Code session.
+        \end{itemize}
+      \end{block}
+    \column{0.32\textwidth}
+      \begin{block}{Deterministic code}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Measures: frames, candidates, base $\Delta f$ at the reference gap, $\Delta f$ steps, hazards.
+          \item Decides: plan tests, next survey frame (frontier, short travel, away from hazards and dips), zoom
+            frames, dip sites, scan geometry.
+          \item Enforces: hard limits (bias, current, speed, dip depth, pulse), control levels, Arm, operator
+            approval.
+          \item Records: every plan, step, wait and its reason.
+        \end{itemize}
+      \end{block}
+  \end{columns}
+  \vspace{3pt}
+  \begin{block}{Shared rules for both models}
+    \tiny
+    Use only the data given --- never invent measurements or positions. You cannot act: only the executor runs
+    steps, after the operator's confirmation. Lasting SPM facts from the operator end as \texttt{KNOWLEDGE: \dots}
+    for review.
+  \end{block}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item Why two models: the local one is private and always there, but small; the large one reasons much
+        better and sees images, but only with the operator's consent.
+      \item The same knowledge files feed both; only the amount differs (key points vs.\ full text).
+      \item Important design choice: numbers come from code, not from a model. A model may say ``zoom on P75'';
+        the frame size, pixel size, speed and the limits are computed and checked by code.
+      \item The run-time decisions are mostly rule-based (baseline). The local model's choice is validated and
+        overruled by the plan if they differ.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}{From the goal text to the plan the local agent follows}
+  \centering
+  \begin{tikzpicture}[
+      font=\tiny,
+      stp/.style={draw=gxsmblue,fill=gxsmhighlightbody,rounded corners=2pt,align=left,inner sep=3pt,
+                  text width=4.15cm,minimum height=2.05cm},
+      num/.style={circle,fill=gxsmblue,text=white,font=\scriptsize\bfseries,inner sep=1.2pt},
+      ar/.style={-{Stealth[length=4pt]},very thick,gxsmblue}]
+    \node[stp] (s1) at (0,1.2) {\textbf{Operator writes the goal} (GUI $\rightarrow$ goal.md)\\
+      What to find out, what is known, what counts as success.
+      Front matter: sample, \emph{substrate}, \emph{knowledge} files, hypotheses H1 / H0, \emph{signatures}
+      (observable, expected under each hypothesis, stage), success, constraints.
+      refs/: model image, structure files.};
+    \node[stp] (s2) at (4.75,1.2) {\textbf{Discussion} (discussions/NNN.md)\\
+      Operator $\leftrightarrow$ local or large model: sharpen the signatures, choose the method, learn the
+      operator's way of working. Answers may end with \texttt{KNOWLEDGE:} lines $\rightarrow$ proposed.md.};
+    \node[stp] (s3) at (9.5,1.2) {\textbf{Draft the plan} (draft\_plan)\\
+      Prompt = plan format + goal context (full knowledge for the large model) + the current plan.
+      Output: a complete plan.md. Alternative: Claude Code reads briefing.md and writes plan.md.};
+    \node[stp] (s4) at (9.5,-1.2) {\textbf{Check} (check\_plan\_text)\\
+      YAML present; actions in \{survey, zoom, ask\_operator, get\_co\_tip, hrafm, tip\_tune, tip\_check\};
+      known picks and conditions; observer / scorer exist; links valid.
+      Tests the code cannot measure become \emph{operator checkpoints}.};
+    \node[stp] (s5) at (4.75,-1.2) {\textbf{Operator edits and saves}\\
+      Not runnable $\rightarrow$ not saved. The old plan goes to history/, the playbook restarts at the top
+      (passed steps pass again at once), the ledger notes ``plan saved''.};
+    \node[stp,fill=gxsmlime!20,draw=gxsmlime!60!black] (s6) at (0,-1.2) {\textbf{Local agent runs it}\\
+      After every scan: playbook state $\rightarrow$ action $\rightarrow$ executor steps $\rightarrow$ operator
+      gates. Verdicts, new evidence or a new site move it on; the plan is revised in the discussion when needed.};
+    \foreach \i/\n in {s1/1,s2/2,s3/3,s4/4,s5/5,s6/6} \node[num] at (\i.north west) {\n};
+    \draw[ar] (s1) -- (s2);
+    \draw[ar] (s2) -- (s3);
+    \draw[ar] (s3) -- (s4);
+    \draw[ar] (s4) -- (s5);
+    \draw[ar] (s5) -- (s6);
+    \draw[ar,dashed,gxsmlime!60!black] (s6.north) -- node[left,font=\tiny,text=black!70] {revise} (s1.south);
+  \end{tikzpicture}
+  \note{\footnotesize
+    \textbf{Talk track, about 3 min}
+    \begin{enumerate}
+      \item The operator starts with free text: what to find out and what would count as success. The machine-readable
+        front matter names the substrate (it selects procedure sections), the sample knowledge files, the
+        hypotheses and the measurable signatures that separate them.
+      \item The discussion turns that into a method; models ask questions and the operator explains the way of working.
+      \item The planner model drafts plan.md from a fixed format. The draft is never saved automatically.
+      \item The code checks that it can run every line; anything it cannot measure becomes a checkpoint where the
+        operator records a verdict.
+      \item After saving, the local agent follows the plan step by step; the plan is revised in the same way when
+        the data or the operator's view change.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[fragile,t]{plan.md: the contract between planner and local agent}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.55\textwidth}
+\begin{semiverbatim}\fontsize{5.2}{5.9}\selectfont
+---
+version: 2   # author: large model, from the goal discussion
+verdicts: [feature_seen, not_seen, unclear, baseline_ok]
+verdicts_positive: [feature_seen]
+interrupts:                     # checked before every step
+  - id: I0_tip_changed
+    when: \{tip_changed: \{jump_Hz: 1.0\}\}
+    do: tip_check
+  - id: I1_co_afm
+    when: \{co_tip: true\}
+    do: hrafm
+    pick: best_relevant_for_afm
+  - id: I2_tip_tune
+    when: \{tip_degraded: \{dF_worse_than_Hz: -4.5, dF_drop_Hz: 1.0\}\}
+    do: tip_tune
+steps:                          # in order; pass = ALL tests pass
+  - \{id: B1_map,   do: survey, params: \{range_A: 900\},
+     pass: \{map_frames_min: 3\}\}
+  - \{id: S1_scout, do: survey, pass: \{touching_candidates_min: 1\}\}
+  - \{id: S2_zoom,  do: zoom, pick: best_unzoomed_touching,
+     pass: \{best_pixel_max_A: 0.75\}\}
+  - \{id: S3_look,  do: ask_operator, question: "\{candidate\}: feature?",
+     pass: \{verdict_any: [feature_seen]\}, fail_next: S1_scout\}
+  - \{id: S4_co,    do: get_co_tip, pass: \{co_tip: true\}\}
+  - \{id: S5_afm,   do: hrafm, pick: best_supported,
+     pass: \{verdict_count_min: \{feature_seen: 2\}\}\}
+---
+Notes: the reasoning behind each step.
+\end{semiverbatim}
+    \column{0.43\textwidth}
+      \scriptsize
+      \begin{itemize}
+        \setlength{\itemsep}{3pt}
+        \item \textbf{Interrupts first}, in order: a tip change $\rightarrow$ tip check on clean terrace; a CO tip
+          $\rightarrow$ use it at once for AFM; a degraded tip $\rightarrow$ tune. The interrupted step resumes.
+        \item \textbf{Steps} run in order; a step passes when \emph{all} its tests pass. The code measures the
+          tests: map frames, explored fraction, pixel size, candidate counts, verdicts, CO tip.
+        \item \textbf{Picks} choose the target from the evidence ranking (scorer); operator wishes
+          (``P75 afm'') come first.
+        \item \textbf{ask\_operator} is a checkpoint in the GUI: verdict + comment; \texttt{fail\_next} sends the
+          plan back to scouting.
+        \item \textbf{Params} are hints; frame, pixel and speed are computed by the scan policy.
+        \item Free Markdown below the YAML explains the reasoning --- for the next revision.
+      \end{itemize}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    This is a shortened, generic version of a real plan. The YAML part is executed; the notes are for people and
+    models. Point out the interrupts: the tip rules are not hard-coded but written in the plan, with the operator's
+    thresholds (base $\Delta f$ worse than $-4.5$\,Hz; $-4$ to $-4.5$\,Hz is judged from the image). Point out the
+    checkpoint S3: the code cannot judge the science, the operator records a verdict, and the plan moves on or goes
+    back to scouting.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}{One cycle of the local agent}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.62\textwidth}
+      \tiny
+      \begin{enumerate}
+        \setlength{\itemsep}{2pt}
+        \item \textbf{Update} (30\,s after the scan ends; files younger than 20\,s are left for later):
+          observers on new scans $\rightarrow$ map frames, candidates (merged by position), tip state (base
+          $\Delta f$ at 100\,mV / 10\,pA, $\Delta f$ step within a scan, jump between scans), old dips, hazards.
+          Only the current coarse site counts.
+        \item \textbf{Assess}: rank candidates with evidence (goal scorer).
+        \item \textbf{Plan state}: interrupts, then operator targets (``\#3 zoom''), then the current step and its
+          tests $\rightarrow$ \emph{one} action, with its reason (e.g.\ ``base $\Delta f$ $-4.7$\,Hz in scan 574 is
+          worse than $-4.5$\,Hz'').
+        \item \textbf{Deliberation}: rules (baseline) or the local model choose among the offered moves; logged to
+          ledger and notebook.
+        \item \textbf{Executor plan}: concrete steps --- stop, offset, frame from the scan policy, start; for a tip
+          tune: a dip site on clean Au ($\geq$150\,\AA{} from molecules, $\geq$300\,\AA{} from candidates,
+          $\geq$50\,\AA{} from earlier dips), 5\,\AA{} first, then deeper.
+        \item \textbf{Gates}: control level, Arm, auto-confirm; dips $>$7\,\AA{} and level-2 steps always wait for a
+          click; coarse XY only with a hard switch. Every wait is logged with its reason.
+        \item \textbf{Watch} during the scan: current spikes, Z jumps and limits, $\Delta f$ steps, frozen PLL;
+          constant-height AFM: Z lift (current level reached), current, $\Delta f$ drift and steps. Objects get
+          numbers \#1, \#2, \dots\ for steering.
+      \end{enumerate}
+    \column{0.36\textwidth}
+      \centering
+      \begin{tikzpicture}[st/.style={circle,draw=gxsmblue,fill=gxsmblue,text=white,minimum size=0.95cm,
+            font=\tiny\bfseries,align=center,inner sep=0pt},
+          ar/.style={-{Stealth[length=4pt]},thick,gxsmblue}]
+        \node[st] (u) at (90:1.35)  {update};
+        \node[st] (p) at (18:1.35)  {plan\\state};
+        \node[st] (e) at (-54:1.35) {executor};
+        \node[st] (g) at (-126:1.35) {gates};
+        \node[st] (w) at (162:1.35) {scan +\\watch};
+        \draw[ar] (u) to[bend left=20] (p);
+        \draw[ar] (p) to[bend left=20] (e);
+        \draw[ar] (e) to[bend left=20] (g);
+        \draw[ar] (g) to[bend left=20] (w);
+        \draw[ar] (w) to[bend left=20] (u);
+        \node[font=\tiny,align=center,text=gxsmblue] at (0,0) {ledger\\records\\all};
+      \end{tikzpicture}
+      \par\vspace{6pt}
+      \begin{block}{Operator, any time}
+        \tiny
+        \textbf{PAUSE} (agent runs nothing; the watch goes on) $\cdot$ \textbf{Steer}: ``\#3 zoom'', ``\#2 avoid'',
+        ``P75 afm'', ``co on'', ``new site'', or plain advice $\cdot$ \textbf{Answer} the plan's question $\cdot$
+        \textbf{Edit} any .md
+      \end{block}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item The cycle is driven by scans: when a scan is finished and its files are complete, the map and the tip
+        state are updated.
+      \item Lesson learned: deciding 10\,s after a scan used stale data (the files were not complete), and the agent
+        zoomed twice on the same target --- hence the 20\,s file guard and 30\,s wait.
+      \item The plan decides what to do; the executor decides how; the gates decide whether it may run without a
+        click.
+      \item Every plan, step result and wait is recorded with its reason, so a stop is always explainable.
+      \item The operator can pause, take over, point at numbered objects, or tell the agent a coarse move was done
+        (``new site'': the map memory of the old site no longer counts; the tip state is kept).
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Exploring and navigation: where to scan next}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.40\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.52,font=\tiny]
+        % coverage grid: cells of half a survey frame within the piezo reach
+        \foreach \i in {0,...,6} \foreach \j in {0,...,6} \draw[black!25] (\i,\j) rectangle ++(1,1);
+        \foreach \c in {(2,3),(3,3),(3,2),(2,2),(4,3),(4,4),(3,4)} \fill[gxsmblue!35] \c rectangle ++(1,1);
+        \foreach \c in {(1,1),(1,2),(1,3),(1,4),(2,1),(2,4),(2,5),(3,1),(3,5),(4,1),(4,2),(4,5),(5,2),(5,3),(5,4),(5,5),(3,5),(1,5)}
+          \draw[gxsmlime!60!black,thick] \c rectangle ++(1,1);
+        \draw[orange!80!black,very thick,dashed] (4.5,4.5) rectangle ++(2,2);    % next survey frame
+        \node[orange!80!black,font=\tiny\bfseries] at (5.5,6.8) {next frame};
+        \node[star,star points=5,fill=gxsmcyan,inner sep=1.3pt] at (4.6,4.3) {};
+        \node[star,star points=5,fill=gxsmcyan,inner sep=1.3pt] at (4.2,3.7) {};
+        \node[red!80!black,font=\scriptsize\bfseries] at (1.5,2.5) {$\times$};
+        \node[red!80!black,font=\scriptsize\bfseries] at (5.4,2.4) {$\times$};
+        \fill[yellow!80!black] (2.3,1.5) circle (0.13);
+        \fill[black] (3.5,3.5) circle (0.12) node[below right=-1pt,font=\tiny] {now};
+        \draw[black!60,thick] (0,0) rectangle (7,7);
+        \node[font=\tiny,align=center] at (3.5,-0.55) {piezo reach $\pm$2500\,\AA{} --- cell = half a survey frame};
+      \end{tikzpicture}
+      \par\vspace{1pt}
+      {\tiny
+        \colorbox{gxsmblue!35}{\strut explored} \fcolorbox{gxsmlime!60!black}{white}{\strut frontier}
+        \textcolor{gxsmcyan}{$\bigstar$} finds \textcolor{red!80!black}{$\times$} hazard
+        \textcolor{yellow!80!black}{$\bullet$} dip site\par}
+    \column{0.58\textwidth}
+      \tiny
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item \textbf{Coverage grid:} a cell is \emph{explored} when a survey-quality frame (pixel
+          $\leq$ 1.4$\times$ the survey pixel) covers its centre. Zooms do not explore --- they look at something
+          already found.
+        \item \textbf{Frontier:} unexplored, reachable cells next to explored ones. A new site starts with one map at
+          offset 0,0.
+        \item \textbf{Score of a frontier cell} (deterministic, every term logged):\\[1pt]
+          \hspace*{4pt}$+0.6\,\ln(1+\text{finds within }1.5\text{ frames})$ \quad (features cluster)\\
+          \hspace*{4pt}$-0.35$ per 1000\,\AA{} travel \quad (big offset jumps $\rightarrow$ creep, drift)\\
+          \hspace*{4pt}$-0.25$ per known hazard in the frame (max $-0.75$) \quad $-0.2$ per old dip site\\
+          \hspace*{4pt}$+0.15\times$ distance from everything seen (break out of a corner)\\
+          Cells within 300\,\AA{} of a damaged object of interest are excluded.
+        \item \textbf{Zoom stack:} a zoom is a child of its overview; afterwards the agent returns to survey scale.
+          A target always cut by a frame edge gets a \emph{context frame} (2$\times$ its length) first; then the
+          zoom frame = length + 25\,\% margin per side at 0.7\,\AA/px.
+        \item \textbf{Area used up or messy} (no frontier cell, or best score $< -0.6$): the agent proposes a
+          \emph{coarse move} to pristine ground --- never automatic. The operator then marks ``new site''.
+        \item \textbf{Scan policy} turns range and pixel into points and speed (operator rules), within the hard
+          limits.
+      \end{itemize}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item The agent explores like a careful operator: it extends the mapped area at the edge (the frontier),
+        prefers places near earlier finds, keeps offset jumps short and stays away from known traps.
+      \item Every term of the score is written into the reason, so the operator can see why this frame was chosen.
+      \item Zooms are temporary: after looking closely, the agent goes back to survey scale.
+      \item When the reachable area is used up or full of debris, only the operator does the coarse move.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Finding, labelling and ranking features of interest}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.49\textwidth}
+      \begin{block}{1. Detect and label (every scan, also live)}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Only the freshly scanned part (SLS window, rows done); line-flattened, $\leq$400\,px; objects =
+            connected regions higher than 0.8\,\AA{} (herringbone stays below).
+          \item Labels by height and shape:
+            \textbf{hazard} $\geq$3.5\,\AA{} (also the tall part of a larger object) --- navigate around, never a
+            target; \textbf{dip mound} ($<$40\,\AA{} from a dip site); \textbf{dot} $<$150\,\AA$^2$ (CO? adatom?);
+            \textbf{chain} (elongation $>$2.5, width $<$50\,\AA); \textbf{island} $>$5000\,\AA$^2$;
+            else \textbf{molecule cluster}.
+          \item Step edges: height jump $>$1.2\,\AA{} over $\pm$4\,\AA. Clean sites: $\sim$40\,\AA{} grid points
+            on flat terrace, $\geq$150\,\AA{} from hazards, $\geq$50\,\AA{} from a step.
+          \item Live view numbers objects \#1, \#2, \dots\ (stable within a scan) for the operator's commands.
+        \end{itemize}
+      \end{block}
+    \column{0.49\textwidth}
+      \begin{block}{2. Candidates and evidence (goal-specific)}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item The goal's \emph{observer} measures what the goal needs (e.g.\ for a GNR goal: width,
+            length, neighbours). Sightings within 35\,\AA{} merge into one candidate \textbf{P\#}; its position is the
+            mean of the sightings.
+          \item The goal's \emph{scorer} lists weighted evidence (``seen in 2 scans: +0.5'',
+            ``measurement reproducible: +0.3'', operator verdict positive $+2$ / negative $-3$) $\rightarrow$ a score
+            and a \textbf{status label} (e.g.\ unclear, promising, STM-supported, rejected).
+        \end{itemize}
+      \end{block}
+      \begin{block}{3. Rank and pick}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Rank = score $-$ 0.1 per 1000\,\AA{} from the current frame; current site first.
+          \item Picks skip rejected, damaged and \emph{absent} candidates (a fine zoom on the spot found nothing);
+            operator wishes (``P75 afm'', ``\#3 zoom'') go first.
+        \end{itemize}
+      \end{block}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item Two layers: a generic feature map that works on any sample (heights, shapes, steps, clean ground), and a
+        goal-specific observer and scorer that know what the science needs.
+      \item Hazards are the most important label: tall objects are traps for the tip and are kept out of frames
+        and dip sites.
+      \item Evidence is explicit and readable; the operator's verdicts weigh most. Labels are the operator's
+        vocabulary from the plan.
+      \item Example of learning from a mistake: the agent zoomed twice on ``ghost'' candidates of an earlier site;
+        now an empty fine zoom marks a candidate as absent.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Tip actions: choosing the site --- and remembering it}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.40\textwidth}
+      \centering
+      \begin{tikzpicture}[scale=0.55,font=\tiny]
+        \fill[black!6] (0,0) rectangle (7,6);
+        \draw[black!50] (0,0) rectangle (7,6);
+        \draw[black!60,very thick] (0,4.3) .. controls (2.5,4.0) and (4.5,4.9) .. (7,4.5);   % step edge
+        \node[font=\tiny,text=black!70] at (1.0,4.65) {step};
+        \fill[gxsmcyan!60] (1.0,1.0) rectangle (2.6,1.5);                                     % molecules
+        \fill[gxsmcyan!60] (1.6,2.2) rectangle (2.3,3.1);
+        \node[star,star points=5,fill=orange!80!black,inner sep=1.6pt] (P) at (5.6,1.2) {};   % candidate
+        \node[font=\tiny,text=orange!80!black,right] at (5.75,1.2) {P\#};
+        \fill[red!70!black] (2.9,4.2) circle (0.18);                                          % hazard
+        \fill[yellow!80!black] (4.4,3.6) circle (0.12);                                       % earlier dip
+        \draw[gxsmcyan!60!black,dashed] (1.8,1.8) circle (1.5);
+        \draw[orange!80!black,dashed] (P) circle (2.0);
+        \draw[yellow!70!black,dashed] (4.4,3.6) circle (0.5);
+        \node[draw=gxsmblue,fill=gxsmlime,circle,inner sep=1.8pt] (D) at (3.9,3.0) {};
+        \node[font=\tiny\bfseries,text=gxsmblue,below=1pt] at (D.south) {dip site};
+      \end{tikzpicture}
+      \par\vspace{2pt}
+      {\tiny dashed: keep-out distances (sketch) --- molecules 150\,\AA, candidates 300\,\AA, earlier dips 50\,\AA\par}
+    \column{0.58\textwidth}
+      \tiny
+      \textbf{Where} (code, deterministic)
+      \begin{itemize}
+        \setlength{\itemsep}{1pt}
+        \item Clean sites from the newest scan of the current site, plus recent overviews ($\geq$600\,\AA) there.
+        \item Keep-out: $\geq$150\,\AA{} from molecules, $\geq$300\,\AA{} from candidates (debris must never bury
+          them), $\geq$50\,\AA{} from earlier dips, $\geq$80\,\AA{} from steps, $\geq$60\,\AA{} inside the frame.
+        \item Flattest site first, then the shortest tip move. No site $\rightarrow$ the reasons per rule, and the
+          operator chooses by hand.
+      \end{itemize}
+      \textbf{How deep}
+      \begin{itemize}
+        \setlength{\itemsep}{1pt}
+        \item 5\,\AA{} at 0\,V; +2\,\AA{} per dip of this episode that did not help; $\leq$7\,\AA{} may run without a
+          click, deeper ones need the operator, max 20\,\AA. Bias pulses $\leq\pm$4\,V (auto $\leq\pm$2\,V).
+        \item Re-measure: a 250\,\AA{} frame on the site at the reference gap; recovered when base $\Delta f$ is back
+          (target or better than $-4$\,Hz), else the next dip.
+      \end{itemize}
+      \textbf{Remembered}
+      \begin{itemize}
+        \setlength{\itemsep}{1pt}
+        \item Every dip position comes from the GVP data (last 48\,h): future dip sites keep 50\,\AA{} away, survey
+          frames get a penalty, mounds in later scans are labelled \emph{dip mound}.
+        \item The ledger keeps site, depth, bias and the before/after $\Delta f$: the dataset for learning dip
+          outcomes.
+        \item A tip change between scans ($\geq$1\,Hz) $\rightarrow$ tip check on clean terrace $\geq$300\,\AA{} from
+          all candidates, before objects of interest are scanned again.
+      \end{itemize}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item Tip shaping damages the surface locally: a dip leaves an Au mound. So the site choice protects the
+        objects of interest and does not reuse the same spot.
+      \item The depth ladder follows the operator's practice: small steps first, deeper only if needed, deep ones
+        with a click.
+      \item Everything is remembered: the dips steer later navigation away, and their outcomes are the training data
+        for choosing depth and site later.
+      \item After any tip change, the agent first checks the tip far away from the targets --- a changed tip may drop
+        its load onto the next molecule it scans.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Memory: what the agent remembers, and for how long}
+  \tiny
+  \renewcommand{\arraystretch}{1.15}
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}p{2.6cm}p{5.6cm}p{5.6cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{Memory}} & \textcolor{white}{\textbf{Content}} &
+      \textcolor{white}{\textbf{Used for}} \\
+    Map frames & every processed scan: offset, range, pixel size, time & coverage grid, frontier, zoom stack, ``was
+      this zoomed?'' \\
+    \rowcolor{gxsmhighlightbody}Candidates P\# & sightings per scan (position, measurements, pixel), merged
+      $\leq$35\,\AA; zoom state (zoomed / absent / failed), damaged & evidence, ranking, picks, AFM targets \\
+    Hazards, dips, steps & tall objects; dip positions from the GVP data; step edges per scan & keep-out for frames,
+      dip sites, AFM spots \\
+    \rowcolor{gxsmhighlightbody}Tip & per newest scan: base $\Delta f$, $\Delta f$ step, jump to the previous
+      reference scan; operator flag (degraded / ok / tuning) & tip interrupts, recovery check \\
+    Sites & start time of each coarse site (``new site'', optional start scan) & only the current site counts for
+      navigation, targets, dip sites \\
+    \rowcolor{gxsmhighlightbody}Operator input & targets (``\#3 zoom''), AFM wishes, avoid marks, advice, verdicts
+      with comments & picks, plan checkpoints, discussion \\
+    Plan position & current step, tries per step, history of passed / failed steps & resume after restarts and
+      interrupts \\
+    \rowcolor{gxsmhighlightbody}Ledger & every deliberation, plan, step, wait, pause, verdict, tip flag --- with its
+      reason & history view, review, training data \\
+    Knowledge & instructions, memory.md, knowledge files & every model prompt (slide 11) \\
+  \end{tabular}
+  \par\vspace{5pt}
+  \scriptsize
+  \textbf{New site after a coarse move:} frames, candidates, hazards and targets of the old site stay in the record
+  but no longer count; the plan restarts at mapping; the tip state is kept. \textbf{Live scan memory:} object
+  numbers \#n and live hazards reset with each new scan.
+  \note{\footnotesize
+    \textbf{Talk track, about 1--2 min}
+    All memory is plain files in the goal folder (state.json, ledger.jsonl), so it survives restarts and can be
+    read by people and models. The site concept matters: after a coarse move the old coordinates are meaningless,
+    so navigation and targets start fresh --- but the tip is the same tip, so its state is kept. The ledger is the
+    long-term memory: it explains every decision and becomes training data.
+  }
+\end{frame}
+
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[fragile]{Operator know-how as executable \texttt{.md}: CO pickup}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.44\textwidth}
+      \scriptsize\textbf{knowledge/procedures/co\_tip.md} (section Au(111))
+\begin{semiverbatim}\tiny
+\textasciigrave\textasciigrave\textasciigrave{}co_pick
+bias_mV: 100
+current_pA: 10
+speed_A_s: 380
+range_A: 400
+pixel_A: 1.0
+scans_before_asking: 10
+\textasciigrave\textasciigrave\textasciigrave{}
+If no pickup: reconfigure the apex with
+a 5 A dip at 0 V every few scans, even
+with a good dF; 70-80 mV can help too.
+\textasciigrave\textasciigrave\textasciigrave{}co_pick_if_no_pickup
+# after 2 scans: bias 80 mV
+every 3 scans: tip_tune 5 A at 0 mV
+# every 4 scans: pulse 2 V
+after 8 scans: ask_operator
+\textasciigrave\textasciigrave\textasciigrave{}
+\end{semiverbatim}
+    \column{0.54\textwidth}
+      \scriptsize
+      \textbf{How the code uses it}
+      \begin{itemize}
+        \setlength{\itemsep}{2pt}
+        \item The goal's \texttt{substrate: Au111} selects the section; the general block is the fallback.
+        \item \textbf{Hard limits} --- a value outside is refused, never clamped:
+          $|$bias$|$ 20--400\,mV, current $\leq$ 50\,pA, speed 10--700\,\AA/s, dip $\leq$ 20\,\AA{}
+          (auto $\leq$ 7\,\AA), pulse $\leq\pm$4\,V (auto $\leq\pm$2\,V).
+        \item Pickup scans are counted on clean ground; rules fire in order (\texttt{ask\_operator} first):
+          scan 3 $\rightarrow$ 5\,\AA{} dip at 0\,V on clean Au, then the next pickup scan; scan 8 $\rightarrow$ ask.
+        \item The operator confirms the CO (halo around CO spots) with ``co on''; then the plan's CO interrupt
+          sends the tip to the AFM targets.
+      \end{itemize}
+      \textbf{Same idea for the tip:} the operator's loose judgement (good above $-4$\,Hz, $-4$ to $-4.5$\,Hz
+      judged from the image) became thresholds in the plan --- and the agent states the number behind every tip
+      decision.
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    \begin{enumerate}
+      \item The operator writes procedures as text plus small blocks. The models read the text; the code reads the
+        blocks.
+      \item Changing the strategy means editing the .md file --- no code change: e.g.\ remove the \# to add bias
+        pulses.
+      \item Safety does not depend on the text: the hard limits are in code, and anything outside is refused with a
+        message instead of silently clipped.
+      \item The judgement ``is it a CO tip?'' stays with the operator for now; detecting the halo automatically is a
+        next step.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}{Status and next steps}
+  \scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.32\textwidth}
+      \begin{block}{Working (Dec 2026)}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Goal $\rightarrow$ discussion $\rightarrow$ plan $\rightarrow$ supervised runs on Au(111),
+            including unattended night surveys and zooms.
+          \item Tip tune by plan: dip sites chosen on clean Au, small dips approved automatically.
+          \item Checkpoints with verdicts; pause and steering by object numbers; new-site memory after coarse moves.
+          \item CO pickup driven by co\_tip.md; constant-height AFM watch on Z, current and $\Delta f$.
+          \item History view: what the agent did, why, and why it waits.
+        \end{itemize}
+      \end{block}
+    \column{0.32\textwidth}
+      \begin{block}{Lessons learned}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Act on complete data only: decisions on half-written files repeated zooms.
+          \item Record every reason: a stop without a visible cause costs operator time.
+          \item Tip quality is a judgement from indirect hints (image, $\Delta f$): soft thresholds with a marginal
+            band, the operator's flag wins.
+          \item A coarse move changes the map, not the tip.
+          \item Advanced AFM practice (patches around 3D parts of a molecule) goes into the knowledge files.
+        \end{itemize}
+      \end{block}
+    \column{0.32\textwidth}
+      \begin{block}{Next}
+        \tiny
+        \begin{itemize}
+          \setlength{\itemsep}{1pt}
+          \item Detect CO tips and streaky AFM rows from the images.
+          \item Use the experience dataset (dip outcomes) to choose dip depth and site.
+          \item More goal types: statistics, spectroscopy, mixtures.
+          \item Longer supervised night runs with clear stop conditions.
+          \item Tests and verification workflows for each new capability.
+        \end{itemize}
+      \end{block}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}
+    Summarise: the agent already runs the boring parts of a session under supervision. Each lesson came from a real
+    run and changed the code or the knowledge files the same day. The next steps are where a new contributor can
+    start: image-based detection, learning from the 300-session dataset, new goal types, and the tests that make
+    each step trustworthy.
+  }
+\end{frame}
 
 \end{document}

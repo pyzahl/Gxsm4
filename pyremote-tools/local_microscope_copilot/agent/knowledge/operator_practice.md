@@ -37,7 +37,8 @@ compact: true
   [UN|GET]CHECK-MainAutoSave and [UN|GET]CHECK-SCAN-REPEAT (GETCHECK returns 'TRUE'/'FALSE'). Also SLS (sub line
   scan) must be off: untick it, or set all SLS values SPMC-sls-xs/xn/ys/yn to 0 (same effect). (operator, 2026-12-08)
 - AFM (constant height): ~0.15 A/px for a quick view, 0.12-0.10 A/px for nice images.
-- Speed: rule of thumb 1-3 lines/s for this instrument; large scans up to ~700 A/s. AFM: quick start ~20 A/s, very
+- Speed by purpose: quick check / overview 2-3 lines/s; a good-quality scan ~1 line/s (slower for small scans
+  that matter); large scans up to ~700 A/s. (operator, 2026-12-08) AFM: quick start ~20 A/s, very
   nice 15 A/s or less.
 
 - AFM target choice (operator, 2026-12-08): small bright specks on molecules / at edges are often non-planar (3D)
@@ -58,6 +59,18 @@ compact: true
 3. The small tunnel current at 1 mV is the proximity gauge: good tip -> repulsive (bond) contrast at about
    10-30 pA; blunt tip may need 100 pA or more (the 0.1 nA protection limit sits right there).
 4. Contrast but blurry -> slow second pass (about 15 A/s). Only dark/black -> go closer in small steps.
+5. Watch in constant height (default channels CH0 Z/Topo, CH1 Current, CH2 dFrequency; operator, 2026-12-09):
+   Z is the constant set height, EXCEPT where the current level (0.1 nA) is exceeded -- then Z goes above the set
+   height to avoid a crash. Z lifts = the tip is at the limit there (streaky dF lines over that molecule). dF is the
+   image; its background drifting more negative = tip creeping closer, so the current over molecules rises.
+   Often done in SLS mode (sub-window inside an STM frame, for context around it).
+6. Patching around strongly interacting parts (advanced, operator, 2026-12-09, scan 584): a non-planar (3D,
+   not cyclized) part of a molecule sticks up and interacts strongly with the CO -- in dF it shows as streaky,
+   smeared rows and black/white blobs, the current level gets hit, and the CO is at risk. The flat, cyclized part
+   next to it gives clean ring (honeycomb) contrast at the same height. So the operator images the molecule in
+   several small SLS patches placed AROUND the 3D part (patchwork), each at a height that suits its area, instead
+   of one frame over everything. For planning: keep AFM frames off a protruding part, or scan it farther away
+   (higher Z) in its own patch; streaky rows in one patch = move the patch or retract, not "bad tip".
 
 ## CO
 - CO pickup often happens by itself: good tip, clean surface, less-coordinated CO after a fresh dose, scanning at

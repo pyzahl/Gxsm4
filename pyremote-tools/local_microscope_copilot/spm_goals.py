@@ -366,7 +366,7 @@ def build_prompt(name, assessment, opts, tip=None, extra=None):
         "Deterministic code has measured the scans and listed the possible next moves. Your job: weigh the evidence",
         "honestly (say when it is weak), choose ONE of the offered moves, and say what would change your mind.",
         "Do not invent measurements or positions; cite candidate ids and numbers from the data below.",
-        "", "## Background knowledge (key points)", knowledge_text("compact", samples=meta.get("knowledge"), max_chars=9000),
+        "", "## Background knowledge (key points)", knowledge_text("compact", samples=meta.get("knowledge"), max_chars=9000, substrate=meta.get("substrate")),
         "", "## Goal (operator-written)", body.strip(),
         "", "## Hypotheses", json.dumps(meta.get("hypotheses"), indent=1),
         "", "## Signatures", json.dumps(meta.get("signatures"), indent=1),
@@ -617,7 +617,8 @@ def _pick(how, A, st, pb):
     elif how == "single_reference":
         return _single_ref(st)
     elif how == "best_supported":
-        C = [c for c in C if c["id"] in sup or c["status"] == "STM-supported"]
+        want = [c for w in st.get("operator_afm") or [] for c in C if c["id"] == w]
+        C = want + [c for c in C if (c["id"] in sup or c["status"] == "STM-supported") and c not in want]
     return C[0] if C else None
 
 
@@ -644,6 +645,11 @@ def _best_relevant_for_afm(A, st):
     L = ledger(st["goal"])
     neg = _verdict_sets(st["goal"])[1]
     rej = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in neg}
+    want = st.get("operator_afm") or []                 # the operator asked for AFM on these: first, in order
+    for cid in want:
+        c = next((c for c in A["candidates"] if c["id"] == cid), None)
+        if c and not _afm_done_since_co(L, cid) and not (st["candidates"].get(cid) or {}).get("damaged"):
+            return c
     C = [c for c in A["candidates"] if c["status"] in TOUCHING and c["id"] not in rej and c.get("this_site", True)
          and not _afm_done_since_co(L, c["id"])]
     if C:
@@ -653,42 +659,66 @@ def _best_relevant_for_afm(A, st):
     return None
 
 
+_WHY = {}          # reason of the last _when() evaluation per condition (shown with the interrupt, logged)
+
+
+def _tip_degraded(v, st, t):
+    """tip judgement from the indirect hints (base dF at the reference gap, its drift within a scan, stability).
+    Rule of thumb (operator): base dF better than -4 Hz is a good metal apex; -4 .. -4.5 Hz is marginal -- case by
+    case from the image (clear edges, no shadows), not a reason to tune by itself; worse than dF_worse_than_Hz ->
+    tune. A dF drop within a scan only counts when it ends below the marginal line.
+    Returns (True/False/None, reason with the numbers)."""
+    op = st.get("tip_operator") or {}
+    marg = float(v.get("dF_marginal_Hz", -4.0))
+    nm = t.get("name") or "?"
+    if op.get("state") == "tuning":                  # after an agent dip: judged by the next reference-gap scan
+        t_dip = op.get("t_dip") or op.get("t") or 0
+        t_scan = max(float(t.get(x) or 0) for x in ("t_end", "t_start", "mtime"))   # t_end may be missing/invalid
+        done = t.get("at_ref_gap") and t_scan > t_dip and t.get("base_dF_last_Hz") is not None
+        if not done:
+            return True, "tip tune in progress: waiting for a scan at the reference gap after the dip"
+        tgt = op.get("target_dF_Hz")
+        tol = float(v.get("target_tol_Hz", 0.3))
+        d = t["base_dF_last_Hz"]
+        if tgt is not None and d < tgt - tol and d < marg:
+            return True, f"after the dip: base dF {d} Hz in {nm}, not back to {tgt} Hz and worse than {marg} Hz"
+        st.pop("tip_operator", None)                 # recovered: measurements decide again
+        save_state(st["goal"], st)
+        ledger_add(st["goal"], {"kind": "tip_flag", "state": "auto",
+                                "note": f"recovered: base dF {d} Hz in {nm} (target {tgt}, good above {marg})"})
+        return False, f"recovered: base dF {d} Hz in {nm}"
+    if op.get("state") in ("degraded", "ok"):        # the operator's judgement wins until it is cleared
+        return op["state"] == "degraded", f"operator set the tip to '{op['state']}'" + \
+            (f" ({op.get('note')})" if op.get("note") else "")
+    if t.get("mode") == "CH-AFM":
+        return None, "constant-height AFM scan: no tip judgement"
+    if not t.get("at_ref_gap"):
+        return False, f"{nm} not at the reference gap: no tip judgement"
+    d = t.get("base_dF_last_Hz")
+    worse = float(v.get("dF_worse_than_Hz", -4.5))
+    if t.get("unstable"):
+        return True, f"unstable tip in {nm} (base dF {d} Hz)"
+    if d is not None and d < worse:
+        return True, f"base dF {d} Hz in {nm} is worse than {worse} Hz"
+    step = t.get("dF_step_Hz")
+    if step is not None and step <= -float(v.get("dF_drop_Hz", 99)) and d is not None and d < marg:
+        return True, f"dF dropped {step} Hz within {nm} to {d} Hz (below {marg} Hz)"
+    # the review's double-tip flag reacts to image asymmetry -- asymmetric molecules trigger it; only with use_flags
+    if t.get("double_tip") and v.get("use_double_tip_flag"):
+        return True, f"double-tip flag in {nm}"
+    if d is not None and d < marg:
+        return False, f"marginal: base dF {d} Hz in {nm} (between {worse} and {marg} Hz) -- judge by the image"
+    return False, f"ok: base dF {d} Hz in {nm}" + (f", dF step {step} Hz in the scan" if step else "")
+
+
 def _when(cond, A, st, tip):
     """interrupt conditions; None = cannot tell"""
     k, v = next(iter(cond.items()))
     t = st.get("tip") or {}
     if k == "tip_degraded":
-        op = st.get("tip_operator") or {}
-        if op.get("state") == "tuning":                  # after an agent dip: judged by the next reference-gap scan
-            t_dip = op.get("t_dip") or op.get("t") or 0
-            t_scan = max(float(t.get(k) or 0) for k in ("t_end", "t_start", "mtime"))   # t_end may be missing/invalid
-            done = t.get("at_ref_gap") and t_scan > t_dip and \
-                t.get("base_dF_last_Hz") is not None
-            if not done:
-                return True                              # still degraded until it is measured
-            tgt = op.get("target_dF_Hz")
-            tol = float(v.get("target_tol_Hz", 0.3))
-            if tgt is not None and t["base_dF_last_Hz"] < tgt - tol:
-                return True                              # not back yet -> the next (deeper) dip
-            st.pop("tip_operator", None)                 # recovered: measurements decide again
-            save_state(st["goal"], st)
-            ledger_add(st["goal"], {"kind": "tip_flag", "state": "auto",
-                                    "note": f"recovered: base dF {t['base_dF_last_Hz']} Hz in {t.get('name')} "
-                                            f"(target {tgt})"})
-            return False
-        if op.get("state") in ("degraded", "ok"):        # the operator's judgement wins until it is cleared
-            return op["state"] == "degraded"
-        if t.get("mode") == "CH-AFM":
-            return None
-        if t.get("at_ref_gap") and t.get("dF_step_Hz") is not None and \
-                t["dF_step_Hz"] <= -float(v.get("dF_drop_Hz", 99)):
-            return True                                  # tip got blunter within the newest scan
-        # the review's double-tip flag reacts to image asymmetry -- asymmetric molecules trigger it; only with use_flags
-        bad = bool(t.get("unstable")) or (bool(t.get("double_tip")) and bool(v.get("use_double_tip_flag")))
-        d = t.get("base_dF_last_Hz") if t.get("at_ref_gap") else None
-        if d is not None and d < float(v.get("dF_worse_than_Hz", -5)):
-            bad = True
-        return bad
+        r, why = _tip_degraded(v, st, t)
+        _WHY[k] = why
+        return r
     if k == "tip_changed":
         # the base dF jumped between two reference-gap scans (>= jump_Hz, either sign): the tip picked up or dropped
         # material. Until a tip check on clean terrace (far from all candidates) has run after it, do not scan objects
@@ -722,6 +752,11 @@ def choose_dip_site(name, folder, depth_A=None):
     sc, gvps = O.session_index(folder, since_t=since)
     if not sc:
         return {"error": "no scan in the last 48 h"}
+    import spm_navigation as N
+    t_site = N.site_start(load_state(name))
+    sc = [x for x in sc if x["mtime"] >= t_site]           # never a site from a scan of an earlier coarse site
+    if not sc:
+        return {"error": "no scan at this coarse site yet -- map first"}
     dips = O.dip_sites(gvps)
     fr_new = O.scan_frame(sc[-1]["key"], sc[-1]["chans"])
     same = [x for x in reversed(sc[-6:]) if O.scan_frame(x["key"], x["chans"])["offset_A"] == fr_new["offset_A"]
@@ -881,6 +916,25 @@ def _operator_target_frame(tg, st, params):
     return zf
 
 
+def request_afm(name, cid, note=""):
+    """the operator wants AFM on this candidate: the AFM steps (CO-tip interrupt, strong-evidence step) take it first"""
+    st = load_state(name)
+    if cid not in st["candidates"]:
+        return False
+    w = [x for x in st.get("operator_afm") or [] if x != cid]
+    st["operator_afm"] = [cid] + w
+    save_state(name, st)
+    ledger_add(name, {"kind": "operator_afm", "candidate": cid, "note": note})
+    return True
+
+
+def nearest_candidate(name, xy, max_A=40.0):
+    st = load_state(name)
+    best = min(((math.hypot(c["xy"][0] - xy[0], c["xy"][1] - xy[1]), cid) for cid, c in st["candidates"].items()
+                if c.get("xy")), default=None)
+    return best[1] if best and best[0] <= max_A else None
+
+
 def set_afm_spot(name, cid, xy, range_A=60.0, note="", avoid=()):
     """the AFM target inside a candidate (world A) + frame size; 'avoid' = tall objects that must stay outside the
     constant-height frame. The AFM prep plan uses it instead of the candidate centre."""
@@ -920,7 +974,11 @@ def set_tip_flag(name, state, note=""):
 
 
 def _interrupt(pbdef, A, st, tip):
+    import spm_navigation as N
+    site_mapped = bool(N._frames(st))            # any scan at the current coarse site yet?
     for it in pbdef.get("interrupts") or []:
+        if it.get("do") in ("tip_tune", "tip_check") and not site_mapped:
+            continue                             # new site: map first -- dip / check sites come from this site's scans
         if all(_when({k: v}, A, st, tip) for k, v in (it.get("when") or {}).items()):
             cand = _best_relevant_for_afm(A, st) if it.get("pick") == "best_relevant_for_afm" else None
             if it.get("pick") and cand is None:
@@ -1077,9 +1135,14 @@ def playbook_state(name, A=None, tip=None, advance=True):
     it, icand = _interrupt(pbdef, A, st, tip)
     if it:
         cur = steps.get(pb["step"]) or steps[order[0]]
+        why = "; ".join(_WHY.get(k, "") for k in (it.get("when") or {}) if _WHY.get(k))
+        act = _action(it, icand, st, A)
+        if why:
+            act["why"] = f"{act.get('why') or it.get('title')} -- {why}"
         res = {"step": dict(it, title=f"{it.get('title')} (interrupts {cur['id']})"), "candidate": icand,
+               "reason": why,
                "tests": [{"test": k, "value": True, "need": v, "ok": True} for k, v in (it.get("when") or {}).items()],
-               "status": "interrupt", "action": _action(it, icand, st, A), "trail": [f"interrupt {it['id']}"],
+               "status": "interrupt", "action": act, "trail": [f"interrupt {it['id']}" + (f": {why}" if why else "")],
                "resumes": cur["id"]}
         save_state(name, st)
         return res
@@ -1409,7 +1472,7 @@ verdicts_negative: [<verdicts that reject a candidate>]
 interrupts:            # checked before every step, in order; the interrupted step resumes afterwards
   - id: I1_...
     title: ...
-    when: {co_tip: true}                              # or {tip_degraded: {dF_worse_than_Hz: -5, dF_drop_Hz: 0.5}}
+    when: {co_tip: true}                              # or {tip_degraded: {dF_worse_than_Hz: -4.5, dF_drop_Hz: 1.0}}
                                                       # or {tip_changed: {jump_Hz: 1.0}}
     do: hrafm | tip_tune | tip_check | ask_operator | zoom | survey | get_co_tip
     pick: best_relevant_for_afm                       # optional target choice
@@ -1455,7 +1518,88 @@ def _key_points(body):
     return part.split("\n## ", 1)[0].strip()
 
 
-def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True):
+def co_pick_params(name):
+    """CO pick settings for this goal: the ```co_pick block of procedures/co_tip.md -- the general one, overridden by
+    the one in the goal's '## Substrate:' section. Returns (params, source text)."""
+    import spm_scan_policy as SP
+    p = os.path.join(KNOWLEDGE_DIR, "procedures", "co_tip.md")
+    body = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+    meta = load_goal(name)[0] if name else {}
+    sub = meta.get("substrate")
+    sec = _substrate_section(body, sub) if sub else ""
+    general = body.split("\n## Substrate:")[0]
+    P, src = dict(SP.CO_PICK_DEFAULTS), ["code defaults"]
+    g = SP.parse_co_pick(general)
+    if g:
+        P.update(g)
+        src.append("co_tip.md (general)")
+    t = SP.parse_co_pick(sec)
+    if t:
+        P.update(t)
+        src.append(f"co_tip.md ({sub})")
+    return P, " + ".join(src)
+
+
+def co_pick_rules(name):
+    """escalation rules: the ```co_pick_if_no_pickup block of the goal's substrate section, else the general one"""
+    import spm_scan_policy as SP
+    p = os.path.join(KNOWLEDGE_DIR, "procedures", "co_tip.md")
+    body = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
+    sub = (load_goal(name)[0] if name else {}).get("substrate")
+    sec = _substrate_section(body, sub) if sub else ""
+    rules, bad = SP.parse_co_rules(sec)
+    src = f"co_tip.md ({sub})"
+    if not rules and not bad:
+        rules, bad = SP.parse_co_rules(body.split("\n## Substrate:")[0])
+        src = "co_tip.md (general)"
+    return rules, bad, src
+
+
+def co_pick_count(name, reset=False):
+    """CO pick scans since the last 'CO tip on' / reset"""
+    st = load_state(name)
+    cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
+    if reset:
+        cp.clear()
+        cp.update(n=0, t0=time.time())
+        save_state(name, st)
+    return cp
+
+
+def co_pick_mark(name, key, gap=None):
+    """a rule fired (key 'i@n'); gap = persistent override {'bias_mV':..} / {'current_pA':..}"""
+    st = load_state(name)
+    cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
+    cp.setdefault("fired", []).append(key)
+    if gap:
+        cp.setdefault("gap", {}).update(gap)
+    save_state(name, st)
+
+
+def co_pick_scan_started(name):
+    st = load_state(name)
+    cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
+    cp["n"] = int(cp.get("n") or 0) + 1
+    cp["t_last"] = time.time()
+    save_state(name, st)
+    return cp["n"]
+
+
+def _substrate_key(s):
+    return "".join(ch for ch in str(s or "").lower() if ch.isalnum())          # 'Au(111)' -> 'au111'
+
+
+def _substrate_section(body, substrate):
+    """the '## Substrate: <name>' section matching the goal's substrate (empty if none)"""
+    want = _substrate_key(substrate)
+    for part in body.split("\n## ")[1:]:
+        head = part.split("\n", 1)[0]
+        if head.lower().startswith("substrate:") and want and _substrate_key(head.split(":", 1)[1]) == want:
+            return "## " + part.strip()
+    return ""
+
+
+def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True, substrate=None):
     """shared know-how for every model: instructions.md + memory.md (always, in full) + agent/knowledge/*.md.
     mode 'compact' (small local context): only the Key points of files marked compact: true, titles of the rest.
     mode 'full' (large model, briefing): every file in full. samples: knowledge/samples/<name> listed by the goal."""
@@ -1468,7 +1612,8 @@ def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True):
         p = os.path.join(agent, f)
         if os.path.exists(p):
             L += [f"### {title}", open(p).read().split("\n", 1)[-1].strip(), ""]
-    files = sorted(glob.glob(os.path.join(KNOWLEDGE_DIR, "*.md")))
+    files = sorted(glob.glob(os.path.join(KNOWLEDGE_DIR, "*.md"))) + \
+        sorted(glob.glob(os.path.join(KNOWLEDGE_DIR, "procedures", "*.md")))
     files = [p for p in files if os.path.basename(p) not in ("README.md", "proposed.md")]
     for sname in samples or []:
         p = os.path.join(KNOWLEDGE_DIR, "samples", sname.replace("samples/", "").removesuffix(".md") + ".md")
@@ -1483,7 +1628,8 @@ def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True):
         if mode == "full":
             L += [f"### {title} (knowledge/{rel})", body.strip(), ""]
         elif meta.get("compact"):
-            L += [f"### {title} (knowledge/{rel}, key points)", _key_points(body), ""]
+            sec = _substrate_section(body, substrate) if "## Substrate:" in body else ""
+            L += [f"### {title} (knowledge/{rel}, key points)", _key_points(body)] + ([sec] if sec else []) + [""]
         else:
             skipped.append(f"{title} (knowledge/{rel})")
     if skipped:
@@ -1504,7 +1650,9 @@ def knowledge_propose(text, source):
 
 
 def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"):
-    """everything a model needs about a goal, as text"""
+    """everything a model needs about a goal, as text. knowledge='compact' = the local model (small context):
+    goal, plan, candidates and notebook are cut shorter so the discussion keeps room."""
+    small = knowledge == "compact"
     _, body = load_goal(name)
     goal_txt = open(goal_path(name, "goal.md")).read()
     plan = open(goal_path(name, "plan.md")).read() if os.path.exists(goal_path(name, "plan.md")) else "(no plan yet)"
@@ -1513,30 +1661,39 @@ def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"
     st = load_state(name)
     cands = [{k: c.get(k) for k in ("id", "xy", "status", "score", "dist_A", "n_scans", "best_pixel_A")} |
              {"evidence": [f"{e['w']:+.1f} {e['what']}" for e in c["evidence"]][:4], "flags": c["flags"][:2]}
-             for c in A["candidates"][:6]]
+             for c in A["candidates"][:(4 if small else 6)]]
     nb = goal_path(name, "notebook.md")
     meta, _ = load_goal(name)
-    kn = knowledge_text(knowledge, samples=meta.get("knowledge")) if knowledge else ""
+    kn = knowledge_text(knowledge, samples=meta.get("knowledge"), substrate=meta.get("substrate")) if knowledge else ""
     return "\n".join([
         "## Background knowledge (shared by all agents; rules in instructions.md are binding)", kn or "none", "",
-        "## Goal (goal.md, written by the operator)", goal_txt.strip()[:6000],
-        "", "## Current plan (plan.md)", plan[:6000],
+        "## Goal (goal.md, written by the operator)", goal_txt.strip()[:(4000 if small else 6000)],
+        "", "## Current plan (plan.md)", plan[:(4000 if small else 6000)],
         "", "## Current plan step", playbook_md(res) if res else "none",
         "", "## Executor (what the GUI has planned / done; the ONLY source for 'what is happening')",
         json.dumps(st.get("executor"), indent=1) if st.get("executor") else "no executor plan yet",
         "tip state (operator / agent): " + json.dumps(st.get("tip_operator")),
         "", "## Measurements", f"scans processed: {len(st.get('processed') or {})}, map frames: "
                                f"{len(st.get('frames') or {})}, tip (newest scan): {json.dumps(st.get('tip'))}",
-        "candidates (best first):", json.dumps(cands, indent=1)[:3500],
+        "candidates (best first):", json.dumps(cands, indent=1)[:(1800 if small else 3500)],
         "", "## Reference material (operator attachments)",
         "\n".join(f"- {r['file']} [{r['kind']}]: {r.get('note') or ''} -- {r['summary'][:500]}" for r in refs(name)) or "none",
-        "", "## Notebook (latest)", open(nb).read()[-2500:] if os.path.exists(nb) else "none",
+        "", "## Notebook (latest)", open(nb).read()[-(800 if small else 2500):] if os.path.exists(nb) else "none",
         "", "## Discussions so far", discussion_text(name, max_disc, all_discussions=all_discussions),
     ])
 
 
+LOCAL_CHARS_PER_TOKEN = 3.0      # conservative for gemma3 on this mixed Markdown/JSON text
+
+
+def local_prompt_budget(num_ctx, reserve_tokens=2500):
+    """max prompt characters that fit the local model's context, leaving room for template, images and answer"""
+    return int((num_ctx - reserve_tokens) * LOCAL_CHARS_PER_TOKEN)
+
+
 def _local_llm(prompt, images=(), gpu=True, fmt=None, timeout=900, num_ctx=16384):
     import urllib.request
+    import urllib.error
     cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
     model = cfg.get("agent_model") or "gemma3:12b"
     opts = {"temperature": 0.3, "num_ctx": num_ctx, "num_thread": 6}
@@ -1549,8 +1706,16 @@ def _local_llm(prompt, images=(), gpu=True, fmt=None, timeout=900, num_ctx=16384
     req = urllib.request.Request((cfg.get("ollama_host") or "http://127.0.0.1:11434").rstrip("/") + "/api/chat",
                                  data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
     t0 = time.time()
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        ans = (json.loads(r.read().decode()).get("message") or {}).get("content", "").strip()
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            ans = (json.loads(r.read().decode()).get("message") or {}).get("content", "").strip()
+    except urllib.error.HTTPError as e:                  # say WHY (e.g. input longer than the context window)
+        detail = ""
+        try:
+            detail = e.read().decode("utf-8", "replace")[:300]
+        except Exception:
+            pass
+        raise RuntimeError(f"HTTP {e.code} from Ollama: {detail or e.reason}") from None
     return ans, f"{model}, {time.time() - t0:.0f} s"
 
 
@@ -1684,16 +1849,30 @@ def chat(name, message, who="local", gpu=True, disc=None):
     """one discussion turn: the operator's message, then the answer of the local or the large model"""
     if (message or "").strip():
         discussion_add(name, "operator", message, disc)
-    prompt = "\n".join([CHAT_ROLE, "", goal_context(name, all_discussions=False,
-                                                      knowledge="full" if who == "large" else "compact"), "",
-                        "Answer the operator's last message (Markdown, at most ~250 words for the local model)."])
+    def _prompt(max_disc):
+        return "\n".join([CHAT_ROLE, "", goal_context(name, max_disc=max_disc, all_discussions=False,
+                                                       knowledge="full" if who == "large" else "compact"), "",
+                           "Answer the operator's last message (Markdown, at most ~250 words for the local model)."])
+    prompt = _prompt(12000)
+    if who != "large":                      # the local model has a small context: shorten the discussion part
+        budget = local_prompt_budget(16384)
+        for md in (8000, 5000, 3000, 1500, 600):
+            if len(prompt) <= budget:
+                break
+            prompt = _prompt(md)
     imgs = _chat_images(name)
     try:
         if who == "large":
             ans, info = _large_llm(prompt, imgs)
             label = f"large model ({info})"
         else:
-            ans, info = _local_llm(prompt, imgs, gpu=gpu)
+            try:
+                ans, info = _local_llm(prompt, imgs, gpu=gpu)
+            except RuntimeError as e:
+                if "HTTP 400" not in str(e):
+                    raise
+                ans, info = _local_llm(_prompt(600), (), gpu=gpu)     # once more: short discussion, no images
+                info += ", shortened prompt"
             label = f"local agent ({info})"
     except Exception as e:
         ans, label = f"({who} model not available: {e})", f"{who} model"

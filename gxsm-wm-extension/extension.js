@@ -170,7 +170,7 @@ export default class GxsmWm extends Extension {
 
 		//  match as requested              auto match on current WS                                   match all WS
 		if (workspace == targetWorkspace || (targetWorkspace == -1 && workspace == activeWorkspace) || targetWorkspace == -2){
-		    let winfo = `{class=${wmClass.padEnd(20)} title=${title.padEnd(25)} geometry=[${rect.x}, ${rect.y}, ${rect.width}, ${rect.height}] on Desktop ${workspace} active: ${activeWorkspace}},`;
+		    let winfo = `{class=${(wmClass || '-').padEnd(20)} title=${(title || '-').padEnd(25)} geometry=[${rect.x}, ${rect.y}, ${rect.width}, ${rect.height}] on Desktop ${workspace} active: ${activeWorkspace}},`;
 		    list = list + winfo;
 		    log (winfo);
 		}

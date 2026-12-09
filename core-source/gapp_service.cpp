@@ -407,11 +407,16 @@ void GnomeAppService::progress_info_destroy_now(){
 	if (progress_dialog){
 		progress_dialog_schedule_close = 0;
 
-                if (progress_dialog_is_popup)
+                if (progress_dialog_is_popup){
+                        // popdown only hides: the popover stays parented to the main reference widget and keeps its
+                        // own surface + GL renderer (one GL context with 3 Mesa threads each) -- a new one was created
+                        // for every save and never freed (2026-12-04: 34+ leaked GL contexts, GTK crash). Unparent = destroy.
                         gtk_popover_popdown (GTK_POPOVER (progress_dialog));
-                else
+                        gtk_widget_unparent (progress_dialog);
+                } else
                         gtk_window_destroy (GTK_WINDOW (progress_dialog));
 		progress_dialog=NULL;
+                progress_dialog_is_popup=false;
 	}
 }
 

@@ -14,6 +14,12 @@ compact: true
 - The operator judges degradation by the CHANGE, not only the absolute class: e.g. base dF -3.1 -> -3.6/-4.0 Hz
   after touching a small molecule at a step edge already calls for a small fine tune before more maps. (operator,
   2026-12-08)
+- Tip shape and stability are only seen indirectly: image quality (clear edges, no shadows) and the force/dF
+  signature. Base dF -4 Hz is a rule of thumb, not a hard line: -4 .. -4.5 Hz can still give good results, case by
+  case from the image. A small dF drift within one scan (e.g. -0.5 Hz while base dF stays near -3.7 Hz) is no
+  reason to tune. (operator, 2026-12-09)
+- A coarse move / new site does not change the tip state. Only incidents do (e.g. landing on a "booby trap" after a
+  blind move) -- and those show in the measured hints of the next scans. (operator, 2026-12-09)
 - Blunt apex: broad dark (attractive) contrast without bond resolution. #1 issue before CO or height tweaks.
 - Large-scale (macro) double tip: a second, blunter apex tens to hundreds of A away. It shows visually only near steps
   and especially multi-steps (doubled / ghost step edges at one fixed offset), adds background noise, and changes the

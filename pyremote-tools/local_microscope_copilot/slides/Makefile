@@ -21,5 +21,5 @@ clean:
 		local-microscope-copilot.fls local-microscope-copilot.log \
 		local-microscope-copilot.nav local-microscope-copilot.out \
 		local-microscope-copilot.snm local-microscope-copilot.synctex.gz \
-		local-microscope-copilot.toc svg-inkscape/gxsm4-icon_svg-raw.pdf
+		local-microscope-copilot.toc local-microscope-copilot.vrb svg-inkscape/gxsm4-icon_svg-raw.pdf
 	rmdir svg-inkscape 2>/dev/null || true
