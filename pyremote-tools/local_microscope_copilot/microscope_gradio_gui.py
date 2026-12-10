@@ -68,6 +68,7 @@ from microscope_gradio_policy import (
 )
 from microscope_gradio_scan import ScanGuiMixin
 from microscope_gradio_tip_planner import TipPlannerGuiMixin
+from microscope_gradio_approach import ApproachGuiMixin, build_approach_tab
 from microscope_gradio_agent import AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin, build_agent_tab, build_lifecycle_controls
 
 
@@ -135,7 +136,7 @@ def load_config(path, controller_config_path=None, gui_config_path=None):
     return config
 
 
-class MicroscopeGradioBackend(ScanGuiMixin, GvpGuiMixin, TipPlannerGuiMixin, AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin):
+class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPlannerGuiMixin, AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin):
     def __init__(self, config, live=False, output_dir=None):
         defaults = {}
         defaults = deep_merge_dict(defaults, load_optional_json_file(DEFAULT_CONTROLLER_CONFIG))
@@ -4620,106 +4621,81 @@ User request: __USER_REQUEST__
         except Exception as exc:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
-    def measure_scan_leveling(self, channel, line_count, output_prefix):
-        operation_blocked = self.acquire_microscope_operation(
-            "measure scan leveling",
-            blocking=False,
-        )
-        if operation_blocked:
-            return self.slope_report_figure(operation_blocked), self.jsonable(operation_blocked)
-        try:
-            report = self.runner.measure_recent_fast_axis_slope(
-                channel=int(channel),
-                line_count=int(line_count),
-                output_prefix=str(self.output_dir / output_prefix),
-            )
-            profile_path = self.output_dir / (output_prefix + "_profile.png")
-            fig = self.slope_report_figure(report, profile_path=profile_path)
-            return fig, self.jsonable(report)
-        except Exception as exc:
-            fig, ax = plt.subplots(figsize=(6, 4), constrained_layout=True)
-            ax.text(0.5, 0.5, str(exc), ha="center", va="center", wrap=True)
-            ax.set_axis_off()
-            return fig, {"error": str(exc), "traceback": traceback.format_exc()}
-        finally:
-            self.release_microscope_operation()
-
-    def slope_report_figure(self, report, profile_path=None):
-        fig, ax = plt.subplots(figsize=(7, 4), constrained_layout=True)
-        if profile_path and Path(profile_path).exists():
-            img = plt.imread(profile_path)
-            ax.imshow(img)
-            ax.set_axis_off()
+    # ---------- Scan Leveling tab: robust level check (same code as the agent's level-check step) ----------
+    def level_figure(self, report=None):
+        """recent-line mean profile with the robust slope and the plain line fit, plus the slope histogram"""
+        import numpy as np
+        L = getattr(self, "_ag_level_last", None)
+        fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.8), constrained_layout=True,
+                                     gridspec_kw={"width_ratios": [2, 1]})
+        if not L:
+            msg = json.dumps(self.jsonable(report), indent=1)[:600] if report else "no measurement yet"
+            a1.text(0.02, 0.98, msg, va="top", ha="left", family="monospace", fontsize=8)
+            a1.set_axis_off()
+            a2.set_axis_off()
             return fig
-        if isinstance(report, dict):
-            slope = report.get("fit_slope_local_fast_x_AngZ_per_Ang")
-            residual = report.get("residual_std_after_fit_A")
-            axis = report.get("leveling_axis")
-            rotation = report.get("rotation_deg")
-            current_x = report.get("current_scan_slope_x")
-            current_y = report.get("current_scan_slope_y")
-            text = (
-                "Residual fast-axis slope: {slope}\n"
-                "Residual std after fit: {residual}\n"
-                "Rotation: {rotation} deg\n"
-                "Corrects: {axis}\n"
-                "Current slope X: {sx}\n"
-                "Current slope Y: {sy}\n"
-            ).format(
-                slope="{:.6g} AngZ/Ang".format(float(slope)) if slope is not None else "n/a",
-                residual="{:.6g} A".format(float(residual)) if residual is not None else "n/a",
-                rotation="{:.3g}".format(float(rotation)) if rotation is not None else "n/a",
-                axis=axis or "n/a",
-                sx=current_x,
-                sy=current_y,
-            )
-        else:
-            text = str(report)
-        ax.text(0.02, 0.98, text, va="top", ha="left", family="monospace")
-        ax.set_axis_off()
+        xa, prof = L["xa"], L["prof"]
+        ok = np.isfinite(prof)
+        c = float(np.nanmean(prof))
+        a1.plot(xa[ok], prof[ok] - c, lw=1.0, color="0.25", label=f"mean of lines {L['y0']}..{L['y0'] + L['yn'] - 1}")
+        xm = float(np.mean(xa))
+        a1.plot(xa, L["slope"] * (xa - xm), lw=1.6, color="#1f5fa8", label=f"robust slope {L['slope']:+.5f} A/A")
+        if L.get("fit") is not None:
+            a1.plot(xa, L["fit"] * (xa - xm), lw=1.0, ls="--", color="#b5461f",
+                    label=f"plain line fit {L['fit']:+.5f} A/A")
+        a1.set_xlabel("fast axis X (A)")
+        a1.set_ylabel("height (A, mean removed)")
+        a1.set_title(f"flat terrace fraction {L['flat']:.0%}", fontsize=10)
+        a1.legend(fontsize=8)
+        a1.grid(alpha=0.25)
+        d = L["d"]
+        lo, hi = L["keep_lo"], L["keep_hi"]
+        w = max(hi - lo, 1e-6)
+        dd = d[(d > lo - 2 * w) & (d < hi + 2 * w)]
+        a2.hist(dd, bins=80, color="0.6")
+        a2.axvspan(lo, hi, color="#1f5fa8", alpha=0.12, label="used (steps / molecule edges excluded)")
+        a2.axvline(L["slope"], color="#1f5fa8", lw=1.4)
+        a2.set_xlabel("pixel-to-pixel slope dZ/dX (A/A)")
+        a2.legend(fontsize=7)
         return fig
 
-    def apply_scan_leveling_correction(
-        self,
-        channel,
-        line_count,
-        correction_sign,
-        gain,
-        max_abs_delta,
-        verify_delay_s,
-        verify_line_count,
-        output_prefix,
-        arm,
-    ):
-        blocked = self.require_control_level(1, "apply scan slope correction")
-        if blocked:
-            return self.slope_report_figure(blocked), blocked
-        cancelled = self.require_arm(arm, "apply scan slope correction")
-        if cancelled:
-            return self.slope_report_figure(cancelled), cancelled
-        operation_blocked = self.acquire_microscope_operation(
-            "apply scan slope correction",
-            blocking=False,
-        )
-        if operation_blocked:
-            return self.slope_report_figure(operation_blocked), self.jsonable(operation_blocked)
+    def level_robust_measure(self, line_count):
+        """read only: robust fast-axis slope of the recent lines of the running scan (CH0 topography)"""
+        if self.runner.dry_run:
+            return self.level_figure({"dry_run": True}), {"dry_run": True}
         try:
-            result = self.runner.auto_correct_scan_slope_from_recent_lines(
-                channel=int(channel),
-                line_count=int(line_count),
-                correction_sign=float(correction_sign),
-                gain=float(gain),
-                verify_delay_s=float(verify_delay_s),
-                verify_line_count=int(verify_line_count),
-                max_abs_delta=float(max_abs_delta),
-                output_prefix=str(self.output_dir / output_prefix),
-            )
-            profile_path = self.output_dir / (output_prefix + "_after_profile.png")
-            fig = self.slope_report_figure(result.get("post") or result, profile_path=profile_path)
-            return fig, self.jsonable(result)
+            sl, flat, fit, rot, S = self._ag_robust_fast_x_slope(int(line_count))
+            k_, f_ = self._ag_level_axis(rot)
+            axis = f"{k_} (sign factor {f_:+.0f} x rotation-0 sign)" if k_ else "none: rotate to 0, 90, 180 or 270 deg"
+            rep = {"slope_A_per_A": round(sl, 6), "plain_fit_slope_A_per_A": None if fit is None else round(fit, 6),
+                   "flat_fraction": round(flat, 2), "mostly_flat": flat >= self.LEVEL_MIN_FLAT_FRAC,
+                   "level_ok": abs(sl) <= self.LEVEL_MAX_SLOPE, "limit_A_per_A": self.LEVEL_MAX_SLOPE,
+                   "rotation_deg": rot, "corrects": axis,
+                   "current_slope_x": S.get("dsp-adv-scan-slope-x"), "current_slope_y": S.get("dsp-adv-scan-slope-y")}
+            return self.level_figure(rep), rep
         except Exception as exc:
-            report = {"error": str(exc), "traceback": traceback.format_exc()}
-            return self.slope_report_figure(report), report
+            rep = {"error": str(exc), "traceback": traceback.format_exc()}
+            self._ag_level_last = None
+            return self.level_figure(rep), rep
+
+    def level_robust_correct(self, line_count, sign, gain, max_abs_delta, verify_delay_s, verify_lines, max_slope, arm):
+        """level check + correction (agent's level-check step): only on a mostly flat surface, |delta| limited,
+        verified after the delay; if worse the previous value is restored"""
+        blocked = self.require_control_level(1, "scan leveling correction") or self.require_arm(arm, "apply the leveling correction")
+        if blocked:
+            return self.level_figure(blocked), blocked
+        operation_blocked = self.acquire_microscope_operation("scan leveling correction", blocking=False)
+        if operation_blocked:
+            return self.level_figure(operation_blocked), self.jsonable(operation_blocked)
+        try:
+            out = self._ag_step_level_check(goal=None, wait_lines=int(line_count), max_wait_s=15,
+                                            sign=float(sign), gain=float(gain), dmax=float(max_abs_delta),
+                                            verify_delay_s=float(verify_delay_s), verify_lines=int(verify_lines),
+                                            max_slope=float(max_slope))
+            return self.level_figure(out), self.jsonable(out)
+        except Exception as exc:
+            rep = {"error": str(exc), "traceback": traceback.format_exc()}
+            return self.level_figure(rep), rep
         finally:
             self.release_microscope_operation()
 
@@ -4797,6 +4773,7 @@ def build_ui(backend):
             )
 
         build_agent_tab(gr, backend)
+        build_approach_tab(gr, backend)
 
         with gr.Tab("Live Microscope State Monitor"):
             gr.Markdown(
@@ -5133,48 +5110,34 @@ def build_ui(backend):
 
         with gr.Tab("Scan Leveling"):
             gr.Markdown(
-                "Measure residual fast-axis slope from recent scan lines. "
-                "Apply correction only on flat areas and only after setting "
-                "Rotation=0 for world X or Rotation=90 for world Y."
+                "Robust level check of the running scan (CH0 topography, the same code as the agent's level-check step): "
+                "fast-axis slope from the median pixel-to-pixel height difference of the recent lines -- steps and "
+                "molecule edges are excluded; the plain line fit is shown for comparison. Correct only on a mostly "
+                "flat surface (>= 60 % flat terrace) and at Rotation 0 (corrects slope-x) or 90 (slope-y)."
             )
             with gr.Row():
-                level_channel = gr.Number(value=gd("scan_leveling.channel", 0), label="Channel", precision=0)
                 level_lines = gr.Number(value=gd("scan_leveling.recent_line_count", 64), label="Recent line count", precision=0)
-                level_prefix = gr.Textbox(value=gd("scan_leveling.output_prefix", "gui_scan_leveling"), label="Output prefix")
-                measure_level_btn = gr.Button("Measure Residual Slope")
-            level_plot = gr.Plot(label="Recent-line mean profile and fit")
+                measure_level_btn = gr.Button("Measure (read only)")
+            level_plot = gr.Plot(label="Recent-line mean profile, robust slope vs plain fit; slope histogram")
             gr.Markdown(
-                "Correction is Level 1 and arm-gated. If the correction worsens "
-                "the residual, use the opposite correction sign."
+                "Correction is Level 1 and arm-gated: slope += sign x gain x measured slope (|delta| <= max), "
+                "re-measured after the verify delay; if it got worse the previous value is restored."
             )
             with gr.Row():
-                level_arm = gr.Checkbox(value=gd("scan_leveling.arm_correction", False), label="Arm leveling correction")
-                correction_sign = gr.Number(value=gd("scan_leveling.correction_sign", -1.0), label="Correction sign")
+                level_arm = gr.Checkbox(value=False, label="Arm leveling correction")
+                correction_sign = gr.Number(value=gd("scan_leveling.correction_sign", -1.0), label="Correction sign (rotation-0 convention; auto-flipped at 90/180)")
                 correction_gain = gr.Number(value=gd("scan_leveling.correction_gain", 1.0), label="Gain")
                 max_abs_delta = gr.Number(value=gd("scan_leveling.max_abs_delta", 0.005), label="Max abs delta")
             with gr.Row():
+                level_max = gr.Number(value=backend.LEVEL_MAX_SLOPE, label="Level OK below (A/A)")
                 verify_delay = gr.Number(value=gd("scan_leveling.verify_delay_s", 20.0), label="Verify delay (s)")
                 verify_lines = gr.Number(value=gd("scan_leveling.verify_line_count", 16), label="Verify line count", precision=0)
-                apply_level_btn = gr.Button("Apply Slope Correction")
+                apply_level_btn = gr.Button("Level check + correct", variant="primary")
             level_report = gr.JSON(label="Leveling report")
-            measure_level_btn.click(
-                backend.measure_scan_leveling,
-                [level_channel, level_lines, level_prefix],
-                [level_plot, level_report],
-            )
+            measure_level_btn.click(backend.level_robust_measure, [level_lines], [level_plot, level_report])
             apply_level_btn.click(
-                backend.apply_scan_leveling_correction,
-                [
-                    level_channel,
-                    level_lines,
-                    correction_sign,
-                    correction_gain,
-                    max_abs_delta,
-                    verify_delay,
-                    verify_lines,
-                    level_prefix,
-                    level_arm,
-                ],
+                backend.level_robust_correct,
+                [level_lines, correction_sign, correction_gain, max_abs_delta, verify_delay, verify_lines, level_max, level_arm],
                 [level_plot, level_report],
             )
 

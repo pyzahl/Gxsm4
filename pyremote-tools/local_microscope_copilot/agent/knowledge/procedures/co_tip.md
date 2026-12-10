@@ -1,0 +1,90 @@
+---
+title: Getting and keeping a CO tip (procedure, by substrate)
+compact: true
+---
+# CO tip procedure
+
+How to get a CO-terminated tip for bond-resolved (HR) constant-height AFM, and how to keep it. The general part
+applies everywhere; the strategy depends on the substrate (crystal) and on the molecules around. A goal names its
+substrate in goal.md (`substrate: Au111`); the agent then uses the matching section below.
+
+## What the agent does (plan step "get a CO tip")
+The agent follows this file: it scans for a CO pickup on clean ground (>= 300 A from the candidates, same site rules
+as a tip tune) with the settings of the `co_pick` block -- the block in the goal's substrate section wins over the
+general one below. After each pickup scan it scans again, until the operator types **co on** (Steer the agent) or
+ticks "CO tip on now"; after `scans_before_asking` scans it stops and asks. **co reset** starts counting again.
+Hard limits in code (never exceeded, a block outside them is refused): |bias| 20..400 mV, current <= 50 pA,
+scan speed 10..700 A/s, pixel >= 0.7 A, range <= 4000 A.
+
+```co_pick
+bias_mV: 100              # sign = sample bias as in GXSM
+current_pA: 10
+speed_A_s: 380
+range_A: 400
+pixel_A: 1.0
+scans_before_asking: 10      # fallback; the rules below normally ask first
+```
+
+**If no CO is picked up** -- rules the agent executes, in order, counted in pickup scans since the last `co on` /
+`co reset`. One rule per line: `every|after <n> scans: <action>`. Actions:
+- `tip_tune <depth> A [at <bias> mV]` -- Z-dip on clean Au far from the candidates to reconfigure the apex, also
+  when base dF is good (better than -4 Hz); the next pickup scan follows. Deeper than 7 A: your click. Max 20 A.
+- `pulse <V> V` -- bias pulse (GVP, relative dU, sign as given) on clean Au far from the candidates; then the next
+  pickup scan. Hard limit +-4 V; above +-2 V: your click.
+- `bias <mV> mV`, `current <pA> pA` -- change the pickup gap for the following scans (hard limits apply).
+- `ask_operator` -- stop and ask.
+The block in the substrate section replaces the general one.
+
+```co_pick_if_no_pickup
+every 3 scans: tip_tune 5 A at 0 mV
+# every 4 scans: pulse 2 V      # example: bias pulse (remove '#' to use)
+after 8 scans: ask_operator
+```
+
+## Key points
+- Precondition: a good metal tip first -- base dF better than about -4 Hz at the reference gap (100 mV / 10 pA) on
+  clean terrace, no double tip, stable. Otherwise tip_tune first.
+- A CO tip shows itself: CO molecules on the surface turn from faint dark spots (metal tip) into small spots WITH A
+  HALO (ring); the image gets sharper; often an abrupt, persistent Z + dF step between scan lines at the moment of
+  pickup. The operator confirms ("CO tip on now" in the Run tab).
+- Keep it: gentle scanning at the reference gap, no tip actions, keep away from tall objects and dense molecule
+  areas; use it at once for the AFM targets (a CO tip is rare and short-lived). When it is lost (halo gone, dF step
+  back): untick "CO tip on now".
+- After a CO dose the head warms (to about 8 K) and settles with tau about 9 min; allow 30-45 min for Z drift.
+- Environment: other molecules around can be picked up instead of CO (a "molecule tip"); keep the pickup area away
+  from the target molecules and objects of interest (>= 150-300 A), and mostly avoid molecules while scanning for
+  pickup.
+
+## Substrate: Au(111)
+(operator, 2026-12-03 .. 12-08)
+- Pickup often happens by itself on a good tip while scanning at 10 pA / 100 mV, scan speed about 380 A/s, over
+  CO -- after a fresh dose the CO is less coordinated and is picked up more easily.
+- Lowering the bias to 70-80 mV can encourage the pickup.
+- Mostly avoid molecules while scanning for CO. Seeking clean step edges (free of other molecules) helps in
+  particular -- but that is not always possible on a crowded sample.
+- CO on Au(111): with a metal tip only a very faint small dark spot (hardly visible); with a CO tip a tiny spot with
+  a halo.
+- Before HR-AFM: level the scan (fast X) -- important for constant height.
+
+```co_pick
+bias_mV: 100
+current_pA: 10
+speed_A_s: 380
+range_A: 400
+pixel_A: 1.0
+scans_before_asking: 10      # fallback; the rules below normally ask first
+```
+
+If no pickup (operator, 2026-12-09): reconfigure the apex with a 5 A dip at 0 V every few scans, even with a good
+dF; a lower bias (70-80 mV) can help too.
+
+```co_pick_if_no_pickup
+# after 2 scans: bias 80 mV        # optional: lower bias to encourage the pickup (remove '#' to use)
+every 3 scans: tip_tune 5 A at 0 mV
+# every 4 scans: pulse 2 V        # optional: bias pulse up to +-4 V (remove '#' to use)
+after 8 scans: ask_operator
+```
+
+## Other substrates
+Not yet written: Ag(111), Cu(111), NaCl/Cu(111), ... have somewhat different strategies and options -- to be added
+by the operator (one '## Substrate: <name>' section each).

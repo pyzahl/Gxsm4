@@ -1438,9 +1438,25 @@ class AgentExecutorMixin:
         prof = np.nanmean(strip, axis=0)
         ok = np.isfinite(prof)
         fit = float(np.polyfit(xa[ok], prof[ok], 1)[0]) if ok.sum() > 3 else None
+        self._ag_level_last = {"xa": xa, "prof": prof, "slope": sl, "fit": fit, "flat": flat, "y0": y0, "yn": yn,
+                               "d": d, "keep_lo": m - 4 * mad, "keep_hi": m + 4 * mad}   # for the Scan Leveling tab plot
         return sl, flat, fit, float(S.get("Rotation", 0.0)), S
 
-    def _ag_step_level_check(self, goal=None, wait_lines=64, max_wait_s=360):
+    @staticmethod
+    def _ag_level_axis(rot):
+        """which leveling slope the fast scan axis measures, and the sign factor relative to rotation 0:
+        0 -> slope-x (+1), 180 -> slope-x (-1), +90 -> slope-y (-1: fast axis along world -Y, operator 2026-12-10),
+        -90/270 -> slope-y (+1). None for other rotations."""
+        r = float(rot) % 360.0
+        for c, key, fac in ((0, "dsp-adv-scan-slope-x", 1.0), (360, "dsp-adv-scan-slope-x", 1.0),
+                            (180, "dsp-adv-scan-slope-x", -1.0), (90, "dsp-adv-scan-slope-y", -1.0),
+                            (270, "dsp-adv-scan-slope-y", 1.0)):
+            if abs(r - c) <= 5:
+                return key, fac
+        return None, 0.0
+
+    def _ag_step_level_check(self, goal=None, wait_lines=64, max_wait_s=360, sign=None, gain=None, dmax=None,
+                             verify_delay_s=None, verify_lines=None, max_slope=None):
         """operator rule (2026-12-08): after a hyperjump / initial start (piezo creep!) and before constant-height AFM,
         check that the scan is level along the fast X axis and correct it. Pre-requisite: a mostly flat surface.
         Robust slope (steps and molecules excluded); if the surface is not mostly flat the operator levels by hand
@@ -1461,36 +1477,43 @@ class AgentExecutorMixin:
         else:
             return {"stop": f"level check: only {y} lines after {max_wait_s} s -- is a scan running?"}
         sl, flat, fit, rot, S = self._ag_robust_fast_x_slope(wait_lines)
+        max_slope = self.LEVEL_MAX_SLOPE if max_slope is None else float(max_slope)
         out = {"slope_A_per_A": round(sl, 5), "flat_fraction": round(flat, 2),
                "plain_fit_slope": None if fit is None else round(fit, 5)}
-        if abs(rot) > 5 and abs(abs(rot) - 90) > 5:
+        ax_key, ax_fac = self._ag_level_axis(rot)
+        if ax_key is None:
             out["stop"] = f"scan rotation {rot:.0f} deg: level by hand (fast axis is not X or Y)"
             return out
         if flat < self.LEVEL_MIN_FLAT_FRAC:
             out["stop"] = (f"surface not mostly flat here ({flat:.0%} flat terrace in the recent lines: steps / molecules) "
                            "-- please level by hand (Scan Leveling tab, inspecting the scan lines)")
             return out
-        if abs(sl) <= self.LEVEL_MAX_SLOPE:
+        if abs(sl) <= max_slope:
             out["level"] = "ok"
         else:
-            key = "dsp-adv-scan-slope-x" if abs(rot) <= 5 else "dsp-adv-scan-slope-y"
+            key = ax_key
             prev = float(S.get(key) or 0.0)
-            sign = float(self.controller_default("scan_leveling.correction_sign", -1.0))
-            gain = float(self.controller_default("scan_leveling.correction_gain", 1.0))
-            dmax = float(self.controller_default("scan_leveling.max_abs_delta", 0.005))
-            delta = max(-dmax, min(dmax, sign * gain * sl))
+            cd = self.controller_default
+            sign = float(cd("scan_leveling.correction_sign", -1.0) if sign is None else sign)
+            gain = float(cd("scan_leveling.correction_gain", 1.0) if gain is None else gain)
+            dmax = float(cd("scan_leveling.max_abs_delta", 0.005) if dmax is None else dmax)
+            vdel = float(cd("scan_leveling.verify_delay_s", 20.0) if verify_delay_s is None else verify_delay_s)
+            vlin = int(cd("scan_leveling.verify_line_count", 16) if verify_lines is None else verify_lines)
+            # sign = the rotation-0 convention; the fast axis direction in world coordinates flips it
+            delta = max(-dmax, min(dmax, ax_fac * sign * gain * sl))
+            out["sign_used"] = ax_fac * sign
             setter = (lambda v: self.runner.set_scan_slope_leveling(slope_x=v)) if key.endswith("x") else \
                 (lambda v: self.runner.set_scan_slope_leveling(slope_y=v))
             setter(prev + delta)
-            time.sleep(float(self.controller_default("scan_leveling.verify_delay_s", 20.0)))
-            sl2, flat2, _, _, _ = self._ag_robust_fast_x_slope(int(self.controller_default("scan_leveling.verify_line_count", 16)))
+            time.sleep(vdel)
+            sl2, flat2, _, _, _ = self._ag_robust_fast_x_slope(vlin)
             out.update(corrected=True, parameter=key, previous=prev, applied=round(prev + delta, 6),
                        slope_after_A_per_A=round(sl2, 5))
             if abs(sl2) >= abs(sl):
                 setter(prev)
                 out["stop"] = ("the correction made it worse (sign / scan direction?) -- previous value restored; "
                                "please level by hand (Scan Leveling tab)")
-            elif abs(sl2) > 2 * self.LEVEL_MAX_SLOPE:
+            elif abs(sl2) > 2 * max_slope:
                 out["stop"] = f"still tilted after the correction ({sl2:.4f} A/A) -- check the Scan Leveling tab"
         if _goal_ok(goal) and not out.get("stop"):
             import spm_goals as G
