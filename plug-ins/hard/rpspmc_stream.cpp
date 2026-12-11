@@ -286,7 +286,7 @@ void Z85_decode_double(const char* source, unsigned int size, double* dest)
 void  RP_stream::on_message(RP_stream* self, websocketpp::connection_hdl hdl, wsppclient::message_ptr msg)
 {
 	gconstpointer contents;
-	gconstpointer contents_next;
+	// gconstpointer contents_next; // CHANGE 2026-12-10: unused now (Z85DVector parser rewritten)
 	gsize len;
         gchar *tmp;
 
@@ -307,55 +307,56 @@ void  RP_stream::on_message(RP_stream* self, websocketpp::connection_hdl hdl, ws
 
                 //puts(contents);
 
-                contents_next = contents;
                 gchar *p;
-                do {
-                // NOTE: ADDED UNIQUE "_" to string IDs, what is NOT part if Gxsm's Z85 encode characters, as Z85 theoretically could genertate any key as part of data
-                        if (p=g_strrstr (contents_next, "{_Z85DVector[")){
-                                gsize size = atoi (p+13);
-                                // ENCODED Z85 SIZE IS: unsigned int sizeZ85 = vec.size()*2*5; // Z85 encoding is 2x5 bytes by 8 bytes as of double
-                                if ((p=g_strrstr (p+13, "]: {")) && (len-(gsize)(p-(gchar*)contents)) > (4+size*2*5)){
-                                        double vec[size];
-                                        //g_message ("Z85DVector=%s", p+4);
-                                        Z85_decode_double(p+4, size, vec);
-                                        //self->on_new_Z85Vector_message (vec, size); // process vector message
-#if 0
-                                        for (int k=0; k<size; k+=VEC_LEN){
-                                                printf ("Z85DVector [%d] #%03d [@ %.3f s, XYZ: %g %g %g V, U: %g V "
-                                                        "IN34: %g %g V DF %g Hz AMEX: %g %g V]\n",
-                                                        size, k,
-                                                        vec[k+VEC___T],  vec[k+VEC___X],vec[k+VEC___Y],vec[k+VEC___Z],  vec[k+VEC___U],
-                                                        vec[k+VEC_IN3], vec[k+VEC_IN3],  vec[k+VEC_DFREQ],  vec[k+VEC__AMPL],vec[k+VEC__EXEC]);
-                                        }
-                                        //self->on_new_Z85Vector_message (vec, size); // process vector message ** badly broken
-#endif
-                                        // SHM block may get unmapped by main thread (shutdown) -- hold lock while using it
-                                        g_mutex_lock (&self->shm_mutex);
-                                        gchar *shm = (gchar*) self->shm_memory;
-                                        gboolean shm_ok  = shm != NULL;
-                                        gboolean size_ok = size == 400; // Enforce Verify Length to current setup of 20 x 20 vectors
-                                        if (shm_ok && size_ok){
-                                                memcpy  (shm, &vec[VEC_LEN*(VEC_VNUM-1)], 10*sizeof(double));
-                                                memcpy  (shm+100*sizeof(double), &vec[0], size*sizeof(double));
-                                                for (int k=0; k<size; k+=20)
-                                                        rpspmc_hwi->push_history_vector (shm+(100+k)*sizeof(double), 20);
-                                        }
-                                        g_mutex_unlock (&self->shm_mutex);
 
-                                        if (shm_ok && size_ok){
-                                                // advance
-                                                contents_next += 13+4+size*sizeof(double);
-                                        } else if (shm_ok) {
-                                                g_warning ("Z85DVector Error. Size Mismatch Config <%s>", g_strrstr (contents, "{Z85Vector[")); break;
-                                        } else {
-                                                g_warning ("Z85DVector Push SHM Invalid Error. Message=<%s>", g_strrstr (contents, "{Z85Vector[")); break;
-                                        }
-                                } else {
-                                        g_warning ("Z85DVector Format Data Error. Message=<%s>", g_strrstr (contents, "{Z85Vector[")); break;
+                // ===== BEGIN CHANGE 2026-12-10 (PZ/Claude): Z85DVector parser, forward scan =====
+                // OLD: g_strrstr() finds the LAST match, and it advanced by 13+4+size*sizeof(double) = 3217 bytes,
+                //      while a block is 20+size*10+4 = 4024 bytes long. With N > 1 blocks in one message only the
+                //      LAST block was decoded, and pushed ~1.25*N times; all earlier blocks were lost.
+                // NEW: forward search with strstr(), every block decoded exactly once, in order (time order kept).
+                //      Payload length is checked against the message end. Original code: rpspmc_stream.cpp.bak
+                {
+                        const gchar *msg_start = (const gchar*)contents;
+                        const gchar *msg_end   = msg_start + len;
+                        const gchar *q = msg_start;
+                        while (q < msg_end && (q = strstr (q, "{_Z85DVector["))){
+                                gsize size = atoi (q+13);
+                                const gchar *d = strstr (q+13, "]: {");
+                                if (!d || size == 0 || size > 4096){ // 4096: sanity limit, vec[] is on the stack
+                                        g_warning ("Z85DVector Format Data Error. Message=<%.64s>", q); break;
+                                }
+                                d += 4; // Z85 payload start
+                                gsize sizeZ85 = size*2*5; // Z85 encoding is 2x5 bytes by 8 bytes as of double
+                                if ((gsize)(msg_end - d) < sizeZ85){
+                                        g_warning ("Z85DVector Truncated Data Error. Message=<%.64s>", q); break;
                                 }
 
+                                double vec[size];
+                                Z85_decode_double(d, size, vec);
+
+                                // SHM block may get unmapped by main thread (shutdown) -- hold lock while using it
+                                g_mutex_lock (&self->shm_mutex);
+                                gchar *shm = (gchar*) self->shm_memory;
+                                gboolean shm_ok  = shm != NULL;
+                                gboolean size_ok = size == 400; // Enforce Verify Length to current setup of 20 x 20 vectors
+                                if (shm_ok && size_ok){
+                                        memcpy  (shm, &vec[VEC_LEN*(VEC_VNUM-1)], 10*sizeof(double));
+                                        memcpy  (shm+100*sizeof(double), &vec[0], size*sizeof(double));
+                                        for (int k=0; k<size; k+=20)
+                                                rpspmc_hwi->push_history_vector (shm+(100+k)*sizeof(double), 20);
+                                }
+                                g_mutex_unlock (&self->shm_mutex);
+
+                                if (!shm_ok){
+                                        g_warning ("Z85DVector Push SHM Invalid Error. Message=<%.64s>", q); break;
+                                } else if (!size_ok) {
+                                        g_warning ("Z85DVector Error. Size Mismatch Config <%.64s>", q); // skip this block, keep going
+                                }
+
+                                q = d + sizeZ85; // advance: next block starts after this payload
                         }
-                } while (p=g_strrstr (contents_next, "{_Z85DVector["));
+                }
+                // ===== END CHANGE 2026-12-10 (PZ/Claude): Z85DVector parser =====
 
                 /* why or from where is this printed to stdout???
 _SPMC_GVP_CONTROL_MODE: {_EXECUTE: RESET, start stream server, out of RESET * _ROpt=0}}}

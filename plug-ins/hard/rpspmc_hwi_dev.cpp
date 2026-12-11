@@ -47,6 +47,11 @@
 
 #include "rpspmc_conversions.h"
 
+// ===== CHANGE 2026-12-10 (PZ/Claude): GVP vector write confirm timeout =====
+// Confirms come back over the stream socket and can queue behind GVP data backlog: allow 10s (500 x 20ms), was 2s.
+// The wait loops exit as soon as the confirm arrives, so normal operation is not slowed down.
+#define GVP_CONFIRM_TIMEOUT_TICKS 500
+
 
 // Define HwI PlugIn reference name here, this is what is listed later within "Preferenced Dialog"
 // i.e. the string selected for "Hardware/Card"!
@@ -562,7 +567,7 @@ gpointer ScanDataReadThread (void *ptr_hwi){
 #if GVP_DEBUG_VERBOSE > 4
                 g_message ("Waiting for GVP-Scan been written and confirmed. [Vector %d/%d]", hwi->getVPCconfirmed (), hwi->last_vector_index);
 #endif
-                if (++timeout > 100){
+                if (++timeout > GVP_CONFIRM_TIMEOUT_TICKS){ // CHANGE 2026-12-10 (PZ/Claude): was 100 (2s)
                         g_message ("GVP-Scan program write and confirm failed. Aborting Scan.");
                         hwi->EndScan2D();
                         return NULL;
@@ -879,12 +884,12 @@ int rpspmc_hwi_dev::ReadProbeData (int dspdev, int control){
                 g_message ("last vector confirmed: %d, need %d", getVPCconfirmed (), last_vector_index);
                 // wait for vectors been confirmed
                 
-                for (int jj=0; jj<100 && getVPCconfirmed () < last_vector_index; jj++){
+                for (int jj=0; jj<GVP_CONFIRM_TIMEOUT_TICKS && getVPCconfirmed () < last_vector_index; jj++){ // CHANGE 2026-12-10 (PZ/Claude): was 100 (2s)
                         usleep(20000);
 #if GVP_DEBUG_VERBOSE > 4
                         g_message ("Waiting for GVP vectors confirmed. #[%d] ** last vector confirmed: %d, need %d", jj, getVPCconfirmed (), last_vector_index);
 #endif
-                        if (jj > 99){
+                        if (jj >= GVP_CONFIRM_TIMEOUT_TICKS-1){ // CHANGE 2026-12-10 (PZ/Claude): was jj > 99, never true inside jj<100 loop
                                 g_message ( "GVP VECTOR WRITE TIMEOUT, ABROTING -- FR::FINISH-OK");
                                 return RET_FR_FCT_END; // finish OK.
                         }
