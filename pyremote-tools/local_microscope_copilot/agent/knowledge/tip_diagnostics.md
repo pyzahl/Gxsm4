@@ -21,6 +21,11 @@ compact: true
 - A coarse move / new site does not change the tip state. Only incidents do (e.g. landing on a "booby trap" after a
   blind move) -- and those show in the measured hints of the next scans. (operator, 2026-12-09)
 - Blunt apex: broad dark (attractive) contrast without bond resolution. #1 issue before CO or height tweaks.
+- Big tip change -> check the dF zero: after a -4.9 V x3 (10 ms) pulse train (684-VP001, 2026-12-11) dZ_fb was
+  +80 A, the Z noise rose 0.05 -> 4.5 A, and the base dF at the gap read +2.0 Hz (685/686; before -2.0 Hz). A
+  positive dF at the STM gap is not physical for a metal apex; most likely the free resonance shifted (mass change at
+  the apex). After any action with |dZ_fb| of tens of A: re-check dF retracted (> 50 A), re-zero if off by > 0.3 Hz
+  (ask the operator), and only then judge the tip. (measured, 2026-12-11)
 - Large-scale (macro) double tip: a second, blunter apex tens to hundreds of A away. It shows visually only near steps
   and especially multi-steps (doubled / ghost step edges at one fixed offset), adds background noise, and changes the
   base dF only a little when the lowest (main) apex is very good. Constant-height AFM uses the lowest apex, so it can
@@ -41,6 +46,18 @@ compact: true
 - Primary readout of a dip: Z with feedback on before vs after (dZ_fb > 0: tip longer/blunter, or pile-up).
 - Conditioning cycle: dips build up the apex toward an "ideal amount"; after several build-ups a blob often falls off
   and the cycle restarts, ideally better.
+
+## Tune ledger 2026-12-09 .. 12-11 (Au(111) session, A = 3 mV; base dF at 90-100 mV / 10-16 pA)
+- 12-09: 5-7 A dips at 0 V: dZ_fb +2..+14 A; 15 A dip +21 A; major clean-up (-2.5 V/500 ms pulse + 35 A dip) +226 A.
+- 12-10 afternoon, tip at -4.7..-5.0 Hz: 5 A dips and one 8 A dip (0 V, ramp 33 s) gave -3.8 Hz (614-616), but the
+  next 5 A dip took it back to -4.8/-4.9 Hz (617/618): single small dips are a random walk at this level.
+- 12-10 night: dF -9.6 Hz (630, blunt; the incident fell between the CH-AFM maps 625 and 630). Pulse train -3.4 V x3
+  (10 ms, at Z -1 A) + 8.3 A dip at 0 V (dZ_fb +14 A) -> -1.4 Hz next morning (635): one pulse + dip rescued a blunt tip.
+- 12-11: tip stayed -1.4 .. -2.0 Hz all day (-0.8 Hz at 80 mV / 14 pA, 671/672) through 8 pulse trains (-3.4 V x3,
+  once -3.9 V) and six 5-6 A dips at 0 V used as CO-pickup touch-ups: dZ_fb of those small actions was only -0.5 ..
+  +4 A, i.e. gentle actions keep a good apex good.
+- Bias-pulse trains alone (Z -1 A, 10 ms) consistently give dZ_fb -0.2 .. -0.4 A (slight shortening) at -3.4 V;
+  -4.9 V x3 gave +80 A and an unstable tip (see above): -4.9 V is a "major" action, not a touch-up.
 
 ## STS readiness
 - Metallic-tip check on Ag(111): surface-state dI/dV step at -70..-82 mV (nominal -65 mV) in the phased LockIn-X.

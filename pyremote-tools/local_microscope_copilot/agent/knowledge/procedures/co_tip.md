@@ -32,6 +32,10 @@ scans_before_asking: 10      # fallback; the rules below normally ask first
 - `pulse <V> V` -- bias pulse (GVP, relative dU, sign as given) on clean Au far from the candidates; then the next
   pickup scan. Hard limit +-4 V; above +-2 V: your click.
 - `bias <mV> mV`, `current <pA> pA` -- change the pickup gap for the following scans (hard limits apply).
+- `afm_test [<x> Hz]` -- short constant-height AFM test (1 mV) over a good-looking, homogeneous (non-spotty),
+  isolated molecule on clean flat ground, >= 150 A from the candidates; bond contrast = CO tip -> type `co on`. Only
+  when base dF at the reference gap is better than -x Hz (default 3.5) and the tip is stable, else skipped. The AFM
+  steps (AFM mode, Z approach, CH scan) need your clicks. (operator, 2026-12-11)
 - `ask_operator` -- stop and ask.
 The block in the substrate section replaces the general one.
 
@@ -50,6 +54,13 @@ after 8 scans: ask_operator
 - Keep it: gentle scanning at the reference gap, no tip actions, keep away from tall objects and dense molecule
   areas; use it at once for the AFM targets (a CO tip is rare and short-lived). When it is lost (halo gone, dF step
   back): untick "CO tip on now".
+- A good metal tip (-1 .. -2 Hz) does NOT always pick up CO. It may need frequent small touch-ups (gentle bias-pulse
+  trains about -3.4 V x3 / 10 ms, or 5 A dips at 0 V) between pickup scans until AFM contrast appears. On 2026-12-11
+  it took ~14 such touch-ups over a day at -1.4 .. -2.0 Hz. (operator + measured, 2026-12-11)
+- With a CO tip the CO signature (halo) in STM is sometimes only marginal. When unsure, a short constant-height AFM
+  test run (1 mV, over a molecule) decides: bond contrast = CO tip. (operator, 2026-12-11)
+- For HR-AFM viewing, GXSM's Edge filter (a Laplacian-of-Gaussian convolution) with r = 7..10 brings out the bond
+  contrast of the dF image. (operator, 2026-12-11)
 - After a CO dose the head warms (to about 8 K) and settles with tau about 9 min; allow 30-45 min for Z drift.
 - Environment: other molecules around can be picked up instead of CO (a "molecule tip"); keep the pickup area away
   from the target molecules and objects of interest (>= 150-300 A), and mostly avoid molecules while scanning for
@@ -82,6 +93,7 @@ dF; a lower bias (70-80 mV) can help too.
 # after 2 scans: bias 80 mV        # optional: lower bias to encourage the pickup (remove '#' to use)
 every 3 scans: tip_tune 5 A at 0 mV
 # every 4 scans: pulse 2 V        # optional: bias pulse up to +-4 V (remove '#' to use)
+after 5 scans: afm_test 3.5 Hz    # no clear halo yet, good tip: AFM test decides (operator, 2026-12-11)
 after 8 scans: ask_operator
 ```
 

@@ -111,9 +111,13 @@ def check_co_pick(P):
 #   bias <mV> mV | current <pA> pA       change the pickup gap for the following scans (hard limits apply)
 #   ask_operator                         stop and ask
 #   pulse <V> V                          bias pulse (GVP 'bias pulse', relative dU) on clean ground, |V| <= 4
+#   afm_test [<x> Hz]                    short constant-height AFM test on a homogeneous molecule (decides whether
+#                                        the tip is CO), only with base dF better than -x Hz (default 3.5)
 CO_DIP_MAX_A = 20.0
 CO_PULSE_MAX_V = 4.0           # hard limit (operator, 2026-12-09); also the controller's Level-1 GVP limit
 CO_PULSE_AUTO_V = 2.0          # up to this |V| the pulse runs with 'Auto-approve dips', above: your click
+CO_AFM_TEST_DF_HZ = 3.5        # afm_test default: base dF must be better than -3.5 Hz (operator: "sub 3..4 Hz")
+CO_AFM_TEST_DF_RANGE = (0.5, 5.0)
 
 
 def parse_co_rules(md_text):
@@ -136,12 +140,15 @@ def parse_co_rules(md_text):
         a = re.match(r"^tip_tune\s+([\d.]+)\s*a(?:\s+at\s+(-?[\d.]+)\s*mv)?$", act)
         g = re.match(r"^(bias|current)\s+(-?[\d.]+)\s*(mv|pa)$", act)
         pu = re.match(r"^pulse\s+([-+]?[\d.]+)\s*v$", act)
+        at = re.match(r"^afm_test(?:\s+([\d.]+)\s*hz)?$", act)
         if a:
             r.update(action="tip_tune", depth_A=float(a.group(1)), bias_mV=float(a.group(2) or 0.0))
         elif g:
             r.update(action=g.group(1), value=float(g.group(2)))
         elif pu:
             r.update(action="pulse", pulse_V=float(pu.group(1)))
+        elif at:
+            r.update(action="afm_test", df_max_Hz=float(at.group(1) or CO_AFM_TEST_DF_HZ))
         elif act in ("ask_operator", "ask"):
             r.update(action="ask_operator")
         else:
@@ -163,6 +170,8 @@ def check_co_rule(r):
         return out
     if r["action"] == "pulse" and not 0 < abs(r["pulse_V"]) <= CO_PULSE_MAX_V:
         return [f"pulse {r['pulse_V']} V outside 0..+-{CO_PULSE_MAX_V:.0f} V"]
+    if r["action"] == "afm_test" and not CO_AFM_TEST_DF_RANGE[0] <= r["df_max_Hz"] <= CO_AFM_TEST_DF_RANGE[1]:
+        return [f"afm_test dF limit {r['df_max_Hz']} Hz outside {CO_AFM_TEST_DF_RANGE[0]}..{CO_AFM_TEST_DF_RANGE[1]} Hz"]
     if r["action"] == "bias" and not L["bias_mV_abs"][0] <= abs(r["value"]) <= L["bias_mV_abs"][1]:
         return [f"bias {r['value']} mV outside |{L['bias_mV_abs'][0]:.0f}..{L['bias_mV_abs'][1]:.0f}| mV"]
     if r["action"] == "current" and not L["current_pA"][0] <= r["value"] <= L["current_pA"][1]:

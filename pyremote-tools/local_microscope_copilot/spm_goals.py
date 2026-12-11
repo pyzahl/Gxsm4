@@ -1585,6 +1585,57 @@ def co_pick_scan_started(name):
     return cp["n"]
 
 
+AFM_TEST_RULES = {"max_height_spread": 0.15, "min_from_candidates_A": 150.0, "min_from_dips_A": 60.0,
+                  "min_from_step_A": 40.0, "min_gap_A": 30.0, "length_A": (15.0, 150.0), "hazard_margin_A": 50.0}
+
+
+def choose_afm_test_molecule(name, folder):
+    """CO check by AFM (operator, 2026-12-11): a short constant-height test over a good-looking molecule on clean, flat,
+    homogeneous ground decides whether the tip is CO when the STM halo is only marginal. Pick from the newest scans
+    of this coarse site: chain / molecule cluster, fully imaged, evenly high (no bright specks = not spotty), isolated,
+    on terrace (not at a step), away from hazards, dip sites and >= 150 A from the goal's candidates (a test must not
+    risk an object of interest). Best gnr_candidates score first. Returns the feature + 'scan', or {'error': ...}."""
+    import spm_agent as AG
+    import spm_navigation as N
+    R = AFM_TEST_RULES
+    sc, gvps = O.session_index(folder, since_t=time.time() - 48 * 3600)
+    t0 = N.site_start(load_state(name))
+    sc = [x for x in sc if x["mtime"] >= t0]
+    if not sc:
+        return {"error": "no scan at this coarse site yet"}
+    dips = [d["xy"] for d in O.dip_sites(gvps)]
+    cands = [c["xy"] for c in assess(name)["candidates"] if c.get("this_site", True)]
+    why = {}
+    for s in list(reversed(sc))[:4]:                    # newest first
+        try:
+            fm = O.feature_map(s["key"], s["chans"], dip_xy=dips)
+        except Exception as e:                          # e.g. a file still being written
+            why["unreadable " + s["name"][-12:]] = str(e)[:60]
+            continue
+        ok = []
+        for f in AG.gnr_candidates(fm, n=99, goal=""):
+            xy = f["xy"]
+            tests = (("spotty", float(f.get("height_spread") or 1.0) <= R["max_height_spread"]),
+                     ("size", R["length_A"][0] <= f["length_A"] <= R["length_A"][1]),
+                     ("crowded", f.get("gap_A", 0) >= R["min_gap_A"]),
+                     ("step", f.get("near_step_A") is None or f["near_step_A"] >= R["min_from_step_A"]),
+                     ("hazard", not AG._box_hits_hazard(xy, max(f["length_A"], 30.0), fm.get("hazards") or [],
+                                                        margin_A=R["hazard_margin_A"])),
+                     ("candidate", min([math.hypot(xy[0] - c[0], xy[1] - c[1]) for c in cands] or [1e9])
+                      >= R["min_from_candidates_A"]),
+                     ("dip", min([math.hypot(xy[0] - d[0], xy[1] - d[1]) for d in dips] or [1e9])
+                      >= R["min_from_dips_A"]))
+            bad = [k for k, good in tests if not good]
+            for k in bad:
+                why[k] = why.get(k, 0) + 1
+            if not bad:
+                ok.append(f)
+        if ok:
+            return dict(ok[0], scan=s["name"] if "name" in s else os.path.basename(s["key"]))
+    return {"error": "no homogeneous, isolated test molecule on flat ground in the newest scans"
+                     + (f" (rejected: {why})" if why else " (no molecules found)")}
+
+
 def _substrate_key(s):
     return "".join(ch for ch in str(s or "").lower() if ch.isalnum())          # 'Au(111)' -> 'au111'
 

@@ -355,11 +355,14 @@ class AgentExecutorMixin:
         return st.get("current_pA"), st
 
     # ---- plan builders ----
-    def agent_plan(self, kind, step_A, margin_frac=0.25, range_A=None):
+    def agent_plan(self, kind, step_A, margin_frac=0.25, range_A=None, center=None, goal=None):
+        """center/goal given (e.g. the CO-pick AFM test): plan on that position instead of the last proposal"""
         last = getattr(self, "_agent_last", None) or {}
+        if center is not None:
+            last = {"goal": goal}
         prop = last.get("proposal") or {}
         par = prop.get("parameters") or {}
-        center = par.get("center_xy_A") or par.get("target_xy_A")
+        center = center or par.get("center_xy_A") or par.get("target_xy_A")
         if not center:
             return "No target: run 'Propose next step' first (a proposal with a target position).", self._ag_plan_md()
         # target extent: patch range of the proposal (already includes some margin) -> use the object length if known
@@ -904,6 +907,13 @@ class AgentExecutorMixin:
             if r["action"] in ("tip_tune", "pulse"):
                 G.co_pick_mark(goal, key)
                 return self._ag_plan_co_reconfigure(goal, folder, r, done)
+            if r["action"] == "afm_test":
+                G.co_pick_mark(goal, key)
+                msg = self._ag_plan_co_afm_test(goal, folder, r, done)
+                if msg:
+                    return msg
+                note.append(f"rule '{r['text']}' skipped ({self._ag_afm_test_skip})")
+                continue
         cp = G.co_pick_count(goal)
         P.update(cp.get("gap") or {})                  # gap changes made by the rules
         bad = SP.check_co_pick(P)
@@ -942,6 +952,47 @@ class AgentExecutorMixin:
         return (f"**CO pick scan {n}/{nmax}** with {src}: {P['bias_mV']:.0f} mV / {P['current_pA']:.1f} pA, "
                 f"{spd:.0f} A/s, {rng:.0f} A frame on clean ground. When the CO spots show a halo type **co on** in *Steer the agent*.",
                 self._ag_plan_md())
+
+    def _ag_plan_co_afm_test(self, goal, folder, rule, done):
+        """CO pick rule 'afm_test [x Hz]' (operator, 2026-12-11): no clear CO halo for a while and a good tip -> short
+        constant-height AFM test over a homogeneous (non-spotty) molecule on clean flat ground; bond contrast = CO tip.
+        Only with base dF at the reference gap better than -x Hz and a stable tip. Returns (msg, plan md) or None
+        (skipped, reason in self._ag_afm_test_skip; the pickup scans go on). The AFM steps are Level 2 (your clicks)."""
+        import spm_goals as G
+        thr = float(rule.get("df_max_Hz") or 3.5)
+        t = (G.load_state(goal).get("tip") or {})
+        d = t.get("base_dF_flat_Hz") if t.get("at_ref_gap") else None
+        if d is None:
+            self._ag_afm_test_skip = "no base dF at the reference gap yet"
+            return None
+        if d < -thr or t.get("unstable"):
+            self._ag_afm_test_skip = (f"tip not good enough: base dF {d:+.2f} Hz (needs better than -{thr:.1f} Hz)"
+                                      + (", unstable" if t.get("unstable") else ""))
+            return None
+        m = G.choose_afm_test_molecule(goal, folder)
+        if m.get("error"):
+            self._ag_afm_test_skip = m["error"]
+            return None
+        xy, L = m["xy"], float(m.get("length_A") or 30.0)
+        rng = round(min(200.0, max(60.0, 1.6 * L)), 0)
+        msg, _ = self.agent_plan("afm", None, range_A=rng, center=xy, goal=goal)
+        pl = self._agent_plan or {}
+        if pl.get("kind") != "afm":
+            return msg, self._ag_plan_md()
+        pl["kind"] = "co_afm_test"
+        pl["steps"].append({"title": "Judge the AFM test: bond contrast -> type 'co on'; only blurred/dark -> no CO: "
+                                     "'Abort -> STM', then Start / continue plan (back to pickup scans)",
+                            "level": 1, "auto": False,
+                            "fn": lambda: {"note": "operator judges the AFM test ('co on' or continue pickup)"}})
+        G.ledger_add(goal, {"kind": "co_afm_test", "xy": xy, "length_A": L, "scan": m.get("scan"),
+                            "base_dF_Hz": d, "rule": rule["text"], "after_scans": done})
+        G.discussion_add(goal, "system", f"(agent) CO pick: {done} scans without a clear CO halo, base dF {d:+.2f} Hz "
+                                         f"-> AFM test over a homogeneous molecule at ({xy[0]:.0f}, {xy[1]:.0f}) A "
+                                         f"(L {L:.0f} A, from {m.get('scan')}; rule '{rule['text']}')")
+        return (f"**CO pick: {done} scans without a clear CO halo, tip good ({d:+.2f} Hz) -> rule '{rule['text']}':** "
+                f"short constant-height AFM test over a homogeneous molecule at ({xy[0]:.0f}, {xy[1]:.0f}) A, "
+                f"{L:.0f} A long, from {m.get('scan')}. AFM steps are Level 2 (your clicks). Bond contrast = CO: type "
+                "**co on**.", self._ag_plan_md())
 
     def _ag_plan_co_reconfigure(self, goal, folder, rule, done):
         """CO pick rule 'tip_tune <d> A at <b> mV' or 'pulse <V> V': reconfigure the apex on clean ground (also when base
