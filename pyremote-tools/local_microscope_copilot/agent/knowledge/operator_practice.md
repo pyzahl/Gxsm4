@@ -58,7 +58,12 @@ compact: true
 2. Scan over the molecule and step Z down slowly (10-20 pm) until the dF contrast looks right.
 3. The small tunnel current at 1 mV is the proximity gauge: good tip -> repulsive (bond) contrast at about
    10-30 pA; blunt tip may need 100 pA or more (the 0.1 nA protection limit sits right there).
-4. Contrast but blurry -> slow second pass (about 15 A/s). Only dark/black -> go closer in small steps.
+4. Contrast but blurry -> slow second pass. Only dark/black -> go closer in small steps.
+   Scan speed (operator, 2026-12-11): 15 A/s is normally fine (agent AFM default); 20 A/s = fast; down to 8 A/s
+   (very slow) helps in noisy conditions.
+   Current level ("Fuzzy Level", the safety lift; default 0.1 nA): may be raised up to 0.25 nA at 1 mV when needed
+   -- poor contrast and Z already starts responding (lifting) as 100 pA is reached. Never above 0.25 nA; only in
+   constant height at ~1 mV. (operator, 2026-12-11)
 5. Watch in constant height (default channels CH0 Z/Topo, CH1 Current, CH2 dFrequency; operator, 2026-12-09):
    Z is the constant set height, EXCEPT where the current level (0.1 nA) is exceeded -- then Z goes above the set
    height to avoid a crash. Z lifts = the tip is at the limit there (streaky dF lines over that molecule). dF is the

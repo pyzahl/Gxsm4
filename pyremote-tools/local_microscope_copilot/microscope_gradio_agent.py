@@ -189,7 +189,7 @@ def build_agent_tab(gr, backend):
             with gr.Row():
                 st_in = gr.Textbox(label="Steer the agent", scale=5, lines=1,
                                    placeholder="#3 zoom | #3 afm | #2 avoid  (numbers of the live scan picture)  |  "
-                                               "P75 afm | zoom x y [len]  |  co on / co off / co reset  |  new site [scan#]  |  "
+                                               "P75 afm | zoom x y [len]  |  co on / co off / co reset  |  advisor good / advisor bad  |  new site [scan#]  |  "
                                                "or plain advice for the planner")
                 st_btn = gr.Button("Send", scale=1)
             st_msg = gr.Markdown()
@@ -328,6 +328,10 @@ def build_lifecycle_controls(gr, backend):
 
 # --------------------------------------------------------------------------------------------- plan executor (P2)
 APPROACH_TARGET_PA = (50.0, 60.0)     # stop the Z approach in this current window
+AFM_SPEED_DEFAULT_A_S = 15.0         # constant-height scan speed: 15 normally fine, 20 fast (operator, 2026-12-11)
+AFM_SPEED_SLOW_A_S = 8.0             # very slow: helps in noisy conditions
+AFM_LEVEL_RAISED_NA = 0.25           # fuzzy level may go up to 0.25 nA at 1 mV (poor contrast, Z responds at 100 pA)
+AFM_LEVEL_MAX_BIAS_V = 0.005         # ... only at constant-height AFM bias (~1 mV)
 APPROACH_ABORT_PA = 80.0              # retract immediately above this (current-level protection is 100 pA)
 APPROACH_STEP_PM = 10.0               # Z step per increment
 APPROACH_MAX_PM = 300.0               # never lower Z by more than this in one approach run
@@ -405,7 +409,7 @@ class AgentExecutorMixin:
             P.append({"title": "Stop scan and move tip onto the molecule (frame centre, local 0,0)", "level": 1,
                       "auto": True, "fn": self._ag_step_tip_to_center})
             P.append({"title": "AFM mode (as Shift-F4 / sf4.py): Z ref = averaged Z, fast-return 3, current-level "
-                               "0.1 nA, bias 1 mV, 20 A/s", "level": 2, "auto": False, "fn": self._ag_step_afm_mode})
+                               "0.1 nA, bias 1 mV, 15 A/s", "level": 2, "auto": False, "fn": self._ag_step_afm_mode})
             P.append({"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps until current "
                                f"{APPROACH_TARGET_PA[0]:.0f}-{APPROACH_TARGET_PA[1]:.0f} pA (abort > "
                                f"{APPROACH_ABORT_PA:.0f} pA, max {APPROACH_MAX_PM:.0f} pm)", "level": 2, "auto": False,
@@ -748,13 +752,18 @@ class AgentExecutorMixin:
         mn = re.match(r"^(new site|hyperjump done|coarse done|clear map)\s*(\d+)?$", low)
         if mn:
             return self.agent_new_site(goal, mn.group(2) or ""), ""
+        if xy is None and low in ("advisor good", "advisor bad", "advice good", "advice bad"):
+            self._advisor().label(goal, low.split()[1])
+            return f"**Advisor rated {low.split()[1]}** (recorded in logs/advisor.jsonl for later evaluation).", ""
         if xy is None and low in ("co on", "co tip on", "co off", "co tip off"):
             on = low.endswith("on")
+            self._advisor().label(goal, "co_on" if on else "co_off")
             r = self.goal_co_tip(goal, on)
             return (f"**{r}** " + ("The CO-tip interrupt takes over: AFM on the best target (Level-2 steps need your "
                                    "clicks)." if on else "The plan goes back to CO pickup when it needs a CO tip.")), ""
         if xy is None and low in ("co reset", "co-reset", "co again"):
             G.co_pick_count(goal, reset=True)
+            self._advisor().label(goal, "co_reset")
             return "**CO pick:** counter reset -- the next pickup scans run again (Start / continue plan).", ""
         if xy is None:                                             # free text = advice for the planner
             G.discussion_add(goal, "operator", f"(advice) {t}")
@@ -1361,14 +1370,26 @@ class AgentExecutorMixin:
         return f"Aborted, back to STM mode: {json.dumps(res, default=str)[:300]}", self._ag_plan_md()
 
     def agent_followup(self, which, arm):
-        """after the first constant-height pass: 'slow' = rescan at 15 A/s, 'closer' = Z 10-20 pm closer"""
+        """after the first constant-height pass: 'slow' = rescan at 8 A/s (noise), 'closer' = Z 15 pm closer,
+        'level' = raise the AFM current level (fuzzy level, safety lift) 0.1 -> 0.25 nA at ~1 mV (operator, 2026-12-11:
+        when the contrast is poor and Z already starts responding as 100 pA is reached)"""
         blocked = self.require_control_level(2, "agent follow-up") or self.require_arm(arm, "agent follow-up")
         if blocked:
             return json.dumps(blocked), self._ag_plan_md()
         def _do():
+            global AFM_CURRENT_LEVEL_PA
+            if which == "level":
+                b = self._ag_get("dsp-fbs-bias")
+                if b is None:
+                    return {"dry_run": True}
+                if abs(b) > AFM_LEVEL_MAX_BIAS_V:
+                    return {"stop": f"bias {b * 1000:.1f} mV: the 0.25 nA level is only for constant-height AFM at ~1 mV"}
+                r = self._ag_set("dsp-fbs-mx0-current-level", AFM_LEVEL_RAISED_NA)
+                AFM_CURRENT_LEVEL_PA = AFM_LEVEL_RAISED_NA * 1000.0
+                return r
             if which == "slow":
                 self.runner.call_gxsm("stopscan", name="agent_stop_for_slow")
-                r = self._ag_set("dsp-fbs-scan-speed-scan", 15)
+                r = self._ag_set("dsp-fbs-scan-speed-scan", AFM_SPEED_SLOW_A_S)
                 chk = self._ag_scan_sanity()
                 if chk.get("stop"):
                     return chk
@@ -1624,9 +1645,12 @@ class AgentExecutorMixin:
             time.sleep(0.1)
         z = float(sum(zs) / len(zs))
         out = self._ag_set("dsp-adv-dsp-zpos-ref", round(z, 2))
+        global AFM_CURRENT_LEVEL_PA
+        # 15 A/s is normally fine (20 fast, 8 very slow for noise; operator 2026-12-11)
         for ref, v in (("dsp-adv-scan-fast-return", 3), ("dsp-fbs-mx0-current-level", 0.1), ("dsp-fbs-bias", 0.001),
-                       ("dsp-fbs-scan-speed-scan", 20)):
+                       ("dsp-fbs-scan-speed-scan", AFM_SPEED_DEFAULT_A_S)):
             out.update(self._ag_set(ref, v))
+        AFM_CURRENT_LEVEL_PA = 100.0
         out["z_ref_A"] = round(z, 2)
         if getattr(self, "_ag_scanwatch", None) is not None:
             self._ag_scanwatch.afm_mode = True
@@ -1685,8 +1709,9 @@ def build_agent_exec_controls(gr, backend, ui=None):
             ex_hj = gr.Button("Plan: hyperjump")
             ex_abort = gr.Button("Abort -> STM", variant="stop")
         with gr.Row():
-            ex_slow = gr.Button("Contrast: slow second pass (15 A/s)")
+            ex_slow = gr.Button("Noisy: slow pass (8 A/s)")
             ex_closer = gr.Button("Only dark: Z 15 pm closer")
+            ex_level = gr.Button("Poor contrast, Z responds at 100 pA: current level 0.25 nA")
         ex_msg = gr.Markdown()
         ex_plan = gr.Markdown()
     ex_zoom.click(lambda s: backend.agent_plan("zoom", s), ex_step, [ex_msg, ex_plan])
@@ -1704,6 +1729,7 @@ def build_agent_exec_controls(gr, backend, ui=None):
     ex_abort.click(backend.agent_abort_to_stm, ex_arm, [ex_msg, ex_plan])
     ex_slow.click(lambda a: backend.agent_followup("slow", a), ex_arm, [ex_msg, ex_plan])
     ex_closer.click(lambda a: backend.agent_followup("closer", a), ex_arm, [ex_msg, ex_plan])
+    ex_level.click(lambda a: backend.agent_followup("level", a), ex_arm, [ex_msg, ex_plan])
     if ui is None:
         return
     with gr.Accordion("Scan watch and plan continuation", open=True):
@@ -1717,6 +1743,9 @@ def build_agent_exec_controls(gr, backend, ui=None):
             lw_cont = gr.Checkbox(value=True, label="Continue toward goal when the scan ends")
             lw_protect = gr.Dropdown(choices=PROTECT_CHOICES, value=PROTECT_CHOICES[0],
                                      label="On severe event (needs Arm + level >= 1)")
+            lw_adv = gr.Checkbox(value=True, label="LLM advisor (background, shadow only)",
+                                 info="second opinion on major next-step / CO decisions; never executes; "
+                                      "max 1 call / 10 min, GPU only if VRAM + RAM allow")
         with gr.Row():
             lw_fig = gr.Plot(label="Live scan (local ScanX/ScanY, frame centre 0)")
             lw_md = gr.Markdown("_Scan watch off._")
@@ -1730,6 +1759,7 @@ def build_agent_exec_controls(gr, backend, ui=None):
     if ui.get("cp_btn") is not None:
         ui["cp_btn"].click(backend.checkpoint_answer, [ui["sgoal"], ui["folder"], ui["cp_verdict"], ui["cp_comment"]],
                            [ex_arm, ex_auto, ex_dip_auto, lw_on, lw_cont, ex_msg, ex_plan])
+    lw_adv.input(backend.advisor_enable, lw_adv, ex_msg)
     lw_timer = gr.Timer(value=2.0, active=True)
     lw_timer.tick(backend.agent_live_tick,
                   [lw_on, lw_cont, ex_auto, ex_arm, lw_protect, ui["folder"], ui["scen"], ui["backend"], ui["live"],
@@ -1981,6 +2011,33 @@ class AgentLiveMixin:
         ids.append({"n": len(ids) + 1, "xy": list(f["xy"]), "length_A": f.get("length_A"), "kind": f["kind"]})
         return len(ids)
 
+    def _ag_live_cand(self, st, n, f):
+        """the goal candidate (P-id) or operator target at a numbered live object, so '#2' in the picture and 'P93'
+        in the plan / advisor text can be matched (operator, 2026-12-12); cached per state.json mtime"""
+        goal = getattr(self, "_ag_sgoal", None) or getattr(self, "_ag_cur_goal", None)
+        if not _goal_ok(goal):
+            return None
+        try:
+            import spm_goals as G
+            p = G.goal_path(goal, "state.json")
+            mt = os.path.getmtime(p)
+            cache = getattr(self, "_ag_cand_cache", None)
+            if not cache or cache[0] != (goal, mt):
+                gs = G.load_state(goal)
+                pts = [(cid, c["xy"]) for cid, c in (gs.get("candidates") or {}).items()]
+                pts += [(t["id"], t["xy"]) for t in gs.get("operator_targets") or [] if t.get("xy")]
+                cache = self._ag_cand_cache = ((goal, mt), pts)
+            r = max(40.0, 0.5 * float(f.get("length_A") or 0))
+            d, cid = min(((math.hypot(xy[0] - f["xy"][0], xy[1] - f["xy"][1]), cid) for cid, xy in cache[1]),
+                         default=(1e9, None))
+            cid = cid if d <= r else None
+        except Exception:
+            cid = None
+        for o in st.get("live_ids") or []:
+            if o["n"] == n:
+                o["cid"] = cid
+        return cid
+
     def _ag_live_figure(self, img, meta, fmap, st):
         import numpy as np
         import matplotlib
@@ -2016,7 +2073,8 @@ class AgentLiveMixin:
                 tx, ty = lx + r, ly
             if f["kind"] in ("chain", "molecule_cluster", "island"):
                 n = self._ag_live_num(st, f)
-                ax.text(tx, ty, f"#{n}", color=col, fontsize=9, weight="bold")
+                cid = self._ag_live_cand(st, n, f)
+                ax.text(tx, ty, f"#{n}" + (f" {cid}" if cid else ""), color=col, fontsize=9, weight="bold")
             elif f["kind"] == "hazard":
                 ax.text(tx, ty, "!", color=col, fontsize=11, weight="bold")
         pl = getattr(self, "_agent_plan", None)
@@ -2027,6 +2085,16 @@ class AgentLiveMixin:
                 ax.plot(l_.x_A, l_.y_A, "*", color="#ffdc00", ms=16, mec="k")
                 ax.add_patch(plt.Circle((l_.x_A, l_.y_A), 50, fill=False, ec="#ffdc00", lw=1.2, ls="--"))
                 ax.text(l_.x_A + 12, l_.y_A + 12, "DIP", color="#ffdc00", fontsize=10, weight="bold")
+            except Exception:
+                pass
+        tgt = (getattr(self, "_ag_last_action", None) or {})
+        if pl and pl.get("kind") in ("zoom", "afm", "survey") and tgt.get("candidate") and st.get("settings"):
+            try:                                     # the plan's target candidate, so 'P93' in the text has a place
+                from microscope_coordinates import ScanGeometry
+                l_ = ScanGeometry.from_settings(st["settings"]).world_to_local(*pl["target"])
+                ax.plot(l_.x_A, l_.y_A, "+", color="#30ff60", ms=18, mew=2)
+                ax.text(l_.x_A + 6, l_.y_A - 14, f"{tgt['candidate']} (plan target)", color="#30ff60", fontsize=9,
+                        weight="bold")
             except Exception:
                 pass
         q = st.get("quality") or {}
@@ -2181,6 +2249,51 @@ class AgentLiveMixin:
         return "\n\n".join(L)
 
     # ---- continue the plan when a scan ends ----
+    def _advisor(self):
+        """the background shadow advisor (LLM second opinion, no authority; spm_advisor.py)"""
+        adv = getattr(self, "_shadow_adv", None)
+        if adv is None:
+            import spm_advisor
+            adv = self._shadow_adv = spm_advisor.ShadowAdvisor(vram_used_mb, MODEL_VRAM_MB, VRAM_LIMIT_MB)
+        return adv
+
+    def advisor_enable(self, on):
+        self._advisor().enabled = bool(on)
+        return ("**LLM advisor on** (background, shadow only: it never executes; at most one call per 10 min, GPU only "
+                "when VRAM and RAM allow)." if on else "LLM advisor off.")
+
+    ADV_SPONT_CO_S = 1800.0      # CO check on ordinary STM scans (spontaneous pickup): at most every 30 min
+
+    def _advisor_submit(self, sgoal, folder, prev_plan, m):
+        """after a goal step was decided: a CO check after CO-related scans, else a next-step opinion -- only when
+        the decision is a major one (the plan kind changed, or the agent waits / asks)"""
+        try:
+            import spm_advisor
+            pl = getattr(self, "_agent_plan", None)
+            a = getattr(self, "_ag_last_action", None) or {}
+            new_kind = pl.get("kind") if pl and pl["next"] < len(pl["steps"]) else None
+            det = {"plan": new_kind, "steps": [s["title"] for s in (pl or {}).get("steps", [])[:4]] if new_kind else [],
+                   "action": {k: a.get(k) for k in ("action", "why", "step", "candidate") if k in a},
+                   "msg": re.sub(r"\s+", " ", m or "")[:400]}
+            pk = (prev_plan or {}).get("kind")
+            import spm_goals as G
+            gs = G.load_state(sgoal)
+            tip = gs.get("tip") or {}
+            spont = (pk in ("zoom", "survey") and not gs.get("co_tip") and tip.get("at_ref_gap")
+                     and time.time() - getattr(self, "_adv_spont_t", 0) > self.ADV_SPONT_CO_S)
+            if pk in spm_advisor.CO_PLANS:
+                self._advisor().submit("co_check", sgoal, folder, det, prev_plan=pk)
+            elif spont:
+                # a CO can also be picked up during ordinary STM scans at the reference gap (2026-12-12: CO halo
+                # in a zoom series, seen by the operator only): look for it now and then, not only after pickup scans
+                self._adv_spont_t = time.time()
+                self._advisor().submit("co_check", sgoal, folder, dict(det, note="ordinary STM scan, no CO tip "
+                                       "known: check for a spontaneous pickup (halo on the CO spots)"), prev_plan=pk)
+            elif new_kind != pk or new_kind is None:
+                self._advisor().submit("next_step", sgoal, folder, det, prev_plan=pk)
+        except Exception:
+            pass
+
     def _ag_continue(self, cont, auto, arm, folder, scen, be, live, goal, sgoal=None):
         out = {}
         _pl = getattr(self, "_agent_plan", None)
@@ -2189,6 +2302,7 @@ class AgentLiveMixin:
             # a scientific goal is active and no plan is pending: update the evidence, follow the playbook
             md, fig, js = self._goal_think(sgoal, folder, "baseline (rules, instant)")
             m, plan = self.goal_plan_next(sgoal)
+            self._advisor_submit(sgoal, folder, _pl, m)
             pl = getattr(self, "_agent_plan", None)
             started = ""
             if auto and pl and pl.get("goal") == sgoal and pl["next"] == 0 and pl["steps"] and \
@@ -2293,6 +2407,13 @@ class AgentLiveMixin:
         if st.pop("fig_new", False) and st.get("fig") is not None:
             res["fig"] = st["fig"]
         md = w.summary_md() + (f"\n\n_{st['msg']}_" if st.get("msg") else "")
+        leg = [f"#{o['n']} = {o['cid']}" for o in st.get("live_ids") or [] if o.get("cid")]
+        if leg:
+            md += "\n\n**Live picture:** " + ", ".join(leg) + " (others: no known candidate)"
+        try:
+            md += "\n\n" + self._advisor().summary_md()
+        except Exception:
+            pass
         return res["fig"], md, res["prop_md"], res["prop_json"], res["prop_map"], res["plan"], res["msg"]
 
 
@@ -2491,6 +2612,28 @@ class GoalGuiMixin:
         m, plan = self._goal_plan_next(goal)
         pl = getattr(self, "_agent_plan", None)
         a = self._ag_last_action or {}
+        if pl is not None and pl is not before and pl.get("kind") in ("zoom", "survey"):
+            n = self._ag_same_plan_count(goal, pl)
+            if n >= self.REPEAT_PLAN_MAX:
+                # loop guard (2026-12-12: 30 identical zoom frames on P93 overnight): the same frame again without
+                # anything changing -> that candidate's zoom failed, plan once more; without a candidate: ask
+                import spm_goals as G
+                cid = a.get("candidate")
+                why = f"same {pl['kind']} frame planned {n + 1}x in a row without progress"
+                self._agent_plan = before = None
+                if cid:
+                    G.zoom_no_progress(goal, cid, why)
+                    m2, plan = self._goal_plan_next(goal)
+                    m = f"**Loop guard:** {why} -- {cid} set aside, next move instead.\n\n" + m2
+                    pl, a = getattr(self, "_agent_plan", None), self._ag_last_action or {}
+                    if pl is not None and self._ag_same_plan_count(goal, pl) >= self.REPEAT_PLAN_MAX:
+                        self._agent_plan = pl = None
+                        m = f"**Loop guard:** {why}, and the next plan repeats too -- stopped, please steer."
+                        plan = self._ag_plan_md()
+                else:
+                    pl = None
+                    m = f"**Loop guard:** {why} -- stopped, please steer ('zoom x y', '#N zoom', 'new site', advice)."
+                    plan = self._ag_plan_md()
         if pl is not None and pl is not before:
             self._ag_ledger({"kind": "agent_plan", "plan": pl.get("kind"), "step": a.get("step"),
                              "why": a.get("why"), "steps": [x["title"] for x in pl["steps"]],
@@ -2499,6 +2642,26 @@ class GoalGuiMixin:
             self._ag_ledger({"kind": "agent_wait", "plan": None, "step": a.get("step"), "why": a.get("why"),
                              "msg": re.sub(r"\s+", " ", m)[:400]}, goal)
         return m, plan
+
+    REPEAT_PLAN_MAX = 2          # identical zoom/survey frames in a row; the next identical one is refused
+
+    def _ag_same_plan_count(self, goal, pl):
+        """how many agent_plan entries in a row (newest first) in the ledger have the same frame as pl; an operator
+        input or a verdict in between resets it"""
+        import spm_goals as G
+        sig = [x["title"] for x in pl["steps"]][1:3]          # 'Frame centre -> target' + 'Scan geometry'
+        n = 0
+        for r in reversed(G.ledger(goal)[-400:]):
+            k = r.get("kind")
+            if k == "agent_plan":
+                if r.get("plan") == pl.get("kind") and (r.get("steps") or [])[1:3] == sig:
+                    n += 1
+                    continue
+                break
+            if k in ("verdict", "operator_advice", "operator_focus", "new_site", "co_tip", "agent_wait",
+                     "zoom_no_progress", "operator_target_zoomed"):
+                break
+        return n
 
     def _goal_plan_next(self, goal):
         import spm_goals as G

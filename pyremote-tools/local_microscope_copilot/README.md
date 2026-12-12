@@ -48,6 +48,8 @@ This folder contains:
 - `copilot_services.sh`: local start/stop/restart/status helper for Ollama and
   the Gradio GUI.
 - `install_ollama.sh`: downloaded official Ollama Linux installer.
+- `docs/manual/`: the user manual (LuaLaTeX, `make` builds
+  `local_microscope_copilot_manual.pdf`).
 - `docs/`: microscope controller manual, tip-improvement plan, pyremote C++/Python
   bridge references, and codebase overview notes. Start with
   `docs/project_memory.md` to recover the current design context and

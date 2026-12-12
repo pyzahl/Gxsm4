@@ -51,6 +51,14 @@ after 8 scans: ask_operator
 - A CO tip shows itself: CO molecules on the surface turn from faint dark spots (metal tip) into small spots WITH A
   HALO (ring); the image gets sharper; often an abrupt, persistent Z + dF step between scan lines at the moment of
   pickup. The operator confirms ("CO tip on now" in the Run tab).
+- A CO can also be picked up SPONTANEOUSLY during ordinary STM scans at the reference gap (100 mV / 10 pA), with
+  no pickup scan or tip action: 2026-12-12 the operator saw the halo on the CO spots in the last of a series of
+  identical 200 A zoom frames (1 A/px), which the agent had not noticed. Look for the halo in EVERY STM scan while
+  no CO tip is known. The halo need not be perfect or symmetric: a clear but asymmetric halo is good enough for an
+  AFM test (operator). (operator, 2026-12-12)
+- CONFIRMED (2026-12-12): that spontaneously picked-up, visibly asymmetric CO gave fully bond-resolved constant-height
+  HR-AFM (1 mV, dF range about -16 .. +4 Hz) over a whole molecular cluster. Asymmetry of the halo is no reason to
+  reject a CO tip: run the AFM test.
 - Keep it: gentle scanning at the reference gap, no tip actions, keep away from tall objects and dense molecule
   areas; use it at once for the AFM targets (a CO tip is rare and short-lived). When it is lost (halo gone, dF step
   back): untick "CO tip on now".

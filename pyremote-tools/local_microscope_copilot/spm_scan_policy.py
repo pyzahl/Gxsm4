@@ -4,8 +4,8 @@
 STM (feedback on):  range up to 4000 A (long), pixel >= 0.7 A (finer is hardly useful in STM -- that needs AFM),
                     coarser pixels for big maps; speed by purpose: quick check / overview 2..3 lines/s, good-quality
                     scan ~1 line/s (operator, 2026-12-08); at most 700 A/s.
-AFM (constant height): pixel 0.15 A quick view, 0.12..0.10 A for nice images; speed 20 A/s quick start, 15 A/s or
-                    less for nice images.
+AFM (constant height): pixel 0.15 A quick view, 0.12..0.10 A for nice images; speed 20 A/s fast, 15 A/s normally
+                    fine, down to 8 A/s (very slow) in noisy conditions (operator, 2026-12-11).
 Points follow from range / pixel. Every agent scan goes through scan_setup(); plans may ask, the policy clamps.
 """
 STM_RANGE_MAX_A = 4000.0
@@ -15,7 +15,7 @@ STM_SPEED_MAX_A_S = 700.0
 STM_LINES_PER_S = {"quick": 2.5, "quality": 1.0}   # operator: quick check / overview 2..3 lines/s, good quality ~1
 STM_LINES_PER_S_RANGE = (0.5, 3.0)
 AFM_PIXEL = {"quick": 0.15, "nice": 0.12, "best": 0.10}
-AFM_SPEED = {"quick": 20.0, "nice": 15.0, "best": 12.0}
+AFM_SPEED = {"quick": 20.0, "nice": 15.0, "best": 12.0, "noisy": 8.0}
 POINTS_MAX = 4096
 
 

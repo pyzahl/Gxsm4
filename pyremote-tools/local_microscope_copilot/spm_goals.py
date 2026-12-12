@@ -584,15 +584,33 @@ def _zoom_obs(c_state, max_px=0.75):
 
 def _empty_zoom(c, st):
     """a fine frame (<= 0.75 A/px) centred on the candidate, taken after its last sighting, did not see it again:
-    the candidate is not there (e.g. it belongs to an earlier coarse site) -- do not zoom on it again"""
+    the candidate is not there (e.g. it belongs to an earlier coarse site) -- do not zoom on it again.
+    A candidate only ever seen cut by a frame edge gets a CONTEXT frame first (spm_navigation.zoom_frame: 2x length at
+    ~1 A/px); that frame counts too: if it does not show the pair again, the pair is not there (2026-12-12: 30
+    identical 200 A context frames on P93 -- the observer saw a single ribbon there, and no rule ended the loop)"""
     last = c.get("last_t") or 0
+    obs = (st.get("candidates", {}).get(c["id"]) or {}).get("obs") or []
+    edge_only = bool(obs) and all(o.get("at_edge") for o in obs)
+    px_max = 1.05 if edge_only else 0.75
     for f in (st.get("frames") or {}).values():
-        if (f.get("pixel_A") or 9) > 0.75 or (f.get("t") or 0) <= last + 60:
+        if (f.get("pixel_A") or 9) > px_max or (f.get("t") or 0) <= last + 60:
             continue
         r = float((f.get("range_A") or [0])[0] or 0)
         if math.hypot(f["offset_A"][0] - c["xy"][0], f["offset_A"][1] - c["xy"][1]) <= 0.25 * r:
             return True
     return False
+
+
+def zoom_no_progress(name, cid, why):
+    """the agent's loop guard: the same frame was planned again and again without progress -> this candidate's zoom
+    counts as failed, the playbook moves on (next pair or new ground)"""
+    st = load_state(name)
+    pb = st.setdefault("playbook", {})
+    pb.setdefault("zoomed", {})[cid] = "failed"
+    if pb.get("candidate") == cid:
+        pb.pop("candidate", None)
+    save_state(name, st)
+    ledger_add(name, {"kind": "zoom_no_progress", "candidate": cid, "why": why})
 
 
 def _pick(how, A, st, pb):
@@ -608,7 +626,10 @@ def _pick(how, A, st, pb):
             if zoomed.get(c["id"]) not in ("failed", "absent") and _empty_zoom(c, st):
                 zoomed[c["id"]] = "absent"
                 ledger_add(st["goal"], {"kind": "candidate_absent", "candidate": c["id"], "xy": c["xy"],
-                                        "note": "fine zoom on its position found nothing -- not at this place"})
+                                        "note": "fine zoom on its position found nothing -- not at this place"
+                                        if all(not o.get("at_edge") for o in (st.get("candidates", {}).get(c["id"])
+                                                                             or {}).get("obs") or [{}])
+                                        else "context frame on it shows no pair there (edge-cut sighting only)"})
         C = [c for c in C if c["status"] in TOUCHING and zoomed.get(c["id"]) not in ("failed", "absent")]
         cur = pb.get("candidate")
         if cur and any(c["id"] == cur for c in C) and zoomed.get(cur) not in ("failed", "absent"):

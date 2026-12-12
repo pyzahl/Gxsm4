@@ -264,8 +264,11 @@ def _smooth(z, k=2):
     if k <= 0:
         return z
     w = np.ones(2 * k + 1) / (2 * k + 1)
-    z = np.apply_along_axis(lambda r: np.convolve(r, w, mode="same"), 1, z)
-    return np.apply_along_axis(lambda c: np.convolve(c, w, mode="same"), 0, z)
+    # 'full' sliced to the input length: mode='same' returns len(w) when the kernel is longer than the row/column
+    # (live scan, first 16 lines, k = 8 -> 17 rows: "operands could not be broadcast (16,200) (17,200)")
+    conv = lambda r: np.convolve(r, w, mode="full")[k:k + len(r)]
+    z = np.apply_along_axis(conv, 1, z)
+    return np.apply_along_axis(conv, 0, z)
 
 
 def _label(mask):

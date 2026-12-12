@@ -1274,7 +1274,12 @@ static PyObject* remote_get(PyObject *self, PyObject *args)
                 }
 
                 PI_DEBUG_GP (DBG_L1, "Py_Type: %s", Py_TYPE(args)->tp_name);
-                PI_DEBUG_GP (DBG_L1, "ObjRepr: %s", PyObject_Repr(args));
+                PyObject *prepr = PyObject_Repr(args); // new ref
+                if (prepr){
+                        const char *crepr = PyUnicode_AsUTF8(prepr);
+                        PI_DEBUG_GP (DBG_L1, "ObjRepr: %s", crepr ? crepr : "?");
+                        Py_DECREF(prepr);
+                }
 
                 return Py_BuildValue("i", -1);
         }
@@ -1385,9 +1390,10 @@ static PyObject* remote_action(PyObject *self, PyObject *args)
                         npy_intp dims[2];
                         dims[0] = 3; // max 5
                         dims[1] = idle_data.ra_info->data_length;
+                        // data_vector[0] points into a HwI-owned (static) buffer: no OWNDATA, numpy must never free() it.
+                        // "N" hands our reference to the tuple ("O" would add one and leak the array object).
                         PyObject* pyarr = PyArray_SimpleNewFromData(2, dims, NPY_DOUBLE, (void*)idle_data.ra_info->data_vector[0]);
-                        PyArray_ENABLEFLAGS((PyArrayObject*) pyarr, NPY_ARRAY_OWNDATA);
-                        return Py_BuildValue("Os", pyarr, idle_data.ra_info->return_data); // Python code will receive the array as numpy array.
+                        return Py_BuildValue("Ns", pyarr, idle_data.ra_info->return_data); // Python code will receive the array as numpy array.
                 }
                 if ( idle_data.ra_info->return_data){
                         PI_DEBUG_GP (DBG_L1, "remote_action: returned with return_data string: %s ", idle_data.ra_info->return_data);
@@ -1506,7 +1512,7 @@ static PyObject* remote_rtquery(PyObject *self, PyObject *args)
                         npy_intp dims[1] = { idle_data.n };
                         if (idle_data.n > 0){
                                 PyObject *signal_arr = PyArray_SimpleNewFromData(1, dims, NPY_DOUBLE, (void*)idle_data.arr);
-                                return Py_BuildValue("fffO",  idle_data.vec[0], idle_data.vec[1], idle_data.vec[2], signal_arr);
+                                return Py_BuildValue("fffN",  idle_data.vec[0], idle_data.vec[1], idle_data.vec[2], signal_arr); // N: steal ref, no leak
                         }
                 }
                 return Py_BuildValue("fff",  idle_data.vec[0], idle_data.vec[1], idle_data.vec[2]);
@@ -2148,7 +2154,7 @@ static PyObject* remote_getslice(PyObject *self, PyObject *args)
                 g_message ("TEST POINT: if a segfault happens past this point, there is a clash between python+numpy running vs. gxsm4 is been compiled/linked with. A custom Python Venv can cause that. Please align versions.");
                 PyObject* pyarr = PyArray_SimpleNewFromData(2, dims, NPY_DOUBLE, (void*)darr2);
                 PyArray_ENABLEFLAGS((PyArrayObject*) pyarr, NPY_ARRAY_OWNDATA);
-                return Py_BuildValue("O", pyarr); // Python code will receive the array as numpy array.
+                return pyarr; // new reference, owns darr2 -> freed with the array (Py_BuildValue("O") leaked the whole copy per call)
         } else
 		return Py_BuildValue("i", -1);
 
@@ -2190,7 +2196,7 @@ static PyObject* remote_getslice_v(PyObject *self, PyObject *args)
                 g_message ("TEST POINT: if a segfault happens past this point, there is a clash between python+numpy running vs. gxsm4 is been compiled/linked with. A custom Python Venv can cause that. Please align versions.");
                 PyObject* pyarr = PyArray_SimpleNewFromData(2, dims, NPY_DOUBLE, (void*)darr2);
                 PyArray_ENABLEFLAGS((PyArrayObject*) pyarr, NPY_ARRAY_OWNDATA);
-                return Py_BuildValue("O", pyarr); // Python code will receive the array as numpy array.
+                return pyarr; // new reference, owns darr2 -> freed with the array (Py_BuildValue("O") leaked the whole copy per call)
         } else
 		return Py_BuildValue("i", -1);
 
@@ -2267,6 +2273,7 @@ static PyObject* remote_getprobe_event(PyObject *self, PyObject *args)
                                 PyObject* pyarr = PyArray_SimpleNewFromData(2, dims, NPY_DOUBLE, (void*)darr2);
                                 PyObject* pyarrposxy = PyArray_SimpleNewFromData(1, dimsxy, NPY_DOUBLE, (void*)darrxy);
                                 PyArray_ENABLEFLAGS((PyArrayObject*) pyarr, NPY_ARRAY_OWNDATA);
+                                PyArray_ENABLEFLAGS((PyArrayObject*) pyarrposxy, NPY_ARRAY_OWNDATA); // darrxy is malloc'ed too
 
                                 PyTuple_SetItem(ret, 0, pyarr );
                                 PyTuple_SetItem(ret, 1, labels );
@@ -4061,7 +4068,7 @@ void py_gxsm_console::show_stderr(const gchar *str)
 void py_gxsm_console::initialize_stderr_redirect(PyObject *d)
 {
         // new redirection of stdout/err capture
-        run_string ("import redirection\n"
+        Py_XDECREF (run_string ("import redirection\n"
                     "import sys\n"
                     "class StdoutCatcher:\n"
                     "    def write(self, stuff):\n"
@@ -4077,7 +4084,7 @@ void py_gxsm_console::initialize_stderr_redirect(PyObject *d)
                     "sys.stderr = StderrCatcher()\n",
                     Py_file_input,
                     d,
-                    d, this); //##
+                    d, this)); //## run_string returns a new ref (or NULL)
 }
 
 PyObject *py_gxsm_console::create_environment(const gchar *filename) {
@@ -4096,6 +4103,7 @@ PyObject *py_gxsm_console::create_environment(const gchar *filename) {
 
         plugin_filename = Py_BuildValue("s", filename);
         PyDict_SetItemString(d, "__file__", plugin_filename);
+        Py_XDECREF(plugin_filename); // SetItemString does not steal the reference
         PySys_SetArgv(0, argv);
 
         PI_DEBUG_GM(DBG_L2, "set up stderr redirection");
@@ -4103,7 +4111,7 @@ PyObject *py_gxsm_console::create_environment(const gchar *filename) {
 
         if (d) {
                 PI_DEBUG_GM(DBG_L2, "import gxsm module.");
-                run_string("import gxsm\n", Py_file_input, d, d, this);
+                Py_XDECREF (run_string("import gxsm\n", Py_file_input, d, d, this));
         }
 
         return d;
@@ -4209,8 +4217,9 @@ gpointer py_gxsm_console::PyRunConsoleThread(gpointer user_data)
                                 }
                         }
 
-                        s->ret = pygc->run_string(s->cmd, s->mode, d, d,
-                                                  pygc);
+                        // result is not used: release it (new ref, Py_None for file input)
+                        Py_XDECREF (pygc->run_string(s->cmd, s->mode, d, d, pygc));
+                        s->ret = NULL;
                         thread_state = PyEval_SaveThread ();
 
                         g_free (s->cmd);
@@ -4262,8 +4271,8 @@ gpointer py_gxsm_console::PyRunActionScriptThread(gpointer user_data)
                 // TODO: Do we want extra info to show up in console?
                 // Note that all messages are passed to console currently
                 // (via redirection_stdouredirect).
-                py_gxsm_console::run_string (s->cmd, s->mode, d, d,
-                                             pygc);
+                Py_XDECREF (py_gxsm_console::run_string (s->cmd, s->mode, d, d,
+                                                         pygc)); // result not used: release new ref
                 --pygc->action_script_running;
 
                 PI_DEBUG_GM(DBG_L2, "Pyremote Plugin: Python action script thread ending.");
@@ -5212,13 +5221,14 @@ int pickle_pyobject_to_buffer(PyObject* obj, char *buffer, size_t max_buffer_len
                         g_warning("Error: too big");
                         res = -3;
                 }
-                Py_DECREF(pickled_bytes);
+                PyBuffer_Release(&view); // GetBuffer holds a ref on pickled_bytes until released
         } else {                        
                 /* Error occurred (e.g., the element doesn't support the buffer protocol) */
                 PyErr_Print();
                 g_warning("Error: Could not get buffer from tuple element");
                 res = -2;
         }
+        Py_DECREF(pickled_bytes);
 
         return res;
 }
@@ -5367,7 +5377,13 @@ gpointer PySHMServer_Run(gpointer data){
                                                 gstate = PyGILState_Ensure();
 
                                                 // convert SHM block to PyObject
-                                                PyObject* py_args = unpickle_from_buffer(shm_data_ptr+128);
+                                                PyObject* py_args = unpickle_from_buffer(shm_data_ptr+128); // new ref
+                                                if (!py_args){
+                                                        *(gint64*)(shm_data_ptr+100) = -5; // RETURN code Error: bad args block
+                                                        g_warning ("PySHM: could not unpickle arguments for >gxsm.%s(..)<", ml->ml_name);
+                                                        PyGILState_Release(gstate);
+                                                        break;
+                                                }
 
                                                 PyObject *pstr = PyObject_Str(py_args);
                                                 if (pstr != NULL) {
@@ -5400,6 +5416,10 @@ gpointer PySHMServer_Run(gpointer data){
                                                         PI_DEBUG_GM(DBG_L2, "OK");
                                                         *(gint64*)(shm_data_ptr+100) = 0; // RETURN code ok. Return data is ready.
                                                 }
+                                                // both are new references owned here -- release them (leaked every PySHM call before)
+                                                Py_XDECREF(ret);
+                                                Py_DECREF(py_args);
+                                                if (PyErr_Occurred()) PyErr_Clear();
 
                                                 PyGILState_Release(gstate);
                                         } else {

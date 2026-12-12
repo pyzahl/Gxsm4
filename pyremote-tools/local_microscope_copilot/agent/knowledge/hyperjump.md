@@ -40,6 +40,9 @@ compact: true
   measure over the recent 64 lines, correct dsp-adv-scan-slope-x, verify). Agent rule: in the first scan at a new
   site and ALWAYS before constant-height AFM: fast-X slope <= 0.001 A/A, else correct; if the correction makes it
   worse, restore the previous value and ask the operator. Important for constant-height AFM.
+- LN2 refill (operator, 2026-12-11): the operator retracts Z for the fill; afterwards expect creep for about an hour
+  (Z re-extension + thermal settling). In that hour: level checks on every new frame, watch the AFM dF background
+  drift (tip creeping closer), avoid long constant-height maps or re-check the height often.
 - Pre-requisite (operator, 2026-12-08): automatic levelling needs a mostly flat surface. The operator can level on
   steps and with molecules by inspecting the scan lines; the agent uses a robust slope (median of pixel-to-pixel
   differences, steps / molecule edges excluded) and only levels by itself if >= 60 % of each line is on one terrace
