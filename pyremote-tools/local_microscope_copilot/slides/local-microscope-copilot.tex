@@ -837,6 +837,45 @@ Notes: the reasoning behind each step.
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Example: one sample site, 3.5 days of scan frames}
+  \vspace{-4pt}
+  \centering
+  \includegraphics[width=\textwidth,height=0.66\textheight,keepaspectratio]{figures/site-scan-map.png}
+  \par\vspace{0pt}
+  \begin{columns}[T,onlytextwidth]
+    \column{0.13\textwidth}
+    \column{0.43\textwidth}
+      \tiny
+      \begin{itemize}
+        \setlength{\itemsep}{0pt}
+        \item One coarse position, 12-09 to 12-13: 161 scans, 57 frames, numbered in order of first use.
+          A new site starts with an overview at offset 0,0 (orange, 1).
+        \item \textbf{Operator} (1--26): zooms cluster around a few known objects.
+      \end{itemize}
+    \column{0.43\textwidth}
+      \tiny
+      \begin{itemize}
+        \setlength{\itemsep}{0pt}
+        \item \textbf{Agent} (blue): 27--32 led to the HR-AFM frame (32); later 900\,\AA{} survey tiles on
+          the half-frame grid (34--54) with short zooms on candidates.
+        \item No reachable frontier left: the agent stopped and asked for a coarse move.
+      \end{itemize}
+  \end{columns}
+  \note{\footnotesize
+    \textbf{Talk track, about 1 min}
+    \begin{enumerate}
+      \item This is a real site map, drawn from the scan headers only: every frame outline, numbered in the
+        order it was first used.
+      \item The operator's frames are concentrated: people return to what they already know is interesting.
+      \item The agent's survey tiles fill the reachable area systematically; candidates get a short zoom and are
+        dropped when the zoom shows nothing.
+      \item When the area was used up, the agent did not move on its own; the coarse move stays with the operator.
+        Coarse moves are now logged, so the next map starts exactly at the move.
+    \end{enumerate}
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Finding, labelling and ranking features of interest}
   \begin{columns}[T,onlytextwidth]
     \column{0.49\textwidth}

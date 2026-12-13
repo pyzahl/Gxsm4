@@ -330,6 +330,11 @@ def build_lifecycle_controls(gr, backend):
 APPROACH_TARGET_PA = (50.0, 60.0)     # stop the Z approach in this current window
 AFM_SPEED_DEFAULT_A_S = 15.0         # constant-height scan speed: 15 normally fine, 20 fast (operator, 2026-12-11)
 AFM_SPEED_SLOW_A_S = 8.0             # very slow: helps in noisy conditions
+AFM_SPEED_QUICK_A_S = 20.0           # Z-adjust and test windows (operator workflow 2026-12-12)
+AFM_PIXEL_A = 0.125                  # constant-height pixel: 200 A frame -> 1600 px (operator, 2026-12-12)
+AFM_STAY_MAX_RANGE_A = 256.0         # stay in the current STM frame for AFM up to this range (<= 2048 px)
+AFM_BORDER_FRAC, AFM_BORDER_MIN_A = 0.10, 8.0   # final frame: whole object + a decent border on each side
+AFM_ZADJ_FRAC, AFM_ZADJ_MIN_A = 0.6, 30.0       # Z-adjust SLS window: the molecule core only (slow scan = Z steps)
 AFM_LEVEL_RAISED_NA = 0.25           # fuzzy level may go up to 0.25 nA at 1 mV (poor contrast, Z responds at 100 pA)
 AFM_LEVEL_MAX_BIAS_V = 0.005         # ... only at constant-height AFM bias (~1 mV)
 APPROACH_ABORT_PA = 80.0              # retract immediately above this (current-level protection is 100 pA)
@@ -387,7 +392,17 @@ class AgentExecutorMixin:
                             quality="quality" if kind == "zoom" else "quick")   # zoom images are judged: ~1 line/s
         rng, step_A, pts, spd = pol["range_A"], pol["pixel_A"], pol["points"], pol["speed_A_s"]
         P = []
+        stay = None
+        if kind == "afm":
+            stay = self._ag_afm_stay_frame(center, ext)
         P.append({"title": "Stop scan (if running)", "level": 1, "auto": True, "fn": self._ag_step_stop})
+        if stay:
+            P += self._ag_afm_stage_steps(center, ext, stay)
+            self._agent_plan = {"kind": kind, "steps": P, "next": 0, "log": [], "target": center,
+                                "range_A": stay["range_A"], "goal": last.get("goal")}
+            return (f"Plan '{kind}' with {len(P)} steps ready: AFM inside the current {stay['range_A']:.0f} A STM frame "
+                    f"(SLS windows, the STM image stays as context). Check it, then execute step by step.",
+                    self._ag_plan_md())
         P.append({"title": f"Frame centre (OffsetX/Y) -> target ({center[0]:.1f}, {center[1]:.1f}) A", "level": 1,
                   "auto": True, "fn": lambda c=center, r=rng: self._ag_step_offset(c, r)})
         P.append({"title": f"Scan geometry: range {rng:.0f} A ({ext:.0f} A + {int(margin_frac*100)} % margin each side), "
@@ -406,16 +421,7 @@ class AgentExecutorMixin:
             P.append({"title": f"Level check before constant height: fast X slope <= {self.LEVEL_MAX_SLOPE} A/A, "
                                "correct if needed (important for AFM)", "level": 1, "auto": True,
                       "fn": lambda g=last.get("goal"): self._ag_step_level_check(g)})
-            P.append({"title": "Stop scan and move tip onto the molecule (frame centre, local 0,0)", "level": 1,
-                      "auto": True, "fn": self._ag_step_tip_to_center})
-            P.append({"title": "AFM mode (as Shift-F4 / sf4.py): Z ref = averaged Z, fast-return 3, current-level "
-                               "0.1 nA, bias 1 mV, 15 A/s", "level": 2, "auto": False, "fn": self._ag_step_afm_mode})
-            P.append({"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps until current "
-                               f"{APPROACH_TARGET_PA[0]:.0f}-{APPROACH_TARGET_PA[1]:.0f} pA (abort > "
-                               f"{APPROACH_ABORT_PA:.0f} pA, max {APPROACH_MAX_PM:.0f} pm)", "level": 2, "auto": False,
-                      "fn": self._ag_step_z_approach})
-            P.append({"title": "Start constant-height scan; then judge: contrast -> 'Slow second pass', "
-                               "only dark -> 'Z closer'", "level": 2, "auto": False, "fn": self._ag_step_start})
+            P += self._ag_afm_stage_steps(center, ext, {"range_A": rng, "new_frame": True})
         self._agent_plan = {"kind": kind, "steps": P, "next": 0, "log": [], "target": center, "range_A": rng,
                             "goal": last.get("goal")}
         warn = ""
@@ -426,6 +432,59 @@ class AgentExecutorMixin:
         except Exception:
             pass
         return f"Plan '{kind}' with {len(P)} steps ready. Check it, then execute step by step.{warn}", self._ag_plan_md()
+
+    def _ag_afm_stay_frame(self, center, ext):
+        """AFM inside the current STM frame (operator 2026-12-12: do not move, keep the context) when the frame holds
+        the object + border and is small enough for the AFM pixel (<= AFM_STAY_MAX_RANGE_A). None -> new frame."""
+        if self.runner.dry_run:
+            return None
+        try:
+            from microscope_coordinates import ScanGeometry
+            S = self.runner._scan_settings(0)
+            geo = ScanGeometry.from_settings(S)
+            rng = float(geo.range_x_A)
+            if not (0 < rng <= AFM_STAY_MAX_RANGE_A):
+                return None
+            loc = geo.world_to_local(center[0], center[1])
+            half = ext / 2.0 + max(AFM_BORDER_MIN_A, AFM_BORDER_FRAC * ext)
+            if abs(loc.x_A) + half > geo.range_x_A / 2.0 or abs(loc.y_A) + half > geo.range_y_A / 2.0:
+                return None
+            return {"range_A": rng, "local": [round(loc.x_A, 1), round(loc.y_A, 1)], "new_frame": False}
+        except Exception:
+            return None
+
+    def _ag_afm_stage_steps(self, center, ext, frame):
+        """the operator's constant-height sequence in SLS windows: AFM pixel -> tip on molecule -> AFM mode -> Z
+        approach -> (1) Z-adjust window over the molecule core, 20 A/s -> (2) test: object + border, 20 A/s ->
+        (3) final image of that window, 15 A/s, same Z"""
+        border = max(AFM_BORDER_MIN_A, AFM_BORDER_FRAC * ext)
+        fw = ext + 2.0 * border
+        zw = min(fw, max(AFM_ZADJ_MIN_A, AFM_ZADJ_FRAC * ext))
+        npx = int(round(frame["range_A"] / AFM_PIXEL_A))
+        t = lambda w, v: self._ag_afm_minutes(w, w, v)
+        P = [{"title": f"AFM pixel: keep the {frame['range_A']:.0f} A frame, {npx} px ({AFM_PIXEL_A} A/px) -- the STM "
+                       "image stays as context", "level": 1, "auto": True, "fn": self._ag_step_afm_pixels},
+             {"title": f"Stop scan and move the tip onto the molecule ({center[0]:.0f}, {center[1]:.0f}) A", "level": 1,
+              "auto": True, "fn": lambda c=center: self._ag_step_tip_to_target(c)},
+             {"title": "AFM mode (as Shift-F4 / sf4.py, agent copy): Z ref = averaged Z, fast-return 3, bias 1 mV, "
+                       "current-level 0.1 nA (0.25 nA via the follow-up when needed)", "level": 2, "auto": False,
+              "fn": self._ag_step_afm_mode},
+             {"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps until current "
+                       f"{APPROACH_TARGET_PA[0]:.0f}-{APPROACH_TARGET_PA[1]:.0f} pA (abort > "
+                       f"{APPROACH_ABORT_PA:.0f} pA, max {APPROACH_MAX_PM:.0f} pm)", "level": 2, "auto": False,
+              "fn": self._ag_step_z_approach},
+             {"title": f"(1) Z adjust: SLS {zw:.0f} x {zw:.0f} A over the molecule core, {AFM_SPEED_QUICK_A_S:.0f} A/s "
+                       f"(~{t(zw, AFM_SPEED_QUICK_A_S):.0f} min) -- watch it: only dark -> 'Z closer' while it scans "
+                       "(the next lines show the new height); bonds visible -> next step", "level": 2, "auto": False,
+              "fn": lambda c=center, w=zw: self._ag_step_afm_window(c, w, w, AFM_SPEED_QUICK_A_S, "z_adjust")},
+             {"title": f"(2) Test: SLS {fw:.0f} x {fw:.0f} A = whole object + {border:.0f} A border, "
+                       f"{AFM_SPEED_QUICK_A_S:.0f} A/s (~{t(fw, AFM_SPEED_QUICK_A_S):.0f} min), same Z -- stop it as "
+                       "soon as it looks right", "level": 2, "auto": False,
+              "fn": lambda c=center, w=fw: self._ag_step_afm_window(c, w, w, AFM_SPEED_QUICK_A_S, "test")},
+             {"title": f"(3) Final image: same {fw:.0f} A window, {AFM_SPEED_DEFAULT_A_S:.0f} A/s "
+                       f"(~{t(fw, AFM_SPEED_DEFAULT_A_S):.0f} min), same Z", "level": 2, "auto": False,
+              "fn": lambda c=center, w=fw: self._ag_step_afm_window(c, w, w, AFM_SPEED_DEFAULT_A_S, "final")}]
+        return P
 
     def _ag_publish(self):
         """executor status -> goal state, so the chat models know what is planned, done and waiting (no guessing)"""
@@ -989,6 +1048,8 @@ class AgentExecutorMixin:
         if pl.get("kind") != "afm":
             return msg, self._ag_plan_md()
         pl["kind"] = "co_afm_test"
+        # a test needs only the Z-adjust window over the molecule (stage 1); test/final frames follow with 'co on'
+        pl["steps"] = [x for x in pl["steps"] if not x["title"].startswith(("(2)", "(3)"))]
         pl["steps"].append({"title": "Judge the AFM test: bond contrast -> type 'co on'; only blurred/dark -> no CO: "
                                      "'Abort -> STM', then Start / continue plan (back to pickup scans)",
                             "level": 1, "auto": False,
@@ -1363,6 +1424,7 @@ class AgentExecutorMixin:
         res = self.run_microscope_operation("agent: abort to STM", _do, blocking=True)
         if getattr(self, "_ag_scanwatch", None) is not None:
             self._ag_scanwatch.afm_mode = False
+        self._ag_afm_sls = None              # the next STM start clears the SLS window again (scan sanity)
         pl = getattr(self, "_agent_plan", None)
         if pl:
             pl["log"].append(f"{time.strftime('%H:%M:%S')} ABORT -> STM: {json.dumps(res, default=str)[:200]}")
@@ -1390,7 +1452,7 @@ class AgentExecutorMixin:
             if which == "slow":
                 self.runner.call_gxsm("stopscan", name="agent_stop_for_slow")
                 r = self._ag_set("dsp-fbs-scan-speed-scan", AFM_SPEED_SLOW_A_S)
-                chk = self._ag_scan_sanity()
+                chk = self._ag_scan_sanity(keep_sls=getattr(self, "_ag_afm_sls", None) is not None)
                 if chk.get("stop"):
                     return chk
                 self.runner.call_gxsm("startscan", name="agent_start_slow")
@@ -1436,7 +1498,7 @@ class AgentExecutorMixin:
     SCAN_SANITY = (("MainAutoSave", "TRUE", "Auto Save"),     # else the scan is not saved
                    ("SCAN-REPEAT", "FALSE", "Repeat"))        # else the scan never ends and the plan never continues
 
-    def _ag_scan_sanity(self):
+    def _ag_scan_sanity(self, keep_sls=False):
         """operator rule (2026-12-08): before an agent scan, Auto Save must be ON, Repeat OFF and SLS off -- a human
         may have (un)ticked them. Corrected and verified via the GXSM remote actions [UN|GET]CHECK-... and the SLS
         entries SPMC-sls-xs/xn/ys/yn (all 0 = SLS off)."""
@@ -1456,7 +1518,9 @@ class AgentExecutorMixin:
                 out[label] = have
         # SLS (sub line scan) off: all four SLS values 0 has the same effect as unticking SLS (operator, 2026-12-08)
         sls = {k: float(gx.get("SPMC-sls-" + k) or 0) for k in ("xs", "xn", "ys", "yn")}
-        if any(sls.values()):
+        if keep_sls:                 # the agent's own constant-height SLS window (AFM stages): keep it
+            out["SLS"] = f"kept {sls}"
+        elif any(sls.values()):
             for k in sls:
                 gx.set("SPMC-sls-" + k, 0)
                 time.sleep(0.1)
@@ -1604,8 +1668,8 @@ class AgentExecutorMixin:
         st = G.load_state(goal)
         return float(st.get("leveled_t") or 0) < N.site_start(st)
 
-    def _ag_step_start(self):
-        chk = self._ag_scan_sanity()
+    def _ag_step_start(self, keep_sls=False):
+        chk = self._ag_scan_sanity(keep_sls=keep_sls)
         if chk.get("stop"):
             return chk
         rec = self.runner.call_gxsm("startscan", name="agent_startscan")
@@ -1636,6 +1700,107 @@ class AgentExecutorMixin:
         rec = self.runner.move_to_scan_xy_fields_verified(0.0, 0.0)
         return {"moved_to_local": [0.0, 0.0], "status": getattr(rec, "status", rec if isinstance(rec, dict) else "?")}
 
+    # ---- constant-height AFM in SLS windows (operator workflow, 2026-12-12) ----
+    # The operator keeps the STM frame (context), raises the pixel count to ~0.125 A/px and scans constant height only
+    # in SLS sub-windows set from a rectangle: (1) small window over the molecule core to adjust Z (a full frame per Z
+    # step would take forever), (2) a test of the whole object + border at 20 A/s, (3) the final image of that window
+    # at 15 A/s. The agent computes the same windows from the target position and size.
+    @staticmethod
+    def _ag_sls_pixels(S, center, w_A, h_A):
+        """SLS window {xs, xn, ys, yn} (pixels of the current frame) for a w x h A box centred on the world point"""
+        from microscope_coordinates import ScanGeometry
+        geo = ScanGeometry.from_settings(S)
+        loc = geo.world_to_local(center[0], center[1])
+        tl = geo.local_to_pixel(loc.x_A - w_A / 2.0, loc.y_A + h_A / 2.0)
+        nx, ny = int(geo.points_x), int(geo.points_y)
+        xs = max(1, min(nx - 3, int(round(tl.px))))
+        ys = max(1, min(ny - 3, int(round(tl.py))))
+        xn = max(2, min(nx - 1 - xs, int(round(w_A / geo.step_x_A)) + 1))
+        yn = max(2, min(ny - 1 - ys, int(round(h_A / geo.step_y_A)) + 1))
+        return {"xs": xs, "xn": xn, "ys": ys, "yn": yn}, geo
+
+    @staticmethod
+    def _ag_afm_minutes(w_A, h_A, speed_A_s, px_A=AFM_PIXEL_A):
+        """constant-height time per window: lines x line time; factor 1.43 = forward + 3x faster return + line overhead,
+        calibrated on scan 733 (867 lines x 114 A at 15 A/s took ~157 min)"""
+        return (h_A / px_A) * (w_A / speed_A_s) * 1.43 / 60.0
+
+    def _ag_step_afm_pixels(self):
+        """same frame, AFM pixel size: points = range / 0.125 A. GXSM keeps the STM image (resampled) as context."""
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        S = self.runner._scan_settings(0)
+        rng = float(S.get("RangeX") or 0)
+        if not rng:
+            return {"stop": "no scan range readable"}
+        pts = int(round(rng / AFM_PIXEL_A))
+        r = self._ag_step_geometry(rng, pts)
+        r["pixel_A"] = round(rng / pts, 4)
+        return r
+
+    def _ag_step_tip_to_target(self, center):
+        """stop the scan and move the tip onto the target molecule (local scan coordinates of the world point)"""
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        from microscope_coordinates import ScanGeometry
+        self.runner.call_gxsm("stopscan", name="agent_stop_before_move")
+        busy = self.scan_is_busy_report()
+        if busy.get("busy"):
+            time.sleep(2.0)
+            busy = self.scan_is_busy_report()
+            if busy.get("busy"):
+                return {"stop": "scan/GVP still busy: " + busy.get("reason", "")}
+        loc = ScanGeometry.from_settings(self.runner._scan_settings(0)).world_to_local(center[0], center[1])
+        rec = self.runner.move_to_scan_xy_fields_verified(round(loc.x_A, 1), round(loc.y_A, 1))
+        return {"moved_to_local": [round(loc.x_A, 1), round(loc.y_A, 1)],
+                "status": getattr(rec, "status", rec if isinstance(rec, dict) else "?")}
+
+    def _ag_step_afm_window(self, center, w_A, h_A, speed_A_s, stage):
+        """stop, set the SLS window (w x h A on the target) and the speed, start constant height in that window only"""
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        self.runner.call_gxsm("stopscan", name="agent_stop_before_sls")
+        time.sleep(1.0)
+        win, geo = self._ag_sls_pixels(self.runner._scan_settings(0), center, w_A, h_A)
+        if geo.step_x_A > 0.2:
+            return {"stop": f"pixel {geo.step_x_A:.2f} A is too coarse for constant-height AFM -- run the AFM pixel step"}
+        out = {"stage": stage, "sls": win, "window_A": [round(w_A, 1), round(h_A, 1)],
+               "est_min": round(self._ag_afm_minutes(w_A, h_A, speed_A_s), 1)}
+        for k in ("xs", "xn", "ys", "yn"):
+            out.update(self._ag_set("SPMC-sls-" + k, win[k]))
+            time.sleep(0.1)
+        out.update(self._ag_set("dsp-fbs-scan-speed-scan", float(speed_A_s)))
+        self._ag_afm_sls = dict(win, stage=stage)
+        out.update(self._ag_step_start(keep_sls=True))
+        return out
+
+    def _ag_stm_z_reference(self, center, r_mol_A=3.0, band_A=20.0):
+        """STM Topo-Z (CH0, A) of the current scan image at the target: z_mol = median within r_mol_A of the target,
+        z_sub = 10th percentile of a +-band_A row band (substrate). None if not readable."""
+        if not center or self.runner.dry_run:
+            return None
+        try:
+            import numpy as np
+            from microscope_coordinates import ScanGeometry
+            gx = self.runner.connect()
+            geo = ScanGeometry.from_settings(self.runner._scan_settings(0))
+            loc = geo.world_to_local(center[0], center[1])
+            pp = geo.local_to_pixel(loc.x_A, loc.y_A)
+            ny, nx = int(geo.points_y), int(geo.points_x)
+            b = int(band_A / geo.step_y_A)
+            y0 = max(0, int(pp.py) - b)
+            yn = max(1, min(ny, int(pp.py) + b) - y0)
+            a = np.asarray(self.runner.get_slice_array(gx, 0, 0, 0, y0, yn), float)
+            yy, xx = np.mgrid[y0:y0 + a.shape[0], 0:a.shape[1]]
+            near = np.hypot((xx - pp.px) * geo.step_x_A, (yy - pp.py) * geo.step_y_A) <= r_mol_A
+            ok = np.isfinite(a) & (a != 0)
+            if (near & ok).sum() < 4 or ok.sum() < 100:
+                return None
+            return {"z_mol_A": round(float(np.median(a[near & ok])), 2),
+                    "z_sub_A": round(float(np.percentile(a[ok], 10)), 2), "px": [int(pp.px), int(pp.py)]}
+        except Exception:
+            return None
+
     def _ag_step_afm_mode(self):
         if self.runner.dry_run:
             return {"dry_run": True}
@@ -1644,9 +1809,25 @@ class AgentExecutorMixin:
             zs.append(self._ag_get("dsp-adv-dsp-zpos-mon"))
             time.sleep(0.1)
         z = float(sum(zs) / len(zs))
+        # sf4 must run with the tip ON the molecule (still STM 100 mV / 10 pA): the averaged Z must match the STM
+        # Topo-Z over the molecule, not the substrate (operator, 2026-12-12). Checked against the scan image.
+        ref = self._ag_stm_z_reference((getattr(self, "_agent_plan", None) or {}).get("target"))
+        chk = {}
+        if ref:
+            zm, zs_ = ref["z_mol_A"], ref["z_sub_A"]
+            hgt = zm - zs_
+            chk = dict(ref, z_now_A=round(z, 2), z_now_minus_mol_A=round(z - zm, 2))
+            if hgt > 0.8 and z < zs_ + 0.35 * hgt:
+                return {"stop": f"tip is not over the molecule: Z {z:.2f} A is near the substrate level ({zs_:.2f} A), "
+                                f"the molecule is at {zm:.2f} A in the STM image -- move the tip onto it first",
+                        "z_check": chk}
         out = self._ag_set("dsp-adv-dsp-zpos-ref", round(z, 2))
+        if chk:
+            out["z_check"] = chk
         global AFM_CURRENT_LEVEL_PA
         # 15 A/s is normally fine (20 fast, 8 very slow for noise; operator 2026-12-11)
+        # start with the 0.1 nA current level as sf4.py; raised to 0.25 nA only when needed (follow-up button;
+        # operator 2026-12-12: "I usually start with 0.1 and increase as required")
         for ref, v in (("dsp-adv-scan-fast-return", 3), ("dsp-fbs-mx0-current-level", 0.1), ("dsp-fbs-bias", 0.001),
                        ("dsp-fbs-scan-speed-scan", AFM_SPEED_DEFAULT_A_S)):
             out.update(self._ag_set(ref, v))
@@ -1671,7 +1852,13 @@ class AgentExecutorMixin:
                 return {"stop": f"current {i:.0f} pA > {APPROACH_ABORT_PA:.0f} pA: backed off 30 pm",
                         "dz_pm": round((z + 0.3 - z0) * 100, 1), "current_trace_pA": trace}
             if i is not None and i >= APPROACH_TARGET_PA[0]:
-                return {"reached_pA": round(i, 1), "dz_pm": round((z - z0) * 100, 1), "current_trace_pA": trace}
+                r = {"reached_pA": round(i, 1), "dz_pm": round((z - z0) * 100, 1), "current_trace_pA": trace}
+                # usually more than 1 A below the sf4 start before the (noisy) current reaches 50-100 pA; above that
+                # hardly any contrast or inverted contrast (operator, 2026-12-12; scan 731-733: 1.3 A)
+                if (z0 - z) < 0.5:
+                    r["note"] = (f"current came after only {(z0 - z) * 100:.0f} pm (usually > 100 pm): noise spike, or "
+                                 "the tip was not over the molecule -- check the current trace before scanning")
+                return r
             if st and st.get("dF_frozen"):
                 return {"stop": "dF frozen (PLL?) during approach", "current_trace_pA": trace}
             z = z - APPROACH_STEP_PM / 100.0
@@ -1925,7 +2112,12 @@ class AgentLiveMixin:
         zl = z - np.median(z)
         lifted = zl > AFM_LIFT_A
         A = {"rows": [y0, y0 + h], "lift_max_A": round(float(zl.max()), 3),
-             "lift_pct": round(100.0 * float(lifted.mean()), 2)}
+             "lift_pct": round(100.0 * float(lifted.mean()), 2), "z_set_A": round(float(np.median(z)), 2)}
+        z0 = (getattr(self, "_agent_plan", None) or {}).get("z_start")
+        if z0 is not None:
+            # actual constant height vs the sf4 start (STM Z over the molecule): typically > 1 A below it once the
+            # current reaches 50-100 pA; less -> hardly any contrast / inverted contrast (operator, 2026-12-12)
+            A["z_below_start_A"] = round(float(z0) - A["z_set_A"], 2)
         if i_pA is not None:
             A.update(i_median_pA=round(float(np.median(i_pA)), 1), i_p99_pA=round(float(np.percentile(i_pA, 99)), 1),
                      i_max_pA=round(float(i_pA.max()), 1))
@@ -1960,6 +2152,11 @@ class AgentLiveMixin:
                                          f"{y0}-{y0 + h}: tip drifting {'closer (Z creep)' if drift < 0 else 'away'}"
                                          + (" -- current will rise over molecules" if drift < 0 else ""), "warn",
                              dF_drift_Hz=round(drift, 3))
+                if A.get("z_below_start_A") is not None and A["z_below_start_A"] < 0.7 and \
+                        A.get("dF_contrast_Hz") and (A["dF_contrast_Hz"][1] - A["dF_contrast_Hz"][0]) < 1.0:
+                    w_._emit("Z-HIGH", f"constant height only {A['z_below_start_A']:.2f} A below the sf4 start and weak "
+                                       "dF contrast: usually > 1 A down before the current reaches 50-100 pA and the "
+                                       "bonds show -- 'Z closer'", "info")
                 if abs(A["dF_row_step_Hz"]) > 0.4:
                     w_._emit("dF-ROW-STEP", f"AFM background dF step {A['dF_row_step_Hz']:+.2f} Hz at row "
                                             f"{A['dF_row_step_row']}: tip change (CO lost / picked up?)", "warn")

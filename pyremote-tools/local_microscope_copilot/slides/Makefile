@@ -2,7 +2,7 @@ TEX = local-microscope-copilot.tex
 PDF = local-microscope-copilot.pdf
 LOGO = ../../../icons/gxsm4-icon.svg
 BACKGROUNDS = backgrounds/content-background.jpeg backgrounds/dark-background.jpeg
-FIGURES = figures/meteorite-molecules.jpg figures/bnl-story-qr.png figures/co-tip-hrafm-crop.png figures/meteorite-molecule-hrafm-crop.png
+FIGURES = figures/meteorite-molecules.jpg figures/bnl-story-qr.png figures/co-tip-hrafm-crop.png figures/meteorite-molecule-hrafm-crop.png figures/site-scan-map.png
 
 .PHONY: all clean notes
 

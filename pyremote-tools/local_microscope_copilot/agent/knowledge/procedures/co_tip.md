@@ -59,6 +59,11 @@ after 8 scans: ask_operator
 - CONFIRMED (2026-12-12): that spontaneously picked-up, visibly asymmetric CO gave fully bond-resolved constant-height
   HR-AFM (1 mV, dF range about -16 .. +4 Hz) over a whole molecular cluster. Asymmetry of the halo is no reason to
   reject a CO tip: run the AFM test.
+- Reference look of a near-ideal CO tip (operator, 2026-12-12, STM after the AFM session): an adsorbed CO imaged as
+  a small, round, dark centre inside an evenly bright, round ring -- the ring of equal width and brightness all
+  around (fully symmetric = ideal). The same tip that was clearly asymmetric at pickup looked almost symmetric
+  after several hours of constant-height AFM: the CO can settle. Judge symmetry by the ring around a CO on the
+  surface; a lopsided or one-sided ring = asymmetric CO (still usable, see above).
 - Keep it: gentle scanning at the reference gap, no tip actions, keep away from tall objects and dense molecule
   areas; use it at once for the AFM targets (a CO tip is rare and short-lived). When it is lost (halo gone, dF step
   back): untick "CO tip on now".

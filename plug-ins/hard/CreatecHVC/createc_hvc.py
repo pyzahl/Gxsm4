@@ -43,6 +43,7 @@ import struct
 import array
 
 import math
+import json
 
 import requests
 import numpy as np
@@ -676,6 +677,56 @@ def get_status():
 
         return 1
 
+## Coarse motion log: the HV5 coarse moves happen outside gxsm4, so record each START/STOP
+## (1) via gxsm.logev -> "RemoteLogEv : CoarseMove ..." in Ev_<Mon><YYYY>.log and in the
+##     AutoSave folder's gxsm-session-events.log (same time line as the scans), and
+## (2) always in a local fallback file, in case gxsm4 is not running or the SHM link fails.
+## Called after the move request, so logging never delays or blocks the move itself.
+COARSE_LOG_FILE = os.path.expanduser ('~/gxsm-coarse-moves.log')
+
+## Integrated coarse step count per HV5 channel (X,Y,Z): a rough position reference.
+## Each START adds the full burst (direction * steps) -- a burst released early is still
+## counted in full (bursts are a few steps only, shorter than a click/hold).
+## Persistent across restarts in COARSE_STEPS_FILE; only the Reset button clears it.
+COARSE_STEPS_FILE = os.path.expanduser ('~/.config/gxsm4/hv5-coarse-steps.json')
+
+def load_coarse_steps():
+        try:
+                with open (COARSE_STEPS_FILE) as f:
+                        d = json.load (f)
+                return [int (d['steps'][k]) for k in range(3)], d.get ('reset', '')
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                print ('Coarse step count: starting at 0,0,0 ({})'.format (e))
+                return [0, 0, 0], time.ctime ()
+
+def save_coarse_steps():
+        try:
+                os.makedirs (os.path.dirname (COARSE_STEPS_FILE), exist_ok=True)
+                tmp = COARSE_STEPS_FILE + '.tmp'
+                with open (tmp, 'w') as f:
+                        json.dump ({'steps': CoarseSteps, 'axes': 'XYZ', 'reset': CoarseStepsReset,
+                                    'updated': time.ctime ()}, f)
+                os.replace (tmp, COARSE_STEPS_FILE)   # atomic: never a half written file
+        except OSError as e:
+                print ('Coarse step count save error:', e)
+
+def coarse_steps_text():
+        return 'sum X={} Y={} Z={}'.format (*CoarseSteps)
+
+CoarseSteps, CoarseStepsReset = load_coarse_steps ()
+
+def log_coarse_event(text):
+        line = 'CoarseMove ' + text
+        try:
+                with open (COARSE_LOG_FILE, 'a') as f:
+                        f.write ('{} {} :\n'.format (time.ctime (), line))
+        except OSError as e:
+                print ('Coarse log file error:', e)
+        try:
+                gxsm.logev (line)
+        except Exception as e:
+                print ('Coarse log via gxsm.logev failed:', e)
+
 def do_exit(button):
         Gtk.main_quit()
 
@@ -718,8 +769,15 @@ class HV5App(Gtk.Application):
                         period = float(ep[axis].get_text())
                 print ('do coarse START', dir, steps, volts, period)
                 self.thv.SetTHVCoarseMove(axis, d, steps, period, volts, True)
+                if dir == 0:   # stop button "pressed": zero step request, not a move
+                        log_coarse_event ('STOP button ' + coarse_steps_text ())
+                        return
+                CoarseSteps[axis] += d*steps
+                save_coarse_steps ()
+                self.update_coarse_steps_display ()
+                log_coarse_event ('START axis={}{} steps={} volts={:g} period={:g} {}'.format('XYZ'[axis], '+' if d > 0 else '-', steps, volts, period, coarse_steps_text ()))
 
-                
+
         def stop_coarse(self, button, a, dir, es, ev, ep):
                 print ('do coarse STOP', dir)
 
@@ -727,6 +785,22 @@ class HV5App(Gtk.Application):
                 if abs(dir) > 0:
                         axis = abs(dir)-1
                 self.thv.SetTHVCoarseMove(axis, 1, 0, 0, 0, False)
+                log_coarse_event ('STOP axis={} {}'.format('XYZ'[axis], coarse_steps_text ()))
+
+        def update_coarse_steps_display(self):
+                if getattr (self, 'coarse_steps_labels', None):
+                        for k in range(3):
+                                self.coarse_steps_labels[k].set_text ('{}'.format (CoarseSteps[k]))
+                        self.coarse_steps_reset_label.set_tooltip_text ('Integrated coarse steps since reset: ' + CoarseStepsReset)
+
+        def reset_coarse_steps(self, button):
+                global CoarseStepsReset
+                old = coarse_steps_text ()
+                CoarseSteps[:] = [0, 0, 0]
+                CoarseStepsReset = time.ctime ()
+                save_coarse_steps ()
+                self.update_coarse_steps_display ()
+                log_coarse_event ('RESET step count (was {})'.format (old))
 
 
         def set_gains(self):
@@ -991,6 +1065,21 @@ class HV5App(Gtk.Application):
                                 ep[i].set_width_chars(8)
                                 #control_list.append (ep[i])
                                 grid_chv5c.attach(ep[i], 19, 5+r, 1, 1)
+
+                        ## integrated step count (rough position reference), persistent, manual reset only
+                        self.coarse_steps_reset_label = Gtk.Label(label='Σ Steps')
+                        grid_chv5c.attach(self.coarse_steps_reset_label, 20, 3, 1, 1)
+                        self.coarse_steps_labels = [Gtk.Label(), Gtk.Label(), Gtk.Label()]
+                        for r in range(0,3):
+                                i = axis[r]
+                                self.coarse_steps_labels[i].set_width_chars(8)
+                                self.coarse_steps_labels[i].set_xalign(1.0)
+                                grid_chv5c.attach(self.coarse_steps_labels[i], 20, 5+r, 1, 1)
+                        button = Gtk.Button(label="Reset Σ")
+                        button.set_tooltip_text('Reset the integrated coarse step count to 0,0,0 (old values go to the coarse log)')
+                        button.connect("clicked", self.reset_coarse_steps)
+                        grid_chv5c.attach(button, 20, 8, 1, 1)
+                        self.update_coarse_steps_display ()
 
                         button = Gtk.Button.new_from_icon_name("media-playback-stop")
                         click_gesture = Gtk.GestureClick()

@@ -56,6 +56,12 @@ compact: true
 ## HR-AFM approach (operator, 2026-12-03)
 1. Shift-F4 over a molecule (constant height, 1 mV).
 2. Scan over the molecule and step Z down slowly (10-20 pm) until the dF contrast looks right.
+   Z check (operator, 2026-12-12): Shift-F4 must run with the tip OVER the molecule, so its start Z = the STM
+   Topo-Z over the molecule at 100 mV / 10 pA (compare with the STM image). In the first AFM SLS window the Topo-Z
+   channel shows the actual constant height. It usually ends up MORE than 1 A below the Shift-F4 start: only there
+   does the (noisy) current rise to 50-100 pA; above it there is hardly any contrast or an inverted AFM contrast.
+   The agent checks both (stop if the start Z is at the substrate level; 'Z-HIGH' hint if the window is < 0.7 A
+   below the start with weak contrast).
 3. The small tunnel current at 1 mV is the proximity gauge: good tip -> repulsive (bond) contrast at about
    10-30 pA; blunt tip may need 100 pA or more (the 0.1 nA protection limit sits right there).
 4. Contrast but blurry -> slow second pass. Only dark/black -> go closer in small steps.
@@ -64,6 +70,7 @@ compact: true
    Current level ("Fuzzy Level", the safety lift; default 0.1 nA): may be raised up to 0.25 nA at 1 mV when needed
    -- poor contrast and Z already starts responding (lifting) as 100 pA is reached. Never above 0.25 nA; only in
    constant height at ~1 mV. (operator, 2026-12-11)
+   Start with 0.1 nA and raise it only as required (operator, 2026-12-12) -- the agent's AFM mode does the same.
 5. Watch in constant height (default channels CH0 Z/Topo, CH1 Current, CH2 dFrequency; operator, 2026-12-09):
    Z is the constant set height, EXCEPT where the current level (0.1 nA) is exceeded -- then Z goes above the set
    height to avoid a crash. Z lifts = the tip is at the limit there (streaky dF lines over that molecule). dF is the
@@ -76,6 +83,29 @@ compact: true
    several small SLS patches placed AROUND the 3D part (patchwork), each at a height that suits its area, instead
    of one frame over everything. For planning: keep AFM frames off a protruding part, or scan it farther away
    (higher Z) in its own patch; streaky rows in one patch = move the patch or retract, not "bad tip".
+7. Worked example, CO tip -> best HR-AFM image (operator, 2026-12-12, reconstructed from the scan headers):
+   - CO tip seen in the agent's last STM zoom frame (200 A, 1 A/px, 100 mV / 10 pA). The operator did NOT move:
+     same frame, same offset, no new survey -- a CO tip is short-lived, use it where it is.
+   - Same 200 A frame set to 1600 px (0.125 A/px); the AFM runs as an SLS sub-window inside it, so the STM
+     context around it stays in one picture.
+   - Shift-F4 over a molecule: constant height, 1 mV. Final Z ref about 1.0 A below the STM (100 mV/10 pA) Z
+     over the molecule (-293.6 -> -294.6 A), about 0.3 A above the STM Z over bare Au (-294.9 A).
+   - WHY SLS (operator): the Z adjustment is done by scanning (very slowly) ONLY over the molecule with a small
+     SLS window -- a full frame at AFM speed would take forever per Z step. Three stages:
+     1. Z adjust: small SLS window just over the molecule(s), step Z until the contrast is right (scan 731,
+        ~86 x 76 A, 20 A/s).
+     2. A little bigger test window at that height (732, ~114 A, 20 A/s, stopped once it looked right).
+     3. Final image: frame the WHOLE object with a decent border around it, slow (733, ~114 x 115 A, 15 A/s,
+        ~2.5 h) -- the best image. The height found in stage 1 was kept for stages 2 and 3.
+   - Afterwards Shift-F3 back to STM (Z ref + 2 A, 100 mV / 10 pA, 350 A/s) and a 0.5 A/px STM check of the same
+     200 A frame.
+   - The CO survived more than 4 h of constant height. Plan rule: small SLS over the molecule for Z, then a
+     slightly bigger test, then the final frame sized to the whole object (here ~110 A) plus a border.
+   - The operator sets each SLS window visually with a rectangle object; the agent's AFM plan computes the same
+     windows from the target position/size (SPMC-sls-xs/xn/ys/yn, pixels of the current frame) and stays in the
+     STM frame. Advantages of SLS over a new zoom frame: the STM context stays, the whole object or other parts can
+     be selected next, and critical areas can be patched around into ONE image (several windows, see 6.).
+     Patch planning by the agent: not yet (operator does it).
 
 ## CO
 - CO pickup often happens by itself: good tip, clean surface, less-coordinated CO after a fresh dose, scanning at
