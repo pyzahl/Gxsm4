@@ -1157,7 +1157,7 @@ void App::reload_gxsm_plugins( gint killflag ){
 	gchar *txt = g_strdup_printf
 		(N_("%d Plugins loaded!"), GxsmPlugins->how_many());
 
-        GxsmSplash (1.0, txt, "Init and hookup completed."); // this will auto remove splash after timout!
+        GxsmSplash (2.0, txt, "Init and hookup completed."); // > 1.0: done, this will auto remove splash after timout!
         
         SetStatus(txt);
 	//  message((const char*)txt);
@@ -1178,27 +1178,34 @@ void App::SignalEventToPlugins( GList *PluginNotifyList, gpointer data ){
 
 gint App::GxsmSplashRemove(gpointer data){
         App *a = (App *)data;
-        GVariant *splash_timeout = g_settings_get_value (a->gxsm_app_settings, "splash-timeout");
-        static gdouble time = g_variant_get_double (splash_timeout);
+        static gdouble time = -1.;
+        gdouble t0 = g_settings_get_double (a->gxsm_app_settings, "splash-timeout");
+
+        if (time < 0.) time = t0; // count down starts, called every 500ms
 
         time -= 500.0;
-        if (time > 0.){
-                a->GxsmSplash ((gdouble)time/(gdouble)g_variant_get_double (splash_timeout),
+        if (time > 0. && t0 > 0. && a->splash){
+                a->GxsmSplash (time/t0,
                                NULL,
                                "** Init and module hookups are completed -- closing Splash count down **");
-                return TRUE;
+                return G_SOURCE_CONTINUE;
         }
-        
+
         XSM_DEBUG_GM (DBG_L3, "App::RemoveGxsmSplash ** popover popdown **\n");
 
         splash_draw_function (NULL, NULL, 0,0, NULL); // clean up
 
-        gtk_window_destroy (GTK_WINDOW (a->splash));
+        if (a->splash)
+                gtk_window_destroy (GTK_WINDOW (a->splash));
         gtk_window_set_auto_startup_notification (TRUE);
-        a->splash_progress_bar = NULL;
 
-        
-	return FALSE;
+        // reset all splash references, a later GxsmSplash() update call must not touch or rebuild it
+        a->splash = NULL;
+        a->splash_darea = NULL;
+        a->splash_progress_bar = NULL;
+        time = -1.;
+
+	return G_SOURCE_REMOVE;
 }
 
 void App::splash_draw_function (GtkWidget *area, cairo_t *cr,
@@ -1288,9 +1295,15 @@ void App::GxsmSplash(gdouble progress, const gchar *info, const gchar* text){
         static gchar* priv_info = NULL;
         static gchar* priv_text = NULL;
         static gboolean ontop = false;
-        GVariant *splash_timeout = g_settings_get_value (gxsm_app_settings, "splash-timeout");
 
-	if (splash_progress_bar && splash && progress > -0.2){
+        // progress usage:
+        //   <= -0.2 : build splash (only once, at startup)
+        //   [0..1]  : progress fraction, < 0 (> -0.2): pulse
+        //   > 1.0   : explicit "done", starts the auto remove count down (once)
+        // Update calls never (re)build the splash -- e.g. after it was removed or on plugin/HwI reload.
+	if (progress > -0.2){
+                if (!(splash_progress_bar && splash && splash_darea))
+                        return;
 
                 if (!ontop){ // PUT ME ON TOP
                         gchar *stdout_buf = NULL;
@@ -1301,8 +1314,9 @@ void App::GxsmSplash(gdouble progress, const gchar *info, const gchar* text){
                         gchar *busctl_cmdline = g_strdup_printf ("busctl --user call org.gnome.Shell /org/gnome/Shell/Extensions/GxsmWmExtension org.gnome.Shell.Extensions.GxsmWm SetOnTopAction ssib -- 'gxsm4' '^(Startup.*)$' -1 'TRUE'");
                         g_spawn_command_line_sync (busctl_cmdline, &stdout_buf, &stderr_buf, &exit_status, &error);
                         if (error != NULL) {
-                                g_error ("EE %s E:%s [OS:%s, ES:%s]\n", busctl_cmdline, error->message, stdout_buf?stdout_buf:"-", stderr_buf?stderr_buf:"-");
+                                g_warning ("EE %s E:%s [OS:%s, ES:%s]\n", busctl_cmdline, error->message, stdout_buf?stdout_buf:"-", stderr_buf?stderr_buf:"-");
                                 g_error_free (error);
+                                ontop = true; // do not retry on every update
                         } else {
                                 ontop = true;
                                 XSM_DEBUG_GM (DBG_L2, "II %s\n   OS:%s\n   ES:%s\n   R: %d", busctl_cmdline, stdout_buf, stderr_buf, exit_status);
@@ -1313,8 +1327,8 @@ void App::GxsmSplash(gdouble progress, const gchar *info, const gchar* text){
                 }
                 
                 XSM_DEBUG_GM (DBG_L3, "App::GxsmSplash Update: %.1f%%, %s, %s", 100*progress, info, text);
-		if (progress >= 0. && progress <= 1.0)
-			gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (splash_progress_bar), progress);
+		if (progress >= 0.)
+			gtk_progress_bar_set_fraction (GTK_PROGRESS_BAR (splash_progress_bar), CLAMP (progress, 0., 1.));
 		else
 			gtk_progress_bar_pulse (GTK_PROGRESS_BAR (splash_progress_bar));
 		if (text){
@@ -1330,18 +1344,18 @@ void App::GxsmSplash(gdouble progress, const gchar *info, const gchar* text){
                 }
                 gtk_widget_queue_draw (splash_darea);
 
-                //g_message ("*** App::GxsmSplash Update [%g, %d ms, %s]", progress, (guint)g_variant_get_double (splash_timeout), run? "RUN":"FIN");
-                if (progress >= 1.0 && run){
+                if (progress > 1.0 && run){
                         run = false;
-                        //g_message ("*** App::GxsmSplash Update [%g] -- schedule remove in %d ms", progress, (guint)g_variant_get_double (splash_timeout));
-                        XSM_DEBUG_GM (DBG_L2, "App::GxsmSplash Update [%g] -- schedule remove in %d ms", progress, (guint)g_variant_get_double (splash_timeout));
-                        g_timeout_add ((guint)g_variant_get_double (splash_timeout), 
-                                       (GSourceFunc) App::GxsmSplashRemove,
-                                       this);
+                        XSM_DEBUG_GM (DBG_L2, "App::GxsmSplash Update [%g] -- schedule remove, count down %g ms",
+                                      progress, g_settings_get_double (gxsm_app_settings, "splash-timeout"));
+                        g_timeout_add (500, (GSourceFunc) App::GxsmSplashRemove, this); // count down in 500ms steps
                 }
                 return;
 	}
-        
+
+        if (splash) // already built
+                return;
+
         XSM_DEBUG_GM (DBG_L2, "App::GxsmSplash Build: %s, %s \n", info, text);
 
         // const gint ImgW = atoi(xxsmlogo_xpm[0]);
