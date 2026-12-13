@@ -204,6 +204,7 @@ public:
         static void drag_motion (GtkEventControllerMotion *motion, gdouble x, gdouble y, ViewControl *vc);
         static void pressed_cb (GtkGesture *gesture, int n_press, double x, double y, ViewControl *vc);
         static void released_cb (GtkGesture *gesture, int n_press, double x, double y, ViewControl *vc);
+        static void cancel_cb (GtkGesture *gesture, GdkEventSequence *sequence, ViewControl *vc);
 
 #if 0   //TEST STUFF
         static GdkContentProvider* drag_prepare (GtkDropTarget *source, double x, double y, ViewControl *vc);

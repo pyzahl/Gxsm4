@@ -415,6 +415,8 @@ ViewControl::ViewControl (Gxsm4app *app,
         // Actions
         obj_drag_start = false;
         pointer_coord_display = false;
+        tmp_xy = NULL;
+        tmp_event = NULL;
 
         GtkEventController* motion = gtk_event_controller_motion_new ();
         g_signal_connect (motion, "motion", G_CALLBACK (drag_motion), this);
@@ -439,6 +441,8 @@ ViewControl::ViewControl (Gxsm4app *app,
         gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (gesture), 0);
         g_signal_connect (gesture, "pressed", G_CALLBACK (pressed_cb), this);
         g_signal_connect (gesture, "released", G_CALLBACK (released_cb), this);
+        // press may get cancelled (pointer grab by WM/compositor, focus/activation change, popover...): no "released" follows!
+        g_signal_connect (gesture, "cancel", G_CALLBACK (cancel_cb), this);
         gtk_widget_add_controller (canvas, GTK_EVENT_CONTROLLER (gesture));
 
 	// ---------------------- Setup Information Sidepane ----------------------------
@@ -1013,6 +1017,22 @@ void ViewControl::pressed_cb (GtkGesture *gesture, int n_press, double x, double
         //case 4: if(vc->ZoomQFkt) (*vc->ZoomQFkt)(0,1,vc->ZQFktData); break; // Zoom Out
         //case 5: if(vc->ZoomQFkt) (*vc->ZoomQFkt)(1,0,vc->ZQFktData); break; // Zoom In
         }
+}
+
+// A cancelled press never gets its "released": finalize any object drag in progress
+// and reset the drag/grab state, else later events go to a stale grabbed object.
+void ViewControl::cancel_cb (GtkGesture *gesture, GdkEventSequence *sequence, ViewControl *vc){
+        XSM_DEBUG_GP (DBG_L5, "PRESS CANCELLED  DSF: %d", vc->obj_drag_start);
+
+        if (vc->tmp_xy){ // last pointer position, kept by pressed_cb/drag_motion
+                VObjectEvent event = { VOBJ_EV_BUTTON_1, VOBJ_EV_BUTTON_RELEASE, 0., 0. };
+                vc->tmp_event = &event;
+                vc->check_on_object (&event); // ungrab and end dragging (VObject::check_event)
+                vc->tmp_event = NULL;
+        }
+        vc->tmp_object_op = NULL;
+        vc->obj_drag_start = false;
+        vc->pointer_coord_display = false;
 }
 
 void ViewControl::released_cb (GtkGesture *gesture, int n_press, double x, double y, ViewControl *vc){
