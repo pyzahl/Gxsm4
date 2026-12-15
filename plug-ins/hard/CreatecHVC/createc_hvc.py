@@ -688,27 +688,46 @@ COARSE_LOG_FILE = os.path.expanduser ('~/gxsm-coarse-moves.log')
 ## Each START adds the full burst (direction * steps) -- a burst released early is still
 ## counted in full (bursts are a few steps only, shorter than a click/hold).
 ## Persistent across restarts in COARSE_STEPS_FILE; only the Reset button clears it.
+## The file is shared: the copilot (auto approach, agent hyperjump) adds its own bursts to the same sum, so every
+## change is a read-modify-write under an flock (see pyremote-tools/local_microscope_copilot/spm_coarse.py).
 COARSE_STEPS_FILE = os.path.expanduser ('~/.config/gxsm4/hv5-coarse-steps.json')
+COARSE_STEPS_LOCK = COARSE_STEPS_FILE + '.lock'
 
-def load_coarse_steps():
+def load_coarse_steps(quiet=False):
         try:
                 with open (COARSE_STEPS_FILE) as f:
                         d = json.load (f)
                 return [int (d['steps'][k]) for k in range(3)], d.get ('reset', '')
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
-                print ('Coarse step count: starting at 0,0,0 ({})'.format (e))
+                if not quiet:
+                        print ('Coarse step count: starting at 0,0,0 ({})'.format (e))
                 return [0, 0, 0], time.ctime ()
 
-def save_coarse_steps():
+def update_coarse_steps(axis=None, n=0, reset=False):
+        """locked read-modify-write of the shared sum: add n steps on axis, or reset; refreshes CoarseSteps"""
+        global CoarseStepsReset
         try:
                 os.makedirs (os.path.dirname (COARSE_STEPS_FILE), exist_ok=True)
-                tmp = COARSE_STEPS_FILE + '.tmp'
-                with open (tmp, 'w') as f:
-                        json.dump ({'steps': CoarseSteps, 'axes': 'XYZ', 'reset': CoarseStepsReset,
-                                    'updated': time.ctime ()}, f)
-                os.replace (tmp, COARSE_STEPS_FILE)   # atomic: never a half written file
+                with open (COARSE_STEPS_LOCK, 'a') as lk:
+                        fcntl.flock (lk, fcntl.LOCK_EX)
+                        steps, rst = load_coarse_steps (quiet=True)
+                        if reset:
+                                steps, rst = [0, 0, 0], time.ctime ()
+                        elif axis is not None:
+                                steps[axis] += n
+                        tmp = COARSE_STEPS_FILE + '.tmp'
+                        with open (tmp, 'w') as f:
+                                json.dump ({'steps': steps, 'axes': 'XYZ', 'reset': rst, 'updated': time.ctime ()}, f)
+                        os.replace (tmp, COARSE_STEPS_FILE)   # atomic: never a half written file
+                CoarseSteps[:], CoarseStepsReset = steps, rst
         except OSError as e:
                 print ('Coarse step count save error:', e)
+
+def refresh_coarse_steps():
+        """pick up changes by other writers (copilot)"""
+        global CoarseStepsReset
+        steps, rst = load_coarse_steps (quiet=True)
+        CoarseSteps[:], CoarseStepsReset = steps, rst or CoarseStepsReset
 
 def coarse_steps_text():
         return 'sum X={} Y={} Z={}'.format (*CoarseSteps)
@@ -772,8 +791,7 @@ class HV5App(Gtk.Application):
                 if dir == 0:   # stop button "pressed": zero step request, not a move
                         log_coarse_event ('STOP button ' + coarse_steps_text ())
                         return
-                CoarseSteps[axis] += d*steps
-                save_coarse_steps ()
+                update_coarse_steps (axis, d*steps)
                 self.update_coarse_steps_display ()
                 log_coarse_event ('START axis={}{} steps={} volts={:g} period={:g} {}'.format('XYZ'[axis], '+' if d > 0 else '-', steps, volts, period, coarse_steps_text ()))
 
@@ -787,6 +805,11 @@ class HV5App(Gtk.Application):
                 self.thv.SetTHVCoarseMove(axis, 1, 0, 0, 0, False)
                 log_coarse_event ('STOP axis={} {}'.format('XYZ'[axis], coarse_steps_text ()))
 
+        def refresh_coarse_steps_display(self):
+                refresh_coarse_steps ()
+                self.update_coarse_steps_display ()
+                return True   # keep the GLib timeout
+
         def update_coarse_steps_display(self):
                 if getattr (self, 'coarse_steps_labels', None):
                         for k in range(3):
@@ -794,11 +817,9 @@ class HV5App(Gtk.Application):
                         self.coarse_steps_reset_label.set_tooltip_text ('Integrated coarse steps since reset: ' + CoarseStepsReset)
 
         def reset_coarse_steps(self, button):
-                global CoarseStepsReset
+                refresh_coarse_steps ()
                 old = coarse_steps_text ()
-                CoarseSteps[:] = [0, 0, 0]
-                CoarseStepsReset = time.ctime ()
-                save_coarse_steps ()
+                update_coarse_steps (reset=True)
                 self.update_coarse_steps_display ()
                 log_coarse_event ('RESET step count (was {})'.format (old))
 
@@ -1080,6 +1101,7 @@ class HV5App(Gtk.Application):
                         button.connect("clicked", self.reset_coarse_steps)
                         grid_chv5c.attach(button, 20, 8, 1, 1)
                         self.update_coarse_steps_display ()
+                        GLib.timeout_add_seconds (3, self.refresh_coarse_steps_display)   # copilot moves show up too
 
                         button = Gtk.Button.new_from_icon_name("media-playback-stop")
                         click_gesture = Gtk.GestureClick()

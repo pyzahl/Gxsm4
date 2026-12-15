@@ -175,6 +175,26 @@ Or use the service helper:
 The helper records only processes it starts in `.run/*.pid`; it will not kill an
 external Ollama or web server that was started elsewhere.
 
+### Live use: start with a memory cap (recommended)
+
+Start the live GUI in its own memory-capped systemd scope. If the GUI grows too
+large, only this unit is reclaimed or killed. The terminal it was started from,
+GXSM4 and other programs are not touched. (On 2026-12-13 systemd-oomd killed a
+whole terminal, with the copilot in it, after days of growth.)
+
+```bash
+systemd-run --user --scope --unit=copilot-gui -p MemoryHigh=6G -p MemoryMax=10G -p MemorySwapMax=2G \
+  ./copilot_services.sh start gradio --live --host 127.0.0.1 --port 7870 --https --require-auth
+```
+
+- `MemoryHigh=6G`: above this, the kernel reclaims memory from the GUI first.
+- `MemoryMax=10G`: hard limit. Only the GUI is killed.
+- Check usage with `systemctl --user status copilot-gui.scope`.
+- Every 10 minutes the GUI writes a `MEM rss=… swap=… threads=… children=… pyplot_figs=… gc_objs=…` line to
+  `logs/gradio.log`, so growth can be traced.
+- Stop it with `./copilot_services.sh stop gradio` or `systemctl --user stop copilot-gui.scope`. The unit name
+  must be free before the next start: the scope ends by itself once the GUI has exited.
+
 ## Configuration
 
 The GUI loads three JSON files by default:

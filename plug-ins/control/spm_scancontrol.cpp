@@ -1872,10 +1872,13 @@ double SPM_ScanControl::update_status_info (int reset){
 		m = floor ((s-h*3600.)/60.);
 		s-= h*3600.+m*60.;
 
-                // fix me for sub-scan SLS!
-		n_by_lines_to_do = (double)master_scan->data.s.ny
-			/ (double)(last_scan_dir == SCAN_DIR_TOPDOWN ?
-				   line+1 : master_scan->data.s.ny-line);
+                // CHANGE 2026-12-14 (PZ/Claude): use the lines actually scanned (SLS sub scan aware);
+                // 'line' runs 0..NySub-1 within the SLS window, was compared to the full frame ny.
+		int ny_scan = master_scan->mem2d->GetNySub ();
+		if (ny_scan < 1) ny_scan = master_scan->data.s.ny;
+		n_by_lines_to_do = (double)ny_scan
+			/ (double)MAX (1, last_scan_dir == SCAN_DIR_TOPDOWN ?
+				   line+1 : ny_scan-line);
 		sse = se = (double)(tn-t0)*n_by_lines_to_do;
 		se -= ss; // ETA (Estimated Time left to Arrival at end of scan)
 		he  = floor (se/3600.);

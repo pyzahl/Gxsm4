@@ -5422,6 +5422,38 @@ def build_ui(backend):
     return demo
 
 
+def _start_memory_log(period_s=600):
+    """one line every period_s to stderr (logs/gradio.log): RSS, swap, threads, child processes, pyplot figures,
+    gc objects -- the copilot was killed by systemd-oomd on 2026-12-13 after days of growth (cause unknown)"""
+    import gc
+    import threading
+
+    def _go():
+        while True:
+            try:
+                kv = {}
+                for line in open("/proc/self/status"):
+                    k, _, v = line.partition(":")
+                    if k in ("VmRSS", "VmSwap", "Threads"):
+                        kv[k] = v.strip()
+                kids = 0
+                try:
+                    kids = len(open(f"/proc/self/task/{os.getpid()}/children").read().split())
+                except Exception:
+                    pass
+                figs = -1
+                if "matplotlib.pyplot" in sys.modules:
+                    figs = len(sys.modules["matplotlib.pyplot"].get_fignums())
+                print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} MEM rss={kv.get('VmRSS')} swap={kv.get('VmSwap')} "
+                      f"threads={kv.get('Threads')} children={kids} pyplot_figs={figs} gc_objs={len(gc.get_objects())}",
+                      file=sys.stderr, flush=True)
+            except Exception as e:
+                print(f"MEM log failed: {e}", file=sys.stderr, flush=True)
+            time.sleep(period_s)
+
+    threading.Thread(target=_go, daemon=True, name="mem-log").start()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -5530,6 +5562,7 @@ def main(argv=None):
                 args.auth_password_file,
             )
         )
+    _start_memory_log()
     demo.launch(**launch_kwargs)
 
 

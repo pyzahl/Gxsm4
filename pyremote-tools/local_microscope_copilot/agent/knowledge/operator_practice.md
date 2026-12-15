@@ -52,6 +52,27 @@ compact: true
 - Shift-F3 (sf3.py), back to STM: Z ref = measured Z + 2 A, fast-return 1, setpoint 10 pA, bias 0.1 V,
   current-level 0, speed 350 A/s.
 - Treat both as building blocks with context-dependent parameters, not fixed recipes.
+- AFM-mode safety (operator, 2026-12-14): in constant height (current level > 0 or bias ~1 mV) go back to STM
+  (Shift-F3 safe retract) before ANY larger change: frame move, range change, full-frame STM scan, tip move to another
+  place, dip, coarse move. The agent does this by itself before such a step (logged as `afm_to_stm`). Inside AFM only
+  SLS windows in the same frame and small moves (<= 30 A) stay in AFM.
+- On the operator's request the agent keeps the CURRENT AFM mode and stays at the frame ("AFM here" button / steer
+  `afm here`): the operator's bias, current level, Z ref and pixel are kept (no new Shift-F4). It rescans the
+  operator's SLS window and images features inside the frame in SLS windows at the same Z (`afm x y [len]` /
+  `#n afm` add one); Z is tuned with the follow-ups (closer / slow / level). Afterwards it waits there.
+- Observed 2026-12-14 (scan 818): operator AFM in a 165 A frame at 1000 px (0.165 A/px), 1 mV, current level
+  0.5 nA, 20 A/s, SLS window ~64 x 37 A -- the operator also works with a higher current level than the 0.1 nA start.
+- Operator zoom choice (2026-12-14, scans 839 -> next): a 165 A AFM overview (dF channel) at 0.165 A/px showed a
+  fused structure plus a neighbour cut at the window edge. The operator zoomed on the JUNCTION ("gap region") of
+  the fused unit: one window ~52 x 50 A that holds the whole unit incl. both pores and the contact region, with a
+  few A margin, and leaves the neighbour out. It was done as an SLS window inside the same frame (xs 56, xn 318,
+  ys 221, yn 303 px) -- no offset or range change, so it stays in AFM at the same pixel size and Z.
+  Lesson: in AFM, zoom by SLS window in the same frame (not a new frame); frame the region of interest (the
+  contact / gap between units) whole, square-ish, ~50 A, rather than a tight box on one feature.
+  The agent applies this from STM on its own (AFM plan on a MERGED / touching pair candidate): STM overview frame
+  >= 160 A around the contact, AFM pixel in that frame, Shift-F4 + Z approach with the tip on the contact (on the
+  molecule for a merged pair), Z-adjust window, then test + final SLS window ~54 x 54 A centred on the contact.
+  Not for 'separate' pairs: their gap point is bare substrate, a Shift-F4 Z ref there would be too low.
 
 ## HR-AFM approach (operator, 2026-12-03)
 1. Shift-F4 over a molecule (constant height, 1 mV).
@@ -106,6 +127,30 @@ compact: true
      STM frame. Advantages of SLS over a new zoom frame: the STM context stays, the whole object or other parts can
      be selected next, and critical areas can be patched around into ONE image (several windows, see 6.).
      Patch planning by the agent: not yet (operator does it).
+8. Z approach stop rule (operator, 2026-12-14): stop Z down when a FEW PEAK current readings exceed ~70 pA (not the
+   median). The RPSPMC current monitor in shared memory reads low by ~2-3x (30 pA shown while GXSM showed ~80 pA;
+   2-5 pA at a 10 pA STM setpoint): the agent calibrates it at the AFM-mode step (STM feedback on, real current =
+   setpoint). 12-14 example: Shift-F4 Z ref -296.63 A (= ribbon top in STM), current rose from ~110 pm down, the
+   intended stop (50-60 pA real) at ~165 pm, the 0.1 nA level limiter held Z from ~180 pm. A Z ref far below that
+   point (approach repeated: -6 A) is only held by the limiter -- never continue lowering on a flat current.
+9. Further Z tuning from the AFM image itself (operator's 2022 auto-AFM script, ~/BNLBox2T/auto-afm-AI___life.py):
+   - Z ref from STM over the molecule: averaged Z on a 3 x 3 grid (2 A spacing) around the centre at 20 mV / 50 pA,
+     then constant height with current level ~70 pA (setpoint 0.99 x level) and a very slow servo (CI 3, CP 0);
+     exit: CI 35, CP 40, level 0, 250 A/s.
+   - Z series per image: start at that Z, step 0.3 A down per image, at most Z_down 1.9 A in total.
+   - Image judgement in 3 classes (a Mask R-CNN on the dF image then): 'far' (no / weak ring contrast) -> Z down;
+     'close' (distorted, sharp-edged, too strong) -> Z up; 'okay' (clear rings) -> done. On a reversal the step is
+     halved; done when the step is < 0.1 A.
+   - Judged every ~25 lines while scanning, not only at the end.
+   - Scan speed from the dF span of the last line: > 1.0 Hz -> 8 A/s (fast-return 5), > 0.8 -> 10, > 0.5 -> 15,
+     > 0.4 -> 20 (fast-return 2), > 0.3 -> 30, else 50 A/s (fast-return 1).
+   - Frames then: STM 100 A at 160 px, AFM 45 A at 330 px (0.136 A/px).
+   In the agent since 2026-12-14: `afm_quality/` (the pico-pilot labels, new CPU model) judges the live dF image
+   (every 25 lines, shown in the AFM live view, ledger 'afm_quality'). 'Auto Z by image' (Execute, Level 2 + Arm)
+   applies the rule as the operator does it by hand: watch only the lines since the last Z change -- just enough to
+   judge (~70 lines at 0.125 A/px = one 8.7 A patch) -- then step Z and repeat. Limits 1.9 A down, approach floor.
+   First live test 12-14, scan 844 (Shift-F4 + approach to ~60 pA): judged FAR (far 65-68 %, good 0 %), as the
+   operator saw it ("nice and dark, ring hints").
 
 ## CO
 - CO pickup often happens by itself: good tip, clean surface, less-coordinated CO after a fresh dose, scanning at
@@ -114,8 +159,18 @@ compact: true
   with a metal tip CO is just a very faint small dark spot. (operator-annotated, 2026-11-18)
 
 ## Navigation
-- Coarse moves are NOT recorded in any log. After a coarse move the operator usually restarts at offset 0/0, so
-  positions of different coarse sites overlap numerically: the operator marks a new site.
+- Coarse moves (Createc HV5, external HVC tool) are logged since 2026-12-13 10:02: each START/STOP writes
+  `RemoteLogEv : CoarseMove START axis=Y- steps=33 volts=.. period=.. sum X=.. Y=.. Z=..` to the gxsm event log
+  (Ev_<Mon><YYYY>.log), the AutoSave folder's gxsm-session-events.log and ~/gxsm-coarse-moves.log. `sum` is an
+  integrated step count per controller axis (rough position reference, full burst counted, persistent, manual reset
+  logged as `CoarseMove RESET`). Before that date coarse moves are NOT in any log.
+- After a coarse move the operator usually restarts at offset 0/0, so positions of different coarse sites overlap
+  numerically: a CoarseMove line (or, for older data, the operator's mark) starts a new site.
+- The agent does this itself: an XY coarse jump in the log (all CoarseMove STARTs between two scan starts = one jump)
+  after the current site start -> new site from the time of the first burst (map memory cleared, plan restarts with
+  mapping). Z-only jumps (approach, retract) keep the site. The copilot's own coarse requests are logged too
+  (src=copilot-hyperjump per burst, src=copilot-approach as one SUMMARY line per auto approach) and added to the
+  same step sum.
 - Fine-offset reach is about +-2500 A around the coarse position; the whole frame must fit.
 - New map frame after a target is lost or the area got messy: stop the scan, move the offset well away from that area
   (frame edge >= 300 A from damaged spots), map e.g. 900 x 900 A at 400 x 400 px, taking the older scans of this
@@ -126,3 +181,16 @@ compact: true
   procedure will come from the operator (pending). After a jump, mark a new site. (operator, 2026-12-08)
 - After big tip actions the operator often moves far away blindly to avoid re-contamination, so before/after images
   are often of different places.
+
+## Tip killers: tall clusters at ribbon junctions (operator example, 2026-12-14)
+Tall compact clusters (5-6 A, 50-90 A wide; ribbons often radiate from them like a star, i.e. nucleation
+sites) are tip killers. The tip changes when it passes over one: in a topography survey (2.25 A/px, 900 A)
+the row median steps by about -1.2 A within 3 rows right at the cluster's row, and below it the ribbons are
+blurrier (lateral pixel gradient drops about 15-20 %). A CO tip will almost always be lost there.
+- Treat every cluster > 3.5 A as a hazard; after a tip change at its row, label it a confirmed tip killer.
+- Never frame a CO / AFM / zoom scan across it. Keep >= 30 A clearance. Prefer frames that end before it,
+  or scan the other way.
+- After crossing one, assume the tip changed: re-check (STM sharpness, or dF on clean terrace in AFM) before
+  trusting registry or AFM quality verdicts from the following rows.
+- In a survey of unknown ground this cannot be prevented, and the hazard may not be seen in time (operator,
+  2026-12-14). Accept it and record it: the signature is the Z step at the cluster row plus less sharp STM after it.

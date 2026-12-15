@@ -1277,6 +1277,11 @@ def parse_logs(paths, t_min, t_max):
                 ev.append({"ev": "startup", "t": t})
             elif key == "GXSM shudown" or key == "GXSM shutdown":
                 ev.append({"ev": "shutdown", "t": t})
+            if key == "RemoteLogEv" and val.startswith("CoarseMove"):
+                import spm_coarse as C                      # HV5 coarse moves (logged since 2026-12-13)
+                d = C.parse_coarse(val)
+                if d:
+                    ev.append({"ev": "coarse", "t": t, **d})
             if key == "*StartScan":
                 ev.append({"ev": "start", "t": t})
             elif key == "*EndOfScan":
@@ -1734,6 +1739,15 @@ def write_action_log(folder, scans, groups, events, extra_notes=None, best_secti
                           " -- autosave counter restarts from stored value: existing files may be overwritten"))
         if e["ev"] not in ("update",):
             prev_ev = e
+    import spm_coarse as C
+    for j in C.jumps(events):
+        if t0 <= j["t0"] <= t1:
+            items.append((j["t0"], "COARSE", C.describe(j)[0].upper() + C.describe(j)[1:]
+                          + (" -- NEW SITE: offsets before and after are not comparable" if j["xy"] else
+                             " (Z only: approach / retract, same site)")))
+    for e in events:
+        if e["ev"] == "coarse" and e["op"] == "RESET" and t0 <= e["t"] <= t1:
+            items.append((e["t"], "COARSE", "coarse step sum reset to 0,0,0 (new position reference)"))
     fref_prev = None
     for sc in sorted(scans, key=lambda x: x["t_start"]):
         q, sp = sc["quality"], sc.get("scan_program") or {}

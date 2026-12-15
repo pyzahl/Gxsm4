@@ -177,6 +177,11 @@ class ApproachGuiMixin:
         c2 = self._ap_thv(f"coarse?v={int(v)}&p0={int(p_us)}&a0=Z&c0={-int(n)}&bs=0")
         st["steps"] += int(n)
         st["marks"].append((time.time(), st["steps"]))
+        try:                                             # shared HV5 step sum (one SUMMARY log line per approach)
+            import spm_coarse as C
+            C.add_steps("Z", -int(n))
+        except Exception:
+            pass
         return c1, c2
 
     def _ap_worker(self, P):
@@ -235,6 +240,13 @@ class ApproachGuiMixin:
                 fin = ""
             self._ap_log(f"finished after {st['cycle']} cycle(s), {st['steps']} step(s): {reason}{fin}",
                          gxsm_log=True, result=reason, steps=st["steps"])
+            if st["steps"] and not self.runner.dry_run:   # coarse record: one line for all bursts of this approach
+                try:
+                    import spm_coarse as C
+                    C.log_move(f"SUMMARY axis=Z- steps={st['steps']} volts={P['voltage_V']} period={P['period_us']} "
+                               f"src=copilot-approach {C.sum_text()}", self.runner.connect().logev)
+                except Exception:
+                    pass
 
     # ---------- GUI callbacks ----------
     def approach_start(self, armed, current_nA, steps, voltage_V, period_us, check_s, df_limit_Hz, max_steps):

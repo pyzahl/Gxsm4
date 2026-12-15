@@ -263,6 +263,28 @@ gboolean rpspmc_hwi_dev::SetOffset(double x, double y){ // in "DIG"
 
         g_message ("Set OffsetXY: %g, %g D => %g, %g V @%gV/s", x,y, jdata[0], jdata[1], jdata[2]);
 
+        // CHANGE 2026-12-14 (PZ/Claude): log every actual offset change (all callers end here:
+        // offset entries, marker move, scan start, PyRemote, manipulators) -- only on change.
+        {
+                static double last_xA=0., last_yA=0.;
+                static gboolean have_last=FALSE;
+                double xA = main_get_gapp()->xsm->Inst->Dig2XA (x);
+                double yA = main_get_gapp()->xsm->Inst->Dig2YA (y);
+                if (!have_last || fabs (xA-last_xA) > 0.05 || fabs (yA-last_yA) > 0.05){
+                        if (g_main_context_is_owner (g_main_context_default ())){ // LogEvent touches GTK
+                                gchar *info = have_last
+                                        ? g_strdup_printf ("X= %.2f Y= %.2f A (from %.2f %.2f, d= %.2f A) => %.4f %.4f V @%.3g V/s",
+                                                           xA, yA, last_xA, last_yA, hypot (xA-last_xA, yA-last_yA),
+                                                           jdata[0], jdata[1], jdata[2])
+                                        : g_strdup_printf ("X= %.2f Y= %.2f A => %.4f %.4f V @%.3g V/s",
+                                                           xA, yA, jdata[0], jdata[1], jdata[2]);
+                                main_get_gapp()->monitorcontrol->LogEvent ("OffsetXY", info, 1);
+                                g_free (info);
+                        }
+                        last_xA = xA; last_yA = yA; have_last = TRUE;
+                }
+        }
+
         if (rpspmc_pacpll)
                 rpspmc_pacpll->write_array (SPMC_SET_OFFSET_COMPONENTS, 0, NULL,  3, jdata);
 
@@ -287,6 +309,21 @@ void rpspmc_hwi_dev::delayed_tip_move_update (){
                 jdata[2] = main_get_gapp()->xsm->Inst->XA2Volt (RPSPMC_ControlClass->scan_speed_x_requested); // Ang/s to V/s (assuming X close to Y here actual vs vector)
                 
                 g_message ("Set ScanPosXY (delayed): %g, %g D => %g, %g V @%gV/s", requested_tip_move_xy[0], requested_tip_move_xy[1], jdata[0], jdata[1], jdata[2]);
+
+                // CHANGE 2026-12-14 (PZ/Claude): log actual tip moves within the scan frame (scan coords, A)
+                {
+                        static double last_xA=0., last_yA=0.;
+                        static gboolean have_last=FALSE;
+                        double xA = main_get_gapp()->xsm->Inst->Dig2XA (requested_tip_move_xy[0]);
+                        double yA = main_get_gapp()->xsm->Inst->Dig2YA (requested_tip_move_xy[1]);
+                        if (!have_last || fabs (xA-last_xA) > 0.05 || fabs (yA-last_yA) > 0.05){
+                                gchar *info = g_strdup_printf ("X= %.2f Y= %.2f A (scan coords) => %.4f %.4f V @%.3g V/s",
+                                                               xA, yA, jdata[0], jdata[1], jdata[2]);
+                                main_get_gapp()->monitorcontrol->LogEvent ("TipMoveXY", info, 2);
+                                g_free (info);
+                                last_xA = xA; last_yA = yA; have_last = TRUE;
+                        }
+                }
 
                 if (rpspmc_pacpll)
                         rpspmc_pacpll->write_array (SPMC_SET_SCANPOS_COMPONENTS, 1, jdata_i,  3, jdata); // { OPTS, X, Y, SLEW }
@@ -1098,7 +1135,13 @@ int rpspmc_hwi_dev::start_data_read (int y_start,
                         subscan[0] = Mob_dir[srcs_dir[0] ? 0:1][0]->data->GetX0Sub(); // number points per lines
                         subscan[2] = Mob_dir[srcs_dir[0] ? 0:1][0]->data->GetY0Sub(); // number points per lines
                 } else return 0; // error, no reference
-                
+
+                // CHANGE 2026-12-14 (PZ/Claude): reset the y progress index NOW, to the same start value
+                // the FifoReadThread sets once the GVP program is confirmed. Until then RTQuery() still
+                // returned the last line of the PREVIOUS scan, so a quick restart (Repeat, esp. SLS)
+                // saw all lines "completed" and ended at once with the old buffer.
+                RPSPMC_data_y_index = y_start == 0 ? subscan[2] : subscan[2]+subscan[3]-1;
+
                 // write scan program
 
                 resetVPCconfirmed ();

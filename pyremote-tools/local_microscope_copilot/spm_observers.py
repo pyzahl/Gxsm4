@@ -787,6 +787,81 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
                 "rel_amp": round(float(f[j] / (np.median(f[okf]) + 1e-9)), 2),
                 "seam_rms_A": round(float(np.std(line)), 3)}
 
+    def axial_offset(c, a, nrm, ulim, v1, v2, step=0.25):
+        """registry of the two ribbons of a pair along their axis: height along each ribbon's centre line (offsets
+        v1, v2 across from c) -> the common unit period (strongest in the summed spectrum, 6..40 A) -> phase of that
+        period on each line -> axial shift between the ribbons (A, and as a fraction of the period, in -0.5..0.5).
+        ~0 = the units sit exactly opposite (mirror registry); a clear fraction = shifted. Needs a fine pixel."""
+        if dx > 2.6:                             # unit period ~17 A needs >= ~6.5 px per period
+            return {"note": f"pixel {dx:.2f} A too coarse for the registry (<= 2.6 A)"}
+        us = np.arange(ulim[0], ulim[1], step)
+        if len(us) * step < 30:
+            return None
+        nfft = 8192
+        F = []
+        for v in (v1, v2):                       # a few lines across each ribbon's core, spectra summed (complex)
+            acc = None
+            for dv in (-1.5, -0.75, 0.0, 0.75, 1.5):
+                px = (c[0] + us * a[0] + (v + dv) * nrm[0]) / dx
+                py = (c[1] + us * a[1] + (v + dv) * nrm[1]) / dy
+                ok = (px >= 0) & (py >= 0) & (px < z.shape[1] - 1) & (py < z.shape[0] - 1)
+                if ok.mean() < 0.9:
+                    return None
+                ln = np.full(len(us), np.nan)
+                ln[ok] = zs[py[ok].astype(int), px[ok].astype(int)]
+                ln = np.where(np.isfinite(ln), ln, np.nanmedian(ln))
+                ln = ln - np.polyval(np.polyfit(us, ln, 1), us)
+                f_ = np.fft.rfft(ln * np.hanning(len(ln)), n=nfft)
+                acc = f_ if acc is None else acc + f_
+            F.append(acc)
+        fr = np.fft.rfftfreq(nfft, d=step)
+        # the unit period: from the single-ribbon calibration (+-20 %), else 13..24 A -- a free 6..40 A search locks
+        # onto the double period (~35-40 A) in real zooms
+        Pc = calib.get("single_period_A") if isinstance(calib, dict) else None
+        lo_p, hi_p = (0.8 * Pc, 1.2 * Pc) if Pc and 10 < Pc < 30 else (13.0, 24.0)
+        okf = (fr > 1 / hi_p) & (fr < 1 / lo_p)
+        spec = np.abs(F[0]) * np.abs(F[1])                       # period present on BOTH ribbons
+        if not okf.any():
+            return None
+        j = int(np.argmax(np.where(okf, spec, 0)))
+        P = float(1 / fr[j])
+        broad = (fr > 1 / 40.0) & (fr < 1 / 6.0)                # contrast against the broad 6..40 A spectrum
+        rel = [float(np.abs(f_[j]) / (np.median(np.abs(f_[broad])) + 1e-12)) for f_ in F]
+        dphi = float(np.angle(F[0][j] * np.conj(F[1][j])))
+        frac = dphi / (2 * np.pi)                                # -0.5..0.5 of the period: AVERAGE over the overlap
+        # uncertainty of that average (operator 2026-12-14: "we want zero AVERAGE phase error over the feature"):
+        # phase difference in sections of 2 periods -> spread -> standard error of the mean
+        sec = []
+        L2 = 2.0 * P
+        u0 = us[0]
+        while u0 + L2 <= us[-1] + 1e-9:
+            m = (us >= u0) & (us < u0 + L2)
+            if m.sum() >= 8:
+                X = []
+                for v in (v1, v2):
+                    acc = 0j
+                    for dv in (-0.75, 0.0, 0.75):
+                        px = (c[0] + us[m] * a[0] + (v + dv) * nrm[0]) / dx
+                        py = (c[1] + us[m] * a[1] + (v + dv) * nrm[1]) / dy
+                        ok = (px >= 0) & (py >= 0) & (px < z.shape[1] - 1) & (py < z.shape[0] - 1)
+                        if not ok.all():
+                            break
+                        ln = zs[py.astype(int), px.astype(int)]
+                        ln = ln - ln.mean()
+                        acc += np.sum(ln * np.exp(-2j * np.pi * us[m] / P))
+                    X.append(acc)
+                if len(X) == 2 and abs(X[0]) > 0 and abs(X[1]) > 0:
+                    sec.append(X[0] * np.conj(X[1]) / (abs(X[0]) * abs(X[1])))
+            u0 += L2
+        se = None
+        if len(sec) >= 2:
+            R = abs(np.mean(sec))                              # circular statistics of the section phases
+            circ_sd = np.sqrt(max(0.0, -2.0 * np.log(max(R, 1e-9)))) / (2 * np.pi)
+            se = round(float(circ_sd / np.sqrt(len(sec))), 3)
+        return {"period_A": round(P, 2), "offset_A": round(frac * P, 2), "offset_frac": round(frac, 3),
+                "offset_se": se, "n_sections": len(sec),
+                "rel_amp": [round(r, 1) for r in rel], "clear": bool(min(rel) >= 3.0)}
+
     # calibration from single ribbons: apparent width and the period along the centre line (backbone period)
     wsingle = sorted(r["W"] for r in rib)
     w1 = float(np.median([w for w in wsingle if w <= 1.3 * wsingle[0]] or [0])) if wsingle else 0.0
@@ -829,6 +904,8 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
             pairs.append({"kind": "separate", "ribbons": [A_["id"], B_["id"]], "angle_deg": round(ang, 1),
                           "spacing_A": round(float(sep), 1), "overlap_A": round(hi - lo, 1), "seam_depth_A": seam_h,
                           "seam": seam_period(mid, A_["a"], A_["n"], ul, 0.0),
+                          "registry": axial_offset(mid, A_["a"], A_["n"], ul, float((A_["c"] - mid) @ A_["n"]),
+                                                   float((B_["c"] - mid) @ A_["n"])),
                           "xy": world(*mid), "width_A": [round(A_["W"], 1), round(B_["W"], 1)],
                           "at_edge": bool(A_["edge"] or B_["edge"])})
     # merged blobs with two ridges
@@ -849,6 +926,7 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
         pairs.append({"kind": "merged", "ribbons": [R_["id"]], "angle_deg": 0.0,
                       "spacing_A": round(float(abs(vs[hi_] - vs[lo_])), 1), "overlap_A": round(R_["L"], 1),
                       "seam_depth_A": round(dip, 2), "seam": seam_period(R_["c"], R_["a"], R_["n"], R_["u"], voff),
+                      "registry": axial_offset(R_["c"], R_["a"], R_["n"], R_["u"], float(vs[lo_]), float(vs[hi_])),
                       "xy": world(*(R_["c"] + voff * R_["n"])), "width_A": [round(R_["W"], 1)], "at_edge": R_["edge"]})
     pairs.sort(key=lambda p: p["spacing_A"])
     # isolated single ribbons (baseline / reference targets): single width, not part of a pair, >= 60 A long

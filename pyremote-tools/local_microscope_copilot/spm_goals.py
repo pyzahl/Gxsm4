@@ -300,7 +300,7 @@ def options(name, assessment, tip=None):
     """next moves toward the goal with rough value/cost/risk. 'value' = how much the result can change the
     assessment; 'cost' = minutes of instrument time; risk = what can be lost."""
     meta, _ = load_goal(name)
-    C = [c for c in assessment["candidates"] if c["status"] not in ("not touching", "rejected")]
+    C = [c for c in assessment["candidates"] if c["status"] not in ("not touching", "rejected", "shifted (not target)")]
     best = C[0] if C else None
     co_tip = bool(tip and tip.get("co_tip"))
     opts = []
@@ -884,7 +884,7 @@ def record_tip_check(name, xy):
     ledger_add(name, {"kind": "tip_check", "xy": xy})
 
 
-def add_operator_target(name, xy, length_A=100.0, note="", range_A=None, marker_xy=None):
+def add_operator_target(name, xy, length_A=100.0, note="", range_A=None, marker_xy=None, size_A=None):
     """the operator points at something to look at closer (e.g. 'object 5 in the live picture'): it is zoomed next,
     before further mapping, in the order given. Id O1, O2, ..."""
     st = load_state(name)
@@ -896,9 +896,23 @@ def add_operator_target(name, xy, length_A=100.0, note="", range_A=None, marker_
         T[-1]["range_A"] = float(range_A)
     if marker_xy:
         T[-1]["marker_xy"] = [round(float(marker_xy[0]), 1), round(float(marker_xy[1]), 1)]
+    if size_A:                                             # drawn rectangle: width x height as drawn (A)
+        T[-1]["size_A"] = [round(float(size_A[0]), 1), round(float(size_A[1]), 1)]
     save_state(name, st)
     ledger_add(name, {"kind": "operator_target", "candidate": tid, "xy": T[-1]["xy"], "note": note})
     return tid
+
+
+def set_operator_target_status(name, tid, status, why=""):
+    """e.g. 'afm_here': imaged as an AFM window in the current frame -> no STM zoom on it any more"""
+    st = load_state(name)
+    for t in st.get("operator_targets") or []:
+        if t["id"] == tid:
+            t["status"] = status
+            save_state(name, st)
+            ledger_add(name, {"kind": "operator_target_status", "candidate": tid, "status": status, "why": why})
+            return True
+    return False
 
 
 def _operator_target_frame(tg, st, params):
@@ -1087,12 +1101,15 @@ KNOWN_TESTS = ("touching_candidates_min", "best_pixel_max_A", "spacing_spread_ma
                "touching_open_min", "frontier_cells_min", "explored_fraction_min", "operator_check")
 
 
-def new_site(name, start_scan=None, label=""):
-    """coarse move: a new site starts now, or with the given scan (number or name) -- frames, candidates, hazards
-    of earlier sites no longer count for navigation and targeting (they stay in the record)"""
+def new_site(name, start_scan=None, label="", start_t=None):
+    """coarse move: a new site starts now, at start_t (e.g. the logged CoarseMove time), or with the given scan
+    (number or name) -- frames, candidates, hazards of earlier sites no longer count for navigation and targeting
+    (they stay in the record)"""
     st = load_state(name)
     t0, what = time.time(), "now"
-    if start_scan:
+    if start_t:
+        t0, what = float(start_t), "the coarse move"
+    elif start_scan:
         key = str(start_scan).strip()
         hits = [(n, f["t"]) for n, f in (st.get("frames") or {}).items() if n == key or n.endswith(key.zfill(3))]
         if not hits:
