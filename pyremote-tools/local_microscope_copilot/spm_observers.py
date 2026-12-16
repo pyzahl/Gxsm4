@@ -939,4 +939,5 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
     return {"name": s.get("name"), "n_ribbons": len(rib), "ribbon_widths_A": [round(r["W"], 1) for r in rib],
             "calibration": calib, "pairs": pairs, "singles": singles, "hazards": hazards, "pixel_A": round(dx, 2),
             "frame": {"range_A": [s.get("rangex"), s.get("rangey")],
-                      "offset_A": [float(s.get("offsetx") or 0), float(s.get("offsety") or 0)]}}
+                      "offset_A": [float(s.get("offsetx") or 0), float(s.get("offsety") or 0)],
+                      "alpha_deg": float(s.get("alpha") or 0)}}

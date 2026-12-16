@@ -2501,6 +2501,10 @@ def build_agent_exec_controls(gr, backend, ui=None):
         with gr.Row():
             lw_fig = gr.Plot(label="Live scan (local ScanX/ScanY, frame centre 0)")
             lw_md = gr.Markdown("_Scan watch off._")
+        lw_map = gr.Image(label="Coverage map of this site: all frames (rotated as scanned), newest in red, features "
+                                "-- refreshed ~45 s after every finished scan (Watch on, goal selected)",
+                          type="filepath", interactive=False, height=520)
+        gr.Timer(value=10.0, active=True).tick(backend.agent_map_image, None, lw_map, show_progress="hidden")
     ex_play.click(backend.agent_play, [ui["sgoal"], ui["folder"]],
                   [ex_arm, ex_auto, ex_dip_auto, lw_on, lw_cont, ex_msg, ex_plan])
     ex_pause.click(backend.agent_pause, None, [ex_arm, ex_auto, ex_dip_auto, ex_msg])
@@ -2529,6 +2533,7 @@ LIVE_FETCH_MIN_S_AFM = 10.0     # constant-height AFM: 3 channels per fetch, slo
 AFM_CH_CURRENT, AFM_CH_DF = 1, 2
 AFM_CURRENT_LEVEL_PA = 100.0    # sf4 / agent AFM mode current level 0.1 nA: above it Z lifts off the set height
 AFM_LIFT_A = 0.1                # Z above the set height by more than this = current level reached
+MAP_REFRESH_AFTER_S = 45.0      # coverage map after a scan end: past the 20 s file guard and the 30 s plan continuation
 CONTINUE_AFTER_S = 30.0         # after a scan ends: > the 20 s file guard in spm_goals.update(), else the new scan is not seen
 PROTECT_CHOICES = ["warn only", "stop scan", "stop scan + retract to STM"]
 KIND_STYLE = {"hazard": ("#ff3030", "hazard"), "chain": ("#30e0ff", "chain"), "molecule_cluster": ("#ffdc00", "cluster"),
@@ -3470,6 +3475,42 @@ class AgentLiveMixin:
             out["msg"] = f"**Scan done -> proposal: {act}** (no automatic plan for this action; see the proposal above)."
         return out
 
+    def _ag_map_refresh_async(self, goal, folder):
+        """background: ingest the new scans into the goal state (frames, features) and redraw the coverage map
+        -> agent/goals/<goal>/nav_map.png (files only, no PySHM, no microscope access)"""
+        import threading
+        if getattr(self, "_ag_map_thread", None) is not None and self._ag_map_thread.is_alive():
+            return
+
+        def run():
+            import matplotlib.pyplot as plt
+            import spm_goals as G
+            try:
+                G.update(goal, folder)
+                fig = self.goal_nav_figure(goal)
+                if fig is not None:
+                    out = G.goal_path(goal, "nav_map.png")
+                    fig.savefig(out + ".tmp.png", dpi=90)
+                    os.replace(out + ".tmp.png", out)
+                    plt.close(fig)
+                    self._ag_map_png = out
+            except Exception as e:
+                self._ag_map_err = str(e)[:160]
+        self._ag_map_thread = threading.Thread(target=run, name="coverage-map", daemon=True)
+        self._ag_map_thread.start()
+
+    def agent_map_image(self):
+        """GUI timer: the coverage map file when it changed since the last call"""
+        import gradio as gr
+        p = getattr(self, "_ag_map_png", None)
+        if not p or not os.path.exists(p):
+            return gr.skip()
+        m = os.path.getmtime(p)
+        if m == getattr(self, "_ag_map_shown", None):
+            return gr.skip()
+        self._ag_map_shown = m
+        return p
+
     def agent_live_tick(self, watch_on, cont, auto, arm, protect, folder, scen, be, live, goal, sgoal=None):
         import gradio as gr
         keep = gr.update()
@@ -3499,6 +3540,7 @@ class AgentLiveMixin:
                 if (busy and not st["scanning"]) or wrapped:
                     if wrapped:
                         st["finished_t"] = time.time()
+                        st["map_due"] = time.time() + MAP_REFRESH_AFTER_S
                     st.update(scanning=True, settings=None, y=-1, hazards=set(), live_ids=[])
                     w.afm_mode = w.afm_mode and busy
                 if st["scanning"] and y != st["y"] and time.time() - st["t_fetch"] >= LIVE_FETCH_MIN_S:
@@ -3507,6 +3549,7 @@ class AgentLiveMixin:
                     res["fig"] = st["fig"]
                 if st["scanning"] and not busy:
                     st["scanning"], st["finished_t"] = False, time.time()
+                    st["map_due"] = time.time() + MAP_REFRESH_AFTER_S
                     self._ag_live_analyse(st)
                     res["fig"] = st["fig"]
                     if self._ag_scan_interrupted():
@@ -3527,6 +3570,10 @@ class AgentLiveMixin:
                             res[k] = c[k]
                 except Exception as e:
                     res["msg"] = f"continue failed: {e}"
+        st.setdefault("map_due", time.time())             # first map right after the watch starts
+        if st.get("map_due") and time.time() >= st["map_due"] and _goal_ok(sgoal):
+            st["map_due"] = None
+            self._ag_map_refresh_async(sgoal, folder)
         if st.pop("fig_new", False) and st.get("fig") is not None:
             res["fig"] = st["fig"]
         md = w.summary_md() + (f"\n\n_{st['msg']}_" if st.get("msg") else "")

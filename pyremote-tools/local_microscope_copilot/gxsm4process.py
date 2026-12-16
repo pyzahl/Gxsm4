@@ -176,19 +176,34 @@ class gxsm_process():
                         pass
         
         # find and set gxsm4 process id (PID) used for signaling or if given use specific PID
-        # all PySHM requires one gxsm4 process -- warning: currently undefined behavior in case of multiple gxsm4 instances!
+        # several gxsm4 instances (e.g. a test instance "gxsm4 -s", which skips PySHM): use the one that has the
+        # PySHM block mapped -- signaling an instance without PySHM hangs the caller (2026-12-16)
         def set_gxsm4_PID(self, pid=0):
                 self.gxsm4pid = pid
 
                 if self.gxsm4pid == 0:
                         # search process list for gxsm4
-                        for proc in psutil.process_iter(['pid', 'name']):
+                        found, with_shm = [], []
+                        for proc in psutil.process_iter(['pid', 'name', 'cmdline']):
                                 try:
                                         # Check if process name matches 'gxsm4'
                                         if proc.info['name'] == 'gxsm4':
-                                                self.gxsm4pid = proc.info['pid']
+                                                found.append(proc.info['pid'])
+                                                try:
+                                                        with open('/proc/{}/maps'.format(proc.info['pid'])) as mf:
+                                                                if 'gxsm4_py_shm_data_block' in mf.read():
+                                                                        with_shm.append(proc.info['pid'])
+                                                except OSError:
+                                                        pass
                                 except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess):
                                         pass
+                        if with_shm:
+                                self.gxsm4pid = with_shm[0]
+                        elif found:
+                                self.gxsm4pid = found[-1]
+                        if len(found) > 1:
+                                self.debug_print (0, 'several gxsm4 processes {}; PySHM owner: {} -> using PID {}'.format(
+                                        found, with_shm or 'none', self.gxsm4pid))
 
                 if self.gxsm4pid > 0:
                         self.debug_print (1, 'gxsm4 PID found: ', self.gxsm4pid)

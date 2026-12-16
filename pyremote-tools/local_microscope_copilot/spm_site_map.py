@@ -13,6 +13,7 @@ CLI:  spm_site_map.py <data folder> <first scan #> <last scan #> <out.png> [agen
 Needs netCDF4 + matplotlib (copilot .venv).
 """
 import glob
+import math
 import os
 import re
 import sys
@@ -22,7 +23,8 @@ TOPO_RE = re.compile(r'(\d+)-(?:M-)?X[pm]-ZSmTopo\.nc$')
 
 
 def read_scans(folder, n0=None, n1=None, t0=None, t1=None):
-    """topography scans of the folder as (t_start, number, rangex, rangey, offsetx, offsety), sorted by time;
+    """topography scans of the folder as (t_start, number, rangex, rangey, offsetx, offsety, alpha_deg), sorted by
+    time (alpha = gxsm Rotation, 0 if missing);
     selected by scan number range and/or t_start range [t0, t1) (files older than t0 are skipped by mtime)"""
     import netCDF4
     out = []
@@ -38,7 +40,8 @@ def read_scans(folder, n0=None, n1=None, t0=None, t1=None):
                 continue                                   # written before the site started
             with netCDF4.Dataset(p) as f:
                 g = lambda k: float(f[k][...])
-                r = (g('t_start'), n, g('rangex'), g('rangey'), g('offsetx'), g('offsety'))
+                a = float(f['alpha'][...]) if 'alpha' in f.variables else 0.0
+                r = (g('t_start'), n, g('rangex'), g('rangey'), g('offsetx'), g('offsety'), a)
         except (OSError, KeyError, ValueError):
             continue
         if (t0 is not None and r[0] < t0) or (t1 is not None and r[0] >= t1):
@@ -50,14 +53,16 @@ def read_scans(folder, n0=None, n1=None, t0=None, t1=None):
 
 def _frames(scans, agent_scans):
     frames = []
-    for t, n, rx, ry, ox, oy in scans:
+    for t, n, rx, ry, ox, oy, *rest in scans:
+        al = float(rest[0]) if rest else 0.0
         for fr in frames:
             k = fr['key']
-            if abs(k[0]-rx) <= 0.03*k[0] and abs(k[1]-ry) <= 0.03*k[1] and abs(k[2]-ox) < 5 and abs(k[3]-oy) < 5:
+            if abs(k[0]-rx) <= 0.03*k[0] and abs(k[1]-ry) <= 0.03*k[1] and abs(k[2]-ox) < 5 and abs(k[3]-oy) < 5 \
+                    and abs(fr['alpha'] - al) < 0.5:
                 fr['n'].append(n)
                 break
         else:
-            frames.append(dict(key=(rx, ry, ox, oy), n=[n], agent=n in agent_scans))
+            frames.append(dict(key=(rx, ry, ox, oy), alpha=al, n=[n], agent=n in agent_scans))
     for i, fr in enumerate(frames, 1):
         fr['i'] = i
     groups = []   # one label for frames sharing a centre
@@ -71,6 +76,14 @@ def _frames(scans, agent_scans):
         else:
             groups.append(dict(x=ox, y=oy, ids=[fr['i']], big=big, key=fr['key'], agent=fr['agent']))
     return frames, groups
+
+
+def corners(fr):
+    """world corners of a frame, rotated by its gxsm Rotation (ScanGeometry convention: local +X -> (cos a, -sin a))"""
+    rx, ry, ox, oy = fr['key']
+    th = math.radians(fr.get('alpha') or 0.0)
+    c, s_ = math.cos(th), math.sin(th)
+    return [(ox + lx*c + ly*s_, oy - lx*s_ + ly*c) for lx, ly in ((-rx/2, -ry/2), (rx/2, -ry/2), (rx/2, ry/2), (-rx/2, ry/2))]
 
 
 def auto_detail(frames, link_A=600.0, min_A=300.0):
@@ -89,8 +102,9 @@ def auto_detail(frames, link_A=600.0, min_A=300.0):
             cl.remove(c)
         cl.append(new)
     best = max(cl, key=lambda c: (sum(len(f['n']) for f in c), -min(f['i'] for f in c)))
-    x0 = min(f['key'][2]-f['key'][0]/2 for f in best); x1 = max(f['key'][2]+f['key'][0]/2 for f in best)
-    y0 = min(f['key'][3]-f['key'][1]/2 for f in best); y1 = max(f['key'][3]+f['key'][1]/2 for f in best)
+    P = [p for f in best for p in corners(f)]
+    x0 = min(p[0] for p in P); x1 = max(p[0] for p in P)
+    y0 = min(p[1] for p in P); y1 = max(p[1] for p in P)
     w = max(min_A, 1.5 * max(x1-x0, y1-y0))
     cx, cy = (x0+x1)/2, (y0+y1)/2
     return (cx-w/2, cy-w/2, cx+w/2, cy+w/2)
@@ -136,7 +150,7 @@ def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
+    from matplotlib.patches import Rectangle, Polygon
     from matplotlib.lines import Line2D
     agent_scans = set(agent_scans)
     frames, groups = _frames(scans, agent_scans)
@@ -149,8 +163,8 @@ def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title
             rx, ry, ox, oy = fr['key']
             big, zero = rx >= 600, ox == 0 and oy == 0
             c = ZERO if zero else (AGENT if fr['agent'] else OPER)
-            ax.add_patch(Rectangle((ox-rx/2, oy-ry/2), rx, ry, fill=False, ec=c,
-                                   lw=1.0 if big else 1.8, ls='--' if zero else '-', alpha=0.75 if big else 1.0))
+            ax.add_patch(Polygon(corners(fr), closed=True, fill=False, ec=c,
+                                 lw=1.0 if big else 1.8, ls='--' if zero else '-', alpha=0.75 if big else 1.0))
         placed = []
         for g in groups:
             rx, ry, ox, oy = g['key']
@@ -247,8 +261,9 @@ def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title
 
 
 def frame_key_text(frames):
-    return '\n'.join('%3d %-6s %5.0fx%-5.0f @(%7.1f,%7.1f) scans %s' % (fr['i'], 'agent' if fr['agent'] else 'oper',
-                                                                         *fr['key'], fr['n']) for fr in frames)
+    return '\n'.join('%3d %-6s %5.0fx%-5.0f @(%7.1f,%7.1f)%s scans %s' % (
+        fr['i'], 'agent' if fr['agent'] else 'oper', *fr['key'],
+        ' rot %+.0f' % fr['alpha'] if fr.get('alpha') else '', fr['n']) for fr in frames)
 
 
 def parse_ranges(text):

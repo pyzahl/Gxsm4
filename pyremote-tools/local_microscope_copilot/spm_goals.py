@@ -117,7 +117,16 @@ def _nearest(cands, xy):
     return (best, bd) if best is not None else (None, None)
 
 
+_UPDATE_LOCK = __import__("threading").RLock()      # GUI plan step and the background map refresh both update
+
+
 def update(name, folder, since_t=None, max_scans=60):
+    """locked wrapper: one state update at a time (load -> process new scans -> save)"""
+    with _UPDATE_LOCK:
+        return _update(name, folder, since_t, max_scans)
+
+
+def _update(name, folder, since_t=None, max_scans=60):
     """scans not processed yet: map frames and tip state (every goal), plus the goal's observer if it names one
     (e.g. ribbon_pairs -> candidate pairs)"""
     meta, _ = load_goal(name)
@@ -136,7 +145,8 @@ def update(name, folder, since_t=None, max_scans=60):
         try:
             if obs_fn is None:                    # generic goal: only the frame (map coverage)
                 fr = O.scan_frame(s["key"], s["chans"])
-                rp = {"frame": {"range_A": fr["range_A"], "offset_A": fr["offset_A"]}, "pairs": [], "singles": [],
+                rp = {"frame": {"range_A": fr["range_A"], "offset_A": fr["offset_A"], "alpha_deg": fr.get("alpha_deg") or 0.0},
+                      "pairs": [], "singles": [],
                       "pixel_A": fr.get("pixel_A")}
             else:
                 rp = obs_fn(s["key"], s["chans"])

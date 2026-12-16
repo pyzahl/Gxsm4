@@ -62,9 +62,23 @@ def split_frames(st, sp):
 
 
 def _covers(f, x, y, shrink=0.0):
+    """point inside the frame footprint; rotated frames (gxsm Rotation, ScanGeometry convention) included"""
     ox, oy = f["offset_A"]
     rx, ry = float(f["range_A"][0]), float(f["range_A"][1] or f["range_A"][0])
-    return abs(x - ox) <= rx / 2 * (1 - shrink) and abs(y - oy) <= ry / 2 * (1 - shrink)
+    th = math.radians(float(f.get("alpha_deg") or 0.0))
+    dx, dy = x - ox, y - oy
+    lx, ly = dx * math.cos(th) - dy * math.sin(th), dx * math.sin(th) + dy * math.cos(th)
+    return abs(lx) <= rx / 2 * (1 - shrink) and abs(ly) <= ry / 2 * (1 - shrink)
+
+
+def frame_corners(f):
+    """world corners of a frame (rotated rectangle), closed polygon"""
+    ox, oy = f["offset_A"]
+    rx, ry = float(f["range_A"][0]), float(f["range_A"][1] or f["range_A"][0])
+    th = math.radians(float(f.get("alpha_deg") or 0.0))
+    c, s_ = math.cos(th), math.sin(th)
+    pts = [(-rx / 2, -ry / 2), (rx / 2, -ry / 2), (rx / 2, ry / 2), (-rx / 2, ry / 2), (-rx / 2, -ry / 2)]
+    return [(ox + lx * c + ly * s_, oy - lx * s_ + ly * c) for lx, ly in pts]
 
 
 def coverage(st, plan_params=None):
@@ -194,7 +208,60 @@ def fits_reach(center, rng):
     return abs(center[0]) + rng / 2 <= REACH_A and abs(center[1]) + rng / 2 <= REACH_A
 
 
-def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None):
+DETAIL_HALF_A = 300.0       # coverage map detail panel: +- around the newest frame
+
+
+def _detail(ax, st, frames, last, candidates, t0, pos):
+    """detail panel: frames near the newest one with scan numbers, features and candidate ids"""
+    import re
+    cx, cy = last["offset_A"]
+    h = max(DETAIL_HALF_A, 0.6 * max(float(last["range_A"][0]), float(last["range_A"][1] or 0)))
+    near = lambda xy: abs(xy[0] - cx) <= h * 1.05 and abs(xy[1] - cy) <= h * 1.05
+    groups = {}                                       # repeated frames at the same place: one outline, one label
+    for f in sorted(frames, key=lambda f: f.get("t") or 0):
+        k = (round(f["offset_A"][0]), round(f["offset_A"][1]), round(float(f["range_A"][0])),
+             round(float(f["range_A"][1] or 0)), round(float(f.get("alpha_deg") or 0)))
+        groups.setdefault(k, []).append(f)
+    nums = lambda g: [m.group(1) for m in (re.search(r"(\d+)(?!.*\d)", str(x.get("name") or "")) for x in g) if m]
+    for g in groups.values():
+        f = last if last in g else g[-1]
+        P = frame_corners(f)
+        if not any(near(p) for p in P) and not (abs(f["offset_A"][0] - cx) < h + float(f["range_A"][0])
+                                                and abs(f["offset_A"][1] - cy) < h + float(f["range_A"][0])):
+            continue
+        xs, ys = zip(*P)
+        isl = last in g
+        small = float(f["range_A"][0]) < 0.45 * 800
+        ax.fill(xs, ys, color="#d62728" if isl else ("#2a9d4b" if small else "#3a6fd8"), alpha=0.06 if not isl else 0.10)
+        ax.plot(xs, ys, color="#d62728" if isl else ("#2a9d4b" if small else "#3a6fd8"), lw=1.6 if isl else 0.8)
+        ns = nums(g)
+        if ns and near(P[2]):
+            lab = ns[0] if len(ns) == 1 else f"{ns[0]}-{ns[-1]} ({len(ns)}x)"
+            ax.annotate(lab, P[2], fontsize=6.5, color="#d62728" if isl else "#444", ha="right", va="top")
+    for hz in st.get("hazards") or []:
+        if _t_of(st, hz) >= t0 and near(hz["xy"]):
+            ax.plot(*hz["xy"], "x", color="#d62728", ms=6)
+    for d in st.get("dips") or []:
+        if (d.get("t") or 0) >= t0 and near(d["xy"]):
+            ax.plot(*d["xy"], "v", color="#ff7f0e", ms=5)
+    for sg in st.get("singles") or []:
+        if (sg.get("t") or 0) >= t0 and near(sg["xy"]):
+            ax.plot(*sg["xy"], "s", mfc="none", mec="#555", ms=6)
+    for c in candidates:
+        if (c.get("last_t") or 0) >= t0 and near(c["xy"]):
+            ax.plot(*c["xy"], "o", mfc="none", mec="#7b2cbf", ms=8)
+            ax.annotate(c.get("id", ""), c["xy"], fontsize=6.5, color="#7b2cbf", xytext=(4, 3), textcoords="offset points")
+    if near(pos):
+        ax.plot(*pos, "*", color="black", ms=10)
+    ax.set_xlim(cx - h, cx + h)
+    ax.set_ylim(cy - h, cy + h)
+    ax.set_aspect("equal")
+    ax.set_title(f"detail +-{h:.0f} A around the newest frame ({last.get('name') or ''})\n"
+                 "scan numbers at the frame corners; purple = candidates", fontsize=8)
+    ax.set_xlabel("world X (A)")
+
+
+def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None, zoom=True):
     """exploration map: explored cells, survey frames, zooms, hazards, dips, candidates, frontier scores, next frame"""
     import matplotlib
     matplotlib.use("Agg")
@@ -202,7 +269,11 @@ def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None):
     from matplotlib.patches import Rectangle
     cov = nxt["coverage"] if nxt and nxt.get("coverage") else coverage(st, plan_params)
     c_A = cov["cell_A"]
-    fig, ax = plt.subplots(figsize=(6.6, 6.4), constrained_layout=True)
+    if zoom:                                           # left: whole site, right: detail around the newest frame
+        fig, (ax, ax2) = plt.subplots(1, 2, figsize=(12.6, 6.6), constrained_layout=True)
+    else:
+        fig, ax = plt.subplots(figsize=(6.6, 6.4), constrained_layout=True)
+        ax2 = None
     ax.add_patch(Rectangle((-REACH_A, -REACH_A), 2 * REACH_A, 2 * REACH_A, fill=False, ec="#999", ls="--", lw=1))
     for c in cov["cells"].values():
         x, y = c["xy"]
@@ -210,14 +281,24 @@ def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None):
             ax.add_patch(Rectangle((x - c_A / 2, y - c_A / 2), c_A, c_A, fc="#cfe3ff", ec="none"))
         elif c["frontier"]:
             ax.add_patch(Rectangle((x - c_A / 2, y - c_A / 2), c_A, c_A, fc="#fff1c4", ec="none"))
+    ext = []                                           # everything drawn at this site -> auto zoom
     for f in cov["big"]:
-        ox, oy = f["offset_A"]
-        r = float(f["range_A"][0])
-        ax.add_patch(Rectangle((ox - r / 2, oy - r / 2), r, r, fill=False, ec="#3a6fd8", lw=0.6))
+        xs, ys = zip(*frame_corners(f))
+        ax.plot(xs, ys, color="#3a6fd8", lw=0.6)
+        ext += list(zip(xs, ys))
     for f in cov["small"]:
-        ox, oy = f["offset_A"]
-        r = float(f["range_A"][0])
-        ax.add_patch(Rectangle((ox - r / 2, oy - r / 2), r, r, fill=False, ec="#2a9d4b", lw=0.9))
+        xs, ys = zip(*frame_corners(f))
+        ax.plot(xs, ys, color="#2a9d4b", lw=0.9)
+        ext += list(zip(xs, ys))
+    fr_all = cov["big"] + cov["small"]
+    if fr_all:                                         # newest frame: red, with its scan number
+        last = max(fr_all, key=lambda f: f.get("t") or 0)
+        xs, ys = zip(*frame_corners(last))
+        ax.plot(xs, ys, color="#d62728", lw=1.6)
+        import re as _re
+        m = _re.search(r"(\d+)(?!.*\d)", str(last.get("name") or ""))
+        ax.annotate(m.group(1) if m else "last", (max(xs), max(ys)), fontsize=7, color="#d62728",
+                    ha="left", va="bottom")
     t0 = site_start(st)
     for h in st.get("hazards") or []:
         if _t_of(st, h) >= t0:
@@ -230,6 +311,9 @@ def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None):
             continue
         if c.get("status") in ("touching pair (STM)", "promising (coarse data)", "STM-supported"):
             ax.plot(*c["xy"], "o", mfc="none", mec="#7b2cbf", ms=7)
+    for sg in st.get("singles") or []:                 # features: isolated single objects (e.g. reference ribbons)
+        if (sg.get("t") or 0) >= t0:
+            ax.plot(*sg["xy"], "s", mfc="none", mec="#555", ms=4)
     pos = current_position(st)
     ax.plot(*pos, "*", color="black", ms=10)
     if nxt and not nxt.get("exhausted"):
@@ -240,15 +324,30 @@ def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None):
         R = nxt["range_A"]
         ax.add_patch(Rectangle((x - R / 2, y - R / 2), R, R, fill=False, ec="black", lw=2))
         ax.annotate("next", (x, y + R / 2), ha="center", va="bottom", fontsize=8, weight="bold")
-    ax.set_xlim(-REACH_A * 1.02, REACH_A * 1.02)
-    ax.set_ylim(-REACH_A * 1.02, REACH_A * 1.02)
+    ext.append(tuple(pos))
+    if nxt and not nxt.get("exhausted"):
+        R = nxt["range_A"]
+        ext += [(nxt["center_xy_A"][0] - R / 2, nxt["center_xy_A"][1] - R / 2),
+                (nxt["center_xy_A"][0] + R / 2, nxt["center_xy_A"][1] + R / 2)]
+    if zoom and len(ext) > 1:                          # zoom to the frames of this site (min 600 A), within reach
+        xs, ys = zip(*ext)
+        cx, cy = (min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2
+        h = max(300.0, (max(max(xs) - min(xs), max(ys) - min(ys)) / 2) * 1.12)
+        ax.set_xlim(max(-REACH_A * 1.02, cx - h), min(REACH_A * 1.02, cx + h))
+        ax.set_ylim(max(-REACH_A * 1.02, cy - h), min(REACH_A * 1.02, cy + h))
+    else:
+        ax.set_xlim(-REACH_A * 1.02, REACH_A * 1.02)
+        ax.set_ylim(-REACH_A * 1.02, REACH_A * 1.02)
     ax.set_aspect("equal")
     import time as _t
     site = (f"site since {_t.strftime('%m-%d %H:%M', _t.localtime(t0))}" if t0 else "NO site mark: all frames count")
     ax.set_title(f"{site} -- {cov['n_explored']}/{cov['n_cells']} cells explored "
                  f"({100 * cov['explored_fraction']:.0f} %), {cov['n_frontier']} frontier\n"
-                 "blue = survey frames, green = zooms, purple o = touching pairs, x = hazards, v = dips, * = now",
+                 "blue = survey frames, green = zooms, red = newest frame\n"
+                 "purple o = touching pairs, square = single objects, x = hazards, v = dips, * = now",
                  fontsize=8)
+    if ax2 is not None and fr_all:
+        _detail(ax2, st, fr_all, last, candidates, t0, pos)
     ax.set_xlabel("world X (A)")
     ax.set_ylabel("world Y (A)")
     if out_png:
