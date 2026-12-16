@@ -142,13 +142,16 @@ void sranger_common_hwi_dev::hwi_init_overrides(){
                 { 0x10000000, "DataMap4",     " ",  "Xu",          "Xu",-1.0, 0,   21  },
                 { 0x10000000, "DataMap5",     " ",  "Xu",          "Xu",-1.0, 0,   22  },
                 { 0x10000000, "DataMap6",     " ",  "Xu",          "Xu",-1.0, 0,   23  },
-                { 0x10000000, "DataMap7",     " ",  "Xu",          "Xu",-1.0, 0,   24  },
+                { 0x10000000, "DataMap7",    " ",  "Xu",          "Xu",-1.0, 0,   24  },
                 { 0x00000000, NULL, NULL, NULL, NULL, 0.0, 0 }
         };
 
-        main_get_gapp()->xsm->Inst->override_dig_range (1<<16);    // gxsm does precision sanity checks and trys to round to best fit grid
-        main_get_gapp()->xsm->Inst->override_volt_in_range (10.0);  // FOR AD4630-24 24bit
-        main_get_gapp()->xsm->Inst->override_volt_out_range (10.0); // PMODs AD5791-20 20bit
+	//( GNOME_RES_FLOAT,  "Analog/Dig-Range-In", "32767.0" , &xsmres.DigRangeIn, N_("Inst-SPM"),
+	//( GNOME_RES_FLOAT,  "Analog/Dig-Range-Out", "32747.0" , &xsmres.DigRangeOut, N_("Inst-SPM"),
+
+        main_get_gapp()->xsm->Inst->override_dig_range (32767, 32747);  // gxsm does precision sanity checks and trys to round to best fit grid
+        main_get_gapp()->xsm->Inst->override_volt_in_range (10.0);  // SRanger DA 16x8  A810
+        main_get_gapp()->xsm->Inst->override_volt_out_range (10.0); // SRanger AD 16x8  A810
 
         //EXTCHMAX <-DATAMAP->
         //                      Name           Unit  Type      Label     Scale

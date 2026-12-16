@@ -80,9 +80,12 @@ double XSM_Instrument::set_current_gain_modifier (int pos ) {
 }
 
 // may call from HwI to custom adjust and override preferences
-void XSM_Instrument::override_dig_range (long digital_range){ // always symmetric +/-
+void XSM_Instrument::override_dig_range (long digital_range, long digital_range_out=0){ // always symmetric +/-
 	DigRangeIn  = digital_range;
-	DigRangeOut = digital_range;
+        if (digital_range_out)
+                DigRangeOut = digital_range_out;
+        else
+                DigRangeOut = digital_range;
 	update ();
 }
 

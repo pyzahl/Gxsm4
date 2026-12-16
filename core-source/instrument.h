@@ -77,7 +77,7 @@ public:
 	};
 
 	// may call from HwI to custom adjust and override preferences
-	void override_dig_range (long digital_range);
+	void override_dig_range (long digital_range, long digital_range_out=0);
 	void override_volt_in_range (double vrange);
 	void override_volt_out_range (double vrange);
 	
