@@ -706,6 +706,35 @@ class AgentExecutorMixin:
                 f"{__import__('spm_goals').DIP_RULES['auto_max_A']:.0f} A at 0 V run without a click (still needs Arm "
                 "+ auto-confirm). Deeper dips always wait for you." if on else "Auto-approve fine-tune dips off.")
 
+    # ---- curiosity detours (operator setting per goal, stored in the goal state) ----
+    def goal_set_curiosity(self, goal, mode, max_per_day, max_min):
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return "Curiosity: choose a goal first."
+        try:
+            cfg = G.set_curiosity(goal, mode or "off", max_per_day if max_per_day not in (None, "") else None,
+                                  max_min if max_min not in (None, "") else None)
+        except Exception as e:
+            return f"Curiosity: {e}"
+        self._ag_goal_cache = None
+        return self._curiosity_line(cfg)
+
+    def goal_curiosity_ui(self, goal):
+        import gradio as gr
+        import spm_goals as G
+        if not _goal_ok(goal):
+            return gr.update(), gr.update(), gr.update(), ""
+        cfg = G.curiosity_cfg(goal)
+        return (gr.update(value=cfg["mode"]), gr.update(value=cfg["max_per_day"]), gr.update(value=cfg["max_min"]),
+                self._curiosity_line(cfg))
+
+    @staticmethod
+    def _curiosity_line(cfg):
+        if cfg["mode"] == "off":
+            return "Curiosity off: the plan stays on the goal."
+        return (f"**Curiosity {cfg['mode']}:** {cfg['today']}/{cfg['max_per_day']} detours in the last 24 h, "
+                f"max {cfg['max_min']:.0f} min each; then back to the plan step.")
+
     # ---- start / continue plan (one button) ----
     def agent_play(self, goal, folder):
         """Start / continue plan: arm + auto-confirm + auto fine-tune dips + watch + continue, then carry on from where
@@ -823,7 +852,7 @@ class AgentExecutorMixin:
 
     HISTORY_KINDS = {"agent_plan", "agent_wait", "agent_step", "operator_pause", "deliberation", "tip_flag",
                      "tip_tune_dip", "new_site", "verdict", "candidate_absent", "operator_advice", "co_reconfigure_dip",
-                     "co_reconfigure_pulse"}
+                     "co_reconfigure_pulse", "curiosity_detour", "curiosity_done", "curiosity_setting"}
 
     def agent_history_md(self, goal, n=30):
         """what the agent did and why, and why it waits -- from the goal ledger (newest first)"""
@@ -2094,7 +2123,44 @@ class AgentExecutorMixin:
         if chk.get("stop"):
             return chk
         rec = self.runner.call_gxsm("startscan", name="agent_startscan")
-        return {"status": rec.status, "checks": chk}
+        out = {"status": rec.status, "checks": chk}
+        if self.runner.dry_run:
+            return out
+        # 2026-12-16: a start shortly after a stop can end at once (gxsm saved the old buffer as a new scan
+        # 1 s later, e.g. Chevron880) and the plan then waited for hours. Verify the scan is still running.
+        for attempt in (1, 2):
+            time.sleep(4.0)
+            if not self._ag_scan_ended_at_once():
+                if attempt == 2:
+                    out["restart"] = "first start ended at once; restarted OK"
+                return out
+            if attempt == 1:
+                time.sleep(3.0)
+                rec = self.runner.call_gxsm("startscan", name="agent_startscan_retry")
+                out["status"] = rec.status
+        out["stop"] = ("scan ended right after Start twice (EndOfScan within seconds, old buffer saved) "
+                       "-- check GXSM / RPSPMC stream before continuing")
+        return out
+
+    @staticmethod
+    def _ag_scan_ended_at_once(max_s=15.0):
+        """True if the last '*StartScan' in the gxsm event log is followed by '*EndOfScan' within max_s seconds"""
+        try:
+            p = sorted(glob.glob(os.path.expanduser("~/Ev_*.log")), key=os.path.getmtime)[-1]
+            with open(p, "rb") as f:
+                f.seek(max(0, os.path.getsize(p) - 40000))
+                tail = f.read().decode("utf-8", "replace").splitlines()
+            i = max((k for k, ln in enumerate(tail) if "*StartScan" in ln), default=None)
+            if i is None:
+                return False
+            t0 = time.mktime(time.strptime(tail[i][:24], "%a %b %d %H:%M:%S %Y"))
+            for ln in tail[i + 1:]:
+                if "*EndOfScan" in ln:
+                    t1 = time.mktime(time.strptime(ln[:24], "%a %b %d %H:%M:%S %Y"))
+                    return t1 - t0 <= max_s
+            return False
+        except Exception:
+            return False
 
     def _ag_step_check_clean(self):
         if self.runner.dry_run:
@@ -2424,6 +2490,15 @@ def build_agent_exec_controls(gr, backend, ui=None):
                                  info="second opinion on major next-step / CO decisions; never executes; "
                                       "max 1 call / 10 min, GPU only if VRAM + RAM allow")
         with gr.Row():
+            cu_mode = gr.Dropdown(choices=["off", "look", "look+afm"], value="off",
+                                  label="Curiosity: short detours to interesting non-target structures",
+                                  info="look = zoom at 0.7 A/px, look+afm = then AFM (Level 2: waits for your click); "
+                                       "what is interesting is set by the goal (plan.md 'curiosity:'); never blobs / "
+                                       "tall clusters; afterwards back to the plan step")
+            cu_n = gr.Number(value=3, precision=0, label="Curiosity: max detours / 24 h")
+            cu_min = gr.Number(value=45, precision=0, label="Curiosity: max minutes per detour")
+            cu_msg = gr.Markdown()
+        with gr.Row():
             lw_fig = gr.Plot(label="Live scan (local ScanX/ScanY, frame centre 0)")
             lw_md = gr.Markdown("_Scan watch off._")
     ex_play.click(backend.agent_play, [ui["sgoal"], ui["folder"]],
@@ -2437,6 +2512,9 @@ def build_agent_exec_controls(gr, backend, ui=None):
         ui["cp_btn"].click(backend.checkpoint_answer, [ui["sgoal"], ui["folder"], ui["cp_verdict"], ui["cp_comment"]],
                            [ex_arm, ex_auto, ex_dip_auto, lw_on, lw_cont, ex_msg, ex_plan])
     lw_adv.input(backend.advisor_enable, lw_adv, ex_msg)
+    for w in (cu_mode, cu_n, cu_min):
+        w.input(backend.goal_set_curiosity, [ui["sgoal"], cu_mode, cu_n, cu_min], cu_msg)
+    ui["sgoal"].change(backend.goal_curiosity_ui, ui["sgoal"], [cu_mode, cu_n, cu_min, cu_msg])
     lw_timer = gr.Timer(value=2.0, active=True)
     lw_timer.tick(backend.agent_live_tick,
                   [lw_on, lw_cont, ex_auto, ex_arm, lw_protect, ui["folder"], ui["scen"], ui["backend"], ui["live"],
@@ -3249,6 +3327,14 @@ class AgentLiveMixin:
                  f"Auto dips {'ON' if dipa else 'off'} | XY coarse {('ALLOWED, ' + str(self._hj_steps()) + ' steps -Y') if getattr(self, '_ag_allow_xy', False) else 'off'} | "
                  f"Watch {'ON' if watch else 'off'}"
                  + ("" if not watch else f" | on severe event: {getattr(self, '_ag_protect', PROTECT_CHOICES[0])}"))
+        if goal and goal != "(none)":
+            try:
+                import spm_goals as G
+                cc = G.curiosity_cfg(goal)
+                flags += (f" | Curiosity {cc['mode']}" + (f" ({cc['today']}/{cc['max_per_day']} today)"
+                                                         if cc["mode"] != "off" else ""))
+            except Exception:
+                pass
         L.append(flags)
         if goal and goal != "(none)":
             try:

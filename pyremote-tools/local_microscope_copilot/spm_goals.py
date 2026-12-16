@@ -1209,6 +1209,11 @@ def playbook_state(name, A=None, tip=None, advance=True):
                          "do": "zoom"}, "candidate": {"id": tg["id"], "xy": tg["xy"], "length_A": tg["length_A"]},
                 "tests": [], "status": "pending", "action": a, "trail": [f"operator target {tg['id']}"],
                 "resumes": pb.get("step")}
+    # curiosity (optional, operator setting): a short detour to something interesting that is not the goal's target
+    cur = _curiosity_detour(name, pbdef, A, st, pb)
+    if cur:
+        save_state(name, st)
+        return cur
     for _ in range(len(order) + 2):
         step = steps.get(pb["step"]) or steps[order[0]]
         cand = _pick(step.get("pick"), A, st, pb) if step.get("pick") else None
@@ -1277,6 +1282,172 @@ def playbook_state(name, A=None, tip=None, advance=True):
     res["trail"] = trail
     save_state(name, st)
     return res
+
+
+# ------------------------------------------------------------------------------------------------ curiosity
+# Operator idea (2026-12-16): when the agent finds something "nice and interesting" that is not the goal's target,
+# it may temporarily leave the plan for a short look (zoom, optionally AFM) and then come back to the plan step.
+# Not for odd blobs: only structures the observer recognised (e.g. two ribbons with a measured spacing), clear of tall
+# objects. WHAT is interesting is goal-specific: plan.md front matter 'curiosity:' (statuses, note) and/or a function
+# curious(candidate_state, goal_state, verdicts, period, assessed) in the goal's scorer file returning
+# {"interest": w > 0, "why": text} or None. The operator switches it (off / look / look+afm) with a daily budget.
+CURIOSITY_MODES = ("off", "look", "look+afm")
+CURIOSITY_DEFAULTS = {"mode": "off", "max_per_day": 3, "max_min": 45}
+
+
+def curiosity_cfg(name):
+    cur = load_state(name).get("curiosity") or {}
+    cfg = {k: cur.get(k, v) for k, v in CURIOSITY_DEFAULTS.items()}
+    cfg["today"] = sum(1 for v in (cur.get("visits") or {}).values() if time.time() - v.get("t", 0) < 86400)
+    return cfg
+
+
+def set_curiosity(name, mode=None, max_per_day=None, max_min=None):
+    st = load_state(name)
+    cur = st.setdefault("curiosity", {})
+    if mode is not None:
+        if mode not in CURIOSITY_MODES:
+            raise ValueError(f"curiosity mode must be one of {CURIOSITY_MODES}")
+        cur["mode"] = mode
+    if max_per_day is not None:
+        cur["max_per_day"] = max(0, int(max_per_day))
+    if max_min is not None:
+        cur["max_min"] = max(5.0, float(max_min))
+    save_state(name, st)
+    cfg = curiosity_cfg(name)
+    ledger_add(name, {"kind": "curiosity_setting", **{k: cfg[k] for k in CURIOSITY_DEFAULTS}})
+    return cfg
+
+
+def _goal_hook(name, fn_name):
+    """optional function of the goal's scorer file (agent/goals/<goal>/scorer_<scorer>.py), or None"""
+    meta, _ = load_goal(name)
+    p = goal_path(name, f"scorer_{meta.get('scorer')}.py")
+    if not meta.get("scorer") or not os.path.exists(p):
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(f"goal_hooks_{name}", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return getattr(mod, fn_name, None)
+
+
+def curious_candidates(name, A=None, st=None, pbdef=None):
+    """[(interest, assessed candidate, why)], most interesting first -- structures only, this site, clear of tall
+    objects, not damaged"""
+    st = st or load_state(name)
+    A = A or assess(name)
+    pbdef = pbdef if pbdef is not None else (load_playbook(name)[0] or {})
+    rule = pbdef.get("curiosity") or {}
+    statuses = set(rule.get("statuses") or [])
+    clear = float(rule.get("hazard_clear_A", 30.0))
+    try:
+        fn = _goal_hook(name, "curious")
+    except Exception:
+        fn = None
+    L = ledger(name)
+    out = []
+    for a in A["candidates"]:
+        cs = st["candidates"].get(a["id"]) or {}
+        if not a.get("this_site", True) or cs.get("damaged"):
+            continue
+        # not odd blobs: the observer recognised a structure (pair of ribbons with a measured spacing)
+        if not any(o.get("kind") in ("merged", "separate") and o.get("spacing_A") for o in cs.get("obs") or []):
+            continue
+        if any(math.hypot(h["xy"][0] - a["xy"][0], h["xy"][1] - a["xy"][1]) < clear for h in st.get("hazards") or []):
+            continue
+        w, why = 0.0, None
+        if a["status"] in statuses:
+            w, why = 1.0, f"status '{a['status']}'"
+        if fn:
+            try:
+                r = fn(cs, st, [v for v in L if v.get("kind") == "verdict" and v.get("candidate") == a["id"]],
+                       ribbon_period(st), a)
+            except Exception as e:
+                r = None
+                ledger_add(name, {"kind": "curiosity_error", "candidate": a["id"], "error": str(e)[:160]})
+            if r is not None:
+                w, why = float(r.get("interest", 1.0)), r.get("why") or why
+        if why and w > 0:
+            out.append((w, a, why))
+    out.sort(key=lambda t: (-t[0], t[1].get("dist_A") or 0))
+    return out
+
+
+def _covered_since(st, xy, t0, max_px):
+    """a frame with pixel <= max_px, newer than t0, whose centre lies within a quarter of its range of xy"""
+    return any((f.get("pixel_A") or 9) <= max_px and (f.get("t") or 0) > t0 and
+               math.hypot(f["offset_A"][0] - xy[0], f["offset_A"][1] - xy[1]) < 0.25 * float(f["range_A"][0] or 0)
+               for f in (st.get("frames") or {}).values())
+
+
+def _curiosity_detour(name, pbdef, A, st, pb):
+    cur = st.get("curiosity") or {}
+    cfg = {k: cur.get(k, v) for k, v in CURIOSITY_DEFAULTS.items()}
+    if cfg["mode"] not in CURIOSITY_MODES[1:]:
+        return None
+    visits = cur.setdefault("visits", {})
+    now = time.time()
+    L = None
+    # 1. an open detour: advance its stage (zoom -> afm -> done), or give up after its time budget
+    for cid, v in visits.items():
+        if v.get("stage") not in ("zoom", "afm"):
+            continue
+        if now - v["t"] > cfg["max_min"] * 60:
+            v["stage"] = "timeout"
+            ledger_add(name, {"kind": "curiosity_done", "candidate": cid, "result": "time budget used up"})
+            continue
+        if v["stage"] == "zoom" and _covered_since(st, v["xy"], v["stage_t"], 0.75):
+            if cfg["mode"] == "look+afm":
+                v.update(stage="afm", stage_t=now)
+                ledger_add(name, {"kind": "curiosity_detour", "candidate": cid, "stage": "afm", "why": v["why"]})
+            else:
+                v["stage"] = "done"
+                ledger_add(name, {"kind": "curiosity_done", "candidate": cid, "result": "zoomed"})
+                continue
+        if v["stage"] == "afm":
+            L = L if L is not None else ledger(name)
+            if _covered_since(st, v["xy"], v["stage_t"], 0.3) or any(
+                    r.get("kind") == "verdict" and r.get("candidate") == cid and r["logged"] >=
+                    time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(v["stage_t"])) for r in L):
+                v["stage"] = "done"
+                ledger_add(name, {"kind": "curiosity_done", "candidate": cid, "result": "AFM done"})
+                continue
+        a = next((c for c in A["candidates"] if c["id"] == cid), None)
+        if a is None:
+            v["stage"] = "lost"
+            continue
+        return _curiosity_res(pbdef, a, v, st, A, pb)
+    # 2. a new detour, within the daily budget
+    if sum(1 for v in visits.values() if now - v.get("t", 0) < 86400) >= cfg["max_per_day"]:
+        return None
+    for w, a, why in curious_candidates(name, A, st, pbdef):
+        if a["id"] in visits:
+            continue
+        zoomed = (a.get("best_pixel_A") or 9) <= 0.75
+        if zoomed and cfg["mode"] == "look":
+            continue                       # already seen closely: nothing new to look at without AFM
+        if zoomed and _covered_since(st, a["xy"], 0, 0.3):
+            continue                       # an AFM-fine frame on it exists already (verdict perhaps not recorded)
+        v = {"t": now, "stage_t": now, "xy": a["xy"], "why": why, "interest": w,
+             "stage": "afm" if zoomed else "zoom"}
+        visits[a["id"]] = v
+        ledger_add(name, {"kind": "curiosity_detour", "candidate": a["id"], "stage": v["stage"], "why": why,
+                          "interest": w, "resumes": pb.get("step")})
+        return _curiosity_res(pbdef, a, v, st, A, pb)
+    return None
+
+
+def _curiosity_res(pbdef, a, v, st, A, pb):
+    do = "zoom" if v["stage"] == "zoom" else "hrafm"
+    base = next((s for s in pbdef["steps"] if s.get("do") == do), None) or \
+        {"params": {"pixel_A": 0.7, "margin_frac": 0.25, "min_range_A": 120} if do == "zoom" else {"range_A": 60}}
+    step = {"id": f"CUR_{do}", "do": do, "params": dict(base.get("params") or {}),
+            "title": f"Curiosity detour: {'zoom on' if do == 'zoom' else 'AFM on'} {a['id']} -- {v['why']}"}
+    act = _action(step, a, st, A)
+    act.update(value="curiosity", why=step["title"])
+    return {"step": step, "candidate": a, "tests": [], "status": "pending", "action": act,
+            "trail": [f"curiosity detour {a['id']} ({v['stage']})"], "resumes": pb.get("step"), "curiosity": v["why"]}
 
 
 def playbook_md(res):

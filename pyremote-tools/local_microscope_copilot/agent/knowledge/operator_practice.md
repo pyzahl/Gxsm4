@@ -194,3 +194,24 @@ blurrier (lateral pixel gradient drops about 15-20 %). A CO tip will almost alwa
   trusting registry or AFM quality verdicts from the following rows.
 - In a survey of unknown ground this cannot be prevented, and the hazard may not be seen in time (operator,
   2026-12-14). Accept it and record it: the signature is the Z step at the cluster row plus less sharp STM after it.
+
+## Cryostat: LHe level and refill cycle (operator, 2026-12-15)
+- The LHe level is logged as "LHe Fill Height" in metres, in the same InfluxDB as the head temperature.
+- Full is about 0.52-0.55 m, roughly 10 L (about 21 L per metre on average). Boil-off is about 0.03 m per day
+  when very full and 0.035-0.05 m per day lower down. Full to 0.1 m takes about 12 days in winter and 9-10 days
+  in summer.
+- Refill with the reliquefier: about 3 h pre-cool, then about 10 L in 24 h. Start the pre-cool at about 0.02 m
+  (about 10 h before the sensor reads 0 m). Watch the He bath sensor ("4Wire Sensor 2 Temperature", cryostat
+  bottom), not the head sensor: the bath stays at about 4.04 K down to a 0.00 m reading and warms within about
+  1 h below it (4.6 K after 1 h, 5.1 K after 7 h, 7.3 K after 20 h, all seen in 2026).
+- During and after a refill the head temperature shifts by a few 10 mK (4.36 -> 4.33 K). Expect slight thermal
+  drift in the first scans: prefer a re-check frame before long or zoomed scans.
+
+## SLS needs a freshly scanned frame (operator, 2026-12-16)
+With an older scan *loaded from file* as the template, the SLS entries (Xs/Xn/Ys/Yn) were set correctly but
+ignored: the scan program written to the hardware was full frame (ProbeVector pc01 n = Nx, REP rep = Ny).
+With a newly scanned image in the channel, the same SLS settings worked. Before an SLS scan, make sure the
+reference frame was scanned in this session (not loaded); verify via the ProbeVector lines (n / rep = Xn / Yn).
+
+## GXSM crash on icon theme reload (2026-12-16)
+GXSM4 can crash (SIGSEGV) when the desktop icon theme reloads, for example after a package install that writes to /usr/share/icons, a theme change, or possibly a remote-desktop login. A running scan is then lost; only the last partial AutoSave survives. If GXSM disappears suddenly, check for such an event before suspecting the hardware. Avoid software installs while a scan runs.
