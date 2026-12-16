@@ -106,6 +106,7 @@ apt-get install jed emacs meson cmake libgtk-4-dev libsoup-gnome2.4-dev gsetting
 apt-get install libnetcdf-c++4-dev ncview ibglm-dev libjson-glib-dev
 apt-get install libfftw3-dev libgsl-dev libgtksourceview-5-dev python3-dev libpython3-all-dev python3-numpy
 apt-get install libopencv-*-dev libquicktime-dev
+apt-get install libsoup-3.0-dev libjson-glib-dev libpopt-dev libglm-dev libnetcdf-c++4-dev libnetcdf-dev libwebsocketpp-dev
 ```
 
 may need to add local lib path below to /etc/ld.so.conf.d/local.conf
