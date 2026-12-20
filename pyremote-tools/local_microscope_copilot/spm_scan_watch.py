@@ -165,6 +165,10 @@ class ScanWatch:
         mt = os.path.getmtime(topo)
         if self._seen_autosave.get(s["key"]) == mt or time.time() - mt > 600:
             return
+        # gxsm4 updates the channels one after another (dF, Current, ZSmTopo, ~1 s): read only once ALL are written
+        # and quiet, never in the middle of an update (a reader there blocked gxsm's write, 12-12 and 12-19)
+        if time.time() - mt < 5.0:
+            return
         self._seen_autosave[s["key"]] = mt
         try:
             ts = O.scan_tip_state(s["key"], s["chans"])

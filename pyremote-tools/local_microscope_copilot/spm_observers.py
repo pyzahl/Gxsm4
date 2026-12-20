@@ -291,6 +291,48 @@ def _label(mask):
     return lab, n
 
 
+def afm_target_refine(s, center, ext_A, height_thr_A=0.8, core_A=3.0):
+    """AFM target from the latest STM zoom (operator 2026-12-17, P137: the candidate xy = centre of mass of a bent
+    'merged' cluster fell on bare Au, and the SLS windows with it). Returns the point of densest molecular packing
+    within reach of the candidate (side-by-side / merged ribbons), snapped to a molecule-core pixel (>= core_A
+    inside the molecule mask, so the Shift-F4 Z ref is taken ON a molecule), or None if the image shows no molecule
+    there. s = R.load_scan dict; center/ext in world A."""
+    from microscope_coordinates import ScanGeometry
+    z = np.asarray(s["_topo"], float)
+    z = np.where(z == 0, np.nan, z)
+    if np.isfinite(z).sum() < 1000:
+        return None
+    z = z - np.nanmedian(z, axis=1, keepdims=True)
+    nan = ~np.isfinite(z)
+    z = np.where(nan, 0.0, z)
+    dx, dy = float(s["dx"]), float(s["dy"])
+    geo = ScanGeometry.from_settings({"RangeX": s.get("rangex"), "RangeY": s.get("rangey"), "PointsX": s["nx"],
+                                      "PointsY": s["ny"], "OffsetX": float(s.get("offsetx") or 0),
+                                      "OffsetY": float(s.get("offsety") or 0),
+                                      "Rotation": float(s.get("alpha") or 0.0)})
+    mask = (_smooth(z, max(1, int(round(1.0 / dx)))) > height_thr_A) & ~nan
+    core = _smooth(mask.astype(float), max(1, int(round(core_A / dx)))) > 0.999
+    loc = geo.world_to_local(center[0], center[1])
+    pp = geo.local_to_pixel(loc.x_A, loc.y_A)
+    yy, xx = np.mgrid[:z.shape[0], :z.shape[1]]
+    d = np.hypot((xx - pp.px) * dx, (yy - pp.py) * dy)
+    reach = d <= max(25.0, ext_A / 2.0) + 10.0
+    if (reach & mask).sum() < 20 or not (reach & core).any():
+        return None
+    dens = _smooth(mask.astype(float), max(1, int(round(ext_A / 4.0 / dx))))
+    cy, cx = np.unravel_index(np.argmax(np.where(reach, dens, -1.0)), dens.shape)
+    ky, kx = np.nonzero(core & reach)
+    j = int(np.argmin(np.hypot(kx - cx, ky - cy)))
+    px, py = int(kx[j]), int(ky[j])
+    lo = geo.pixel_to_local(px, py)
+    w = geo.local_to_world(lo.x_A, lo.y_A)
+    ip, jp = int(round(pp.py)), int(round(pp.px))
+    on = bool(mask[ip, jp]) if 0 <= ip < mask.shape[0] and 0 <= jp < mask.shape[1] else False
+    return {"xy": [round(float(w.x_A), 1), round(float(w.y_A), 1)], "scan": s.get("name"),
+            "orig_on_molecule": on, "density": round(float(dens[cy, cx]), 2),
+            "shift_A": round(math.hypot(float(w.x_A) - center[0], float(w.y_A) - center[1]), 1)}
+
+
 HAZARD_HEIGHT_A = 3.5      # taller than molecules (~1.5-2.5 A) and Au steps (2.4 A): a trap for the tip
 
 

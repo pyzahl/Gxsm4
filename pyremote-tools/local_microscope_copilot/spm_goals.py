@@ -219,6 +219,36 @@ def ribbon_period(st):
     return round(v[len(v) // 2], 2) if v else None
 
 
+def ribbon_width(st):
+    """session calibration: median single-ribbon width from fine frames (<= 1.1 A/px, plausible 15..40 A); the
+    per-scan value at survey pixels is unreliable (2026-12-18: 12 A at 2.26 A/px for ~20 A chevrons)"""
+    v = sorted(c["single_width_A"] for c in st.get("calibration") or []
+               if c.get("single_width_A") and (c.get("pixel_A") or 9) <= 1.1 and 15.0 <= c["single_width_A"] <= 40.0)
+    return round(v[len(v) // 2], 1) if len(v) >= 3 else None
+
+
+PAIR_MIN_WIDTH_FRAC = 1.4      # a pair (two ribbons side by side) is at least ~1.4 single widths wide in total
+
+
+def _pair_width_check(c, sc, ref_w):
+    """P140 (2026-12-18): one chevron ribbon at 2.26 A/px read as a 'merged pair' (two zigzag edges 8 A apart, total
+    width 22 A). Every pair sighting narrower than PAIR_MIN_WIDTH_FRAC x the session ribbon width -> single ribbon.
+    Operator verdicts keep their status."""
+    if not ref_w or sc.get("status") in ("rejected", "STM-supported", "AFM-confirmed (four-membered ring)"):
+        return sc
+    pairs = [o for o in c.get("obs") or [] if o.get("kind") in ("merged", "separate")]
+    # only 'merged' sightings carry ONE total width; a 'separate' sighting is two regions (width_A = each ribbon)
+    if not pairs or any(o["kind"] != "merged" or not o.get("width_A") for o in pairs):
+        return sc
+    ws = [max(o["width_A"]) for o in pairs]
+    if max(ws) >= PAIR_MIN_WIDTH_FRAC * ref_w:
+        return sc
+    return dict(sc, status="single ribbon (pair implausible)", score=-2.0,
+                evidence=list(sc.get("evidence") or []) + [
+                    {"w": -2.0, "what": f"total width {max(ws):.0f} A < {PAIR_MIN_WIDTH_FRAC} x the session ribbon "
+                                        f"width {ref_w:.0f} A: one ribbon (its two edges), not a pair"}])
+
+
 # ------------------------------------------------------------------------------------------------ scoring
 def score_pair_contact(c, st, verdicts, period=None):
     """generic built-in scorer for ribbon_pairs candidates: touching vs separate, spacing reproducibility, pixel size,
@@ -281,12 +311,14 @@ def assess(name):
     st = load_state(name)
     L = ledger(name)
     out = []
+    ref_w = ribbon_width(st)
     for cid, c in st["candidates"].items():
         verdicts = [r for r in L if r.get("kind") == "verdict" and r.get("candidate") == cid]
         fn = get_scorer(name, meta.get("scorer"))
         if fn is None:
             continue
         sc = fn(c, st, verdicts, ribbon_period(st))
+        sc = _pair_width_check(c, sc, ref_w)
         last = max(c["obs"], key=lambda o: o["t"])
         out.append({"id": cid, "xy": c["xy"], "n_scans": len(c["obs"]), "last_scan": last["scan"], "last_t": last["t"],
                     "length_A": max(o.get("overlap_A") or 0 for o in c["obs"]), **sc})
@@ -1361,6 +1393,10 @@ def curious_candidates(name, A=None, st=None, pbdef=None):
         cs = st["candidates"].get(a["id"]) or {}
         if not a.get("this_site", True) or cs.get("damaged"):
             continue
+        # a fine zoom on it found no pair, or the 'pair' is one ribbon (P140, 2026-12-18): no curiosity
+        if a["status"] == "single ribbon (pair implausible)" or \
+                (st.get("playbook") or {}).get("zoomed", {}).get(a["id"]) in ("failed", "absent") or _empty_zoom(a, st):
+            continue
         # not odd blobs: the observer recognised a structure (pair of ribbons with a measured spacing)
         if not any(o.get("kind") in ("merged", "separate") and o.get("spacing_A") for o in cs.get("obs") or []):
             continue
@@ -1408,6 +1444,14 @@ def _curiosity_detour(name, pbdef, A, st, pb):
             ledger_add(name, {"kind": "curiosity_done", "candidate": cid, "result": "time budget used up"})
             continue
         if v["stage"] == "zoom" and _covered_since(st, v["xy"], v["stage_t"], 0.75):
+            a0 = next((c for c in A["candidates"] if c["id"] == cid), None)
+            if a0 is None or a0["status"] == "single ribbon (pair implausible)" or _empty_zoom(a0, st):
+                # the zoom did not confirm the pair (P140, 2026-12-18: 992/993 show one ribbon) -> no AFM
+                v["stage"] = "done"
+                st.setdefault("playbook", {}).setdefault("zoomed", {})[cid] = "absent"
+                ledger_add(name, {"kind": "curiosity_done", "candidate": cid,
+                                  "result": "not confirmed at zoom -- no AFM"})
+                continue
             if cfg["mode"] == "look+afm":
                 v.update(stage="afm", stage_t=now)
                 ledger_add(name, {"kind": "curiosity_detour", "candidate": cid, "stage": "afm", "why": v["why"]})

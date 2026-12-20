@@ -18,6 +18,18 @@ compact: true
   signature. Base dF -4 Hz is a rule of thumb, not a hard line: -4 .. -4.5 Hz can still give good results, case by
   case from the image. A small dF drift within one scan (e.g. -0.5 Hz while base dF stays near -3.7 Hz) is no
   reason to tune. (operator, 2026-12-09)
+- Below about -4 Hz, the operator's best indicator is the image itself: edge sharpness and no shadow. The
+  ultimate sign is CO popping on: details suddenly get very crisp. A tip can still be a bit changing yet keep
+  imaging fine. Sometimes a shadow remains and needs further fine-tune iterations (small steps, re-check).
+  (operator, 2026-12-17)
+- Tip judgement = dF AND image (operator instruction, 2026-12-17): use the image measures alongside base dF --
+  feature PSF core diameter (edge sharpness; smaller = sharper, compare within the same session/pixel size) and PSF
+  tail asymmetry (> 3 = shadow / double tip). Blurred or shadowed images call for tip fine-tuning even when dF is
+  missing or looks fine; sharp, shadow-free images at -4 .. -4.5 Hz need no tuning. The operator setting
+  (degraded / ok) still overrides both.
+- If the base dF cannot be measured (e.g. no flat-terrace mask), that is "unknown", NOT "ok": judge from the image
+  or ask the operator. On 2026-12-17 a -9..-14 Hz tip went unflagged for two survey scans because the measurement
+  came back empty. (2026-12-17)
 - A coarse move / new site does not change the tip state. Only incidents do (e.g. landing on a "booby trap" after a
   blind move) -- and those show in the measured hints of the next scans. (operator, 2026-12-09)
 - Blunt apex: broad dark (attractive) contrast without bond resolution. #1 issue before CO or height tweaks.

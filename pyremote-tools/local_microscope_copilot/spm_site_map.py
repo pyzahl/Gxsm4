@@ -17,6 +17,8 @@ import math
 import os
 import re
 import sys
+# readers must never hold HDF5 file locks: gxsm4 re-writes these .nc files while a scan runs (lock -> EACCES in gxsm)
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 
 OPER, AGENT, ZERO = '#4a4a4a', '#1f6fb4', '#d9822b'
 TOPO_RE = re.compile(r'(\d+)-(?:M-)?X[pm]-ZSmTopo\.nc$')

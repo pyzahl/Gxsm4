@@ -22,6 +22,8 @@ import time
 import traceback
 
 os.environ.setdefault("MPLCONFIGDIR", "/tmp/matplotlib-gxsm4-copilot")
+# readers must never hold HDF5 file locks: gxsm4 re-writes these .nc files while a scan runs (lock -> EACCES in gxsm)
+os.environ.setdefault("HDF5_USE_FILE_LOCKING", "FALSE")
 
 import matplotlib
 

@@ -127,6 +127,17 @@ compact: true
      STM frame. Advantages of SLS over a new zoom frame: the STM context stays, the whole object or other parts can
      be selected next, and critical areas can be patched around into ONE image (several windows, see 6.).
      Patch planning by the agent: not yet (operator does it).
+8a. SLS frame budget and tip paths (operator, 2026-12-17):
+   - SLS is fine in many cases, but mind the full stored image size in pixels. GXSM has no limit, but avoid a lot
+     of unused area around the SLS window: e.g. a 256 A frame at 0.125 A/px = 2048 x 2048 px stored per channel
+     for a ~80 A window. Size the frame (or the pixel count) so the window fills a fair part of it.
+   - The agent knows every frame and pixel to sub-pixel precision (history), so it can often skip SLS entirely
+     and image a plain small frame at the target. Stitching or registering it later is no problem for the agent.
+     SLS is mainly "human friendly": one picture with context, and patching AROUND areas to be avoided
+     (protruding / strongly interacting parts, see 6.) into ONE image instead of stitching.
+   - Tip path: starting a scan or SLS window sends the tip in a DIRECT LINE to the scan start, and in constant
+     height it can hit areas to be avoided on the way. Navigate the tip to near the scan start first, step by
+     step over safe linear segments (point to point, around tall molecules / clusters / hazards), then start.
 8. Z approach stop rule (operator, 2026-12-14): stop Z down when a FEW PEAK current readings exceed ~70 pA (not the
    median). The RPSPMC current monitor in shared memory reads low by ~2-3x (30 pA shown while GXSM showed ~80 pA;
    2-5 pA at a 10 pA STM setpoint): the agent calibrates it at the AFM-mode step (STM feedback on, real current =

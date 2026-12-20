@@ -437,6 +437,11 @@ class AgentExecutorMixin:
         if range_A:                               # frame size given by a goal playbook (already includes the margin)
             rng = float(range_A)
             ext = rng / (1.0 + 2.0 * margin_frac)
+        refined = None
+        if kind == "afm" and not self.runner.dry_run:
+            refined = self._ag_refine_afm_target(center, ext, last.get("goal"))
+            if refined:
+                center = refined["xy"]
         import spm_scan_policy as SP
         # STM frames (zoom / survey) through the scan policy: pixel >= 0.7 A, points = range / pixel, speed by 1..3
         # lines/s (max 700 A/s). The AFM plan scans in STM first (finding the molecule), AFM speed is set by sf4.
@@ -456,8 +461,8 @@ class AgentExecutorMixin:
             self._agent_plan = {"kind": kind, "steps": P, "next": 0, "log": [], "target": center,
                                 "range_A": stay["range_A"], "goal": last.get("goal")}
             return (f"Plan '{kind}' with {len(P)} steps ready: AFM inside the current {stay['range_A']:.0f} A STM frame "
-                    f"(SLS windows, the STM image stays as context). Check it, then execute step by step.",
-                    self._ag_plan_md())
+                    f"(SLS windows, the STM image stays as context). Check it, then execute step by step."
+                    + self._ag_refine_note(refined), self._ag_plan_md())
         P.append({"title": f"Frame centre (OffsetX/Y) -> target ({center[0]:.1f}, {center[1]:.1f}) A", "level": 1,
                   "auto": True, "fn": lambda c=center, r=rng: self._ag_step_offset(c, r)})
         P.append({"title": f"Scan geometry: range {rng:.0f} A ("
@@ -488,7 +493,54 @@ class AgentExecutorMixin:
                         "inside the SLS window. Switch SLS off in Scan Control (or set it to the full frame) first.")
         except Exception:
             pass
-        return f"Plan '{kind}' with {len(P)} steps ready. Check it, then execute step by step.{warn}", self._ag_plan_md()
+        return (f"Plan '{kind}' with {len(P)} steps ready. Check it, then execute step by step.{warn}"
+                + self._ag_refine_note(refined), self._ag_plan_md())
+
+    @staticmethod
+    def _ag_refine_note(refined):
+        if not refined or refined.get("shift_A", 0) < 1.0:
+            return ""
+        return (f"\n\nAFM target refined on {refined['scan']}: moved {refined['shift_A']:.0f} A to "
+                f"({refined['xy'][0]:.0f}, {refined['xy'][1]:.0f}) A, the densest ribbon packing, on a molecule core"
+                + ("" if refined.get("orig_on_molecule") else " (the candidate point was on bare substrate)") + ".")
+
+    def _ag_refine_afm_target(self, center, ext, goal):
+        """AFM target + SLS windows on the ribbons of the newest saved STM image that holds the target (the last
+        zoom), not on the candidate's centre of mass (P137, 2026-12-17). File read only (no live PySHM). None ->
+        keep the candidate point."""
+        try:
+            import spm_session_review as R
+            import spm_observers as O
+            folder = latest_session_folder()
+            if not folder:
+                return None
+            best = None
+            for key, ch in R.group_scan_files(folder).items():
+                tc = R.pick_channel(ch, "Topo")
+                if not tc:
+                    continue
+                mt = os.path.getmtime(ch[tc])
+                if time.time() - mt > 3 * 3600 or (best and mt <= best[0]):
+                    continue
+                try:
+                    fr = O.scan_frame(key, ch)
+                    (ox, oy), (rx, ry) = fr["offset_A"], fr["range_A"]
+                    if not (rx and rx <= 400.0 and abs(center[0] - ox) < rx / 2 - 10
+                            and abs(center[1] - oy) < ry / 2 - 10):
+                        continue                 # (rotation ignored: only a coarse 'holds the target' test)
+                except Exception:
+                    continue
+                best = (mt, key, ch)
+            if not best:
+                return None
+            r = O.afm_target_refine(R.load_scan(best[1], best[2]), center, ext)
+            if r and _goal_ok(goal):
+                import spm_goals as G
+                G.ledger_add(goal, {"kind": "afm_target_refined", "from_xy": list(center), **r})
+            return r
+        except Exception as e:
+            print("afm target refine failed:", e)
+            return None
 
     def _ag_afm_stay_frame(self, center, ext):
         """AFM inside the current STM frame (operator 2026-12-12: do not move, keep the context) when the frame holds
@@ -2123,6 +2175,7 @@ class AgentExecutorMixin:
         if chk.get("stop"):
             return chk
         rec = self.runner.call_gxsm("startscan", name="agent_startscan")
+        self._ag_started_t = time.time()       # live watch: a line-index drop after this is OUR new scan, not a repeat
         out = {"status": rec.status, "checks": chk}
         if self.runner.dry_run:
             return out
@@ -3537,8 +3590,12 @@ class AgentLiveMixin:
                 busy = bool(self.scan_is_busy_report().get("busy"))
                 y = self.current_scan_line_index(0)
                 wrapped = st["scanning"] and 0 <= y < st["y"] - 10      # repeat mode: next scan started
+                # 2026-12-18 loop (scans 1017-1020, a restart every ~40 s): the agent's own stop + start falls between two
+                # ticks, busy never reads False, only the line index drops -> taken as a finished repeat scan -> continue
+                # -> stop + start again. A drop right after the agent's own start is a NEW scan, not a finished one.
+                own_restart = wrapped and time.time() - getattr(self, "_ag_started_t", 0.0) < 120.0
                 if (busy and not st["scanning"]) or wrapped:
-                    if wrapped:
+                    if wrapped and not own_restart:
                         st["finished_t"] = time.time()
                         st["map_due"] = time.time() + MAP_REFRESH_AFTER_S
                     st.update(scanning=True, settings=None, y=-1, hazards=set(), live_ids=[])
