@@ -61,6 +61,14 @@ network-only AI box. The lab PC stays the instrument workstation: gxsm4, three 4
 ## What it enables
 - Better CO-tip and tip-state judgements from larger vision models, for every scan and later also during scans.
 - Planning and discussion with a ~120B model locally, with no cloud and no load on the instrument PC's GPU.
+- Steering in plain language, typed or spoken (local Whisper speech-to-text), turned into the copilot's exact
+  commands. Example: "tip's fuzzy, sharpen it somewhere clean, then jump and keep searching" becomes
+  `stop; tune; hyperjump; continue`. A small local model (4-12B, possible today) handles clear requests. A ~100B
+  model on the box also resolves context: "that ribbon pair from this morning", "same as yesterday but slower",
+  choosing a tip tune or a CO re-pickup from the measured tip state, and asking a good clarifying question instead
+  of guessing. Expect about 5-10 s per request. The model only proposes; the operator confirms, and the
+  deterministic gates (control level, arm, XY switch, level-2 clicks) still apply. This lowers the entry barrier
+  for new users who don't know the exact command terms.
 - Training the copilot's own detectors (CO halo, tip state, AFM quality) on labelled lab data. This works with
   ROCm PyTorch, though it is less polished than CUDA.
 

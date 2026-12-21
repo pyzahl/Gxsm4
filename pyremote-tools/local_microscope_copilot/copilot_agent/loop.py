@@ -448,6 +448,8 @@ class AgentLoopMixin:
 
         Further commands: 'O2 afm' / 'o# afm' (operator targets, latest one without a number), 'afm here',
         'new site [scan#]', 'advisor good|bad', 'co on|off', 'co reset'. Lengths / positions are in A (world).
+        Sequences (copilot_agent/sequence.py): 'stop; tune; hyperjump; continue' (also ',', 'then', '->'),
+        'seq' (status), 'seq resume', 'seq cancel'.
 
         Args:
             goal (str): selected goal; "(none)" or empty = no goal.
@@ -466,6 +468,9 @@ class AgentLoopMixin:
             return "Choose a goal first (Job planning).", text
         self._ag_goal_cache = None
         low = t.lower()
+        if ";" in t or "->" in t or low.split()[0] in ("seq", "sequence"):     # operator sequence
+            msg, ok = self.agent_seq_command(goal, t)
+            return msg, ("" if ok else text)
         ids = self._ag_live_state().get("live_ids") or []
         m = re.match(r"^#\s*(\d+)\s+(zoom|afm|avoid|focus)\b\s*([-\d.]+)?", low)
         mo = re.match(r"^[o0]\s*#?\s*(\d*)\s*afm$", low)      # '0# afm', 'o# afm', 'o afm', '04 afm' -> an O target
@@ -1056,7 +1061,7 @@ class AgentLoopMixin:
                     st["map_due"] = time.time() + MAP_REFRESH_AFTER_S
                     self._ag_live_analyse(st)
                     res["fig"] = st["fig"]
-                    if self._ag_scan_interrupted():
+                    if self._ag_scan_interrupted() and not self._ag_seq_active():   # a sequence stops on purpose
                         # the operator stopped the scan on purpose (manual work, coarse move, ...): do NOT continue
                         st["finished_t"], st["user_stopped"] = None, time.time()
                         res["msg"] = ("**You stopped the scan -> the plan is paused** (no automatic next step). "
@@ -1065,6 +1070,14 @@ class AgentLoopMixin:
                 st["msg"] = f"live view: {str(e)[:120]}"
             if st.get("user_stopped"):
                 st["finished_t"] = None                  # paused by the operator: no automatic continuation at all
+            if self._ag_seq_active():                    # an operator sequence drives the agent meanwhile
+                st["finished_t"] = None
+                try:
+                    sm = self._ag_seq_tick()
+                    if sm:
+                        res["msg"] = sm
+                except Exception as e:
+                    res["msg"] = f"sequence failed: {e}"
             if st["finished_t"] and time.time() - st["finished_t"] > CONTINUE_AFTER_S:
                 st["finished_t"] = None
                 try:

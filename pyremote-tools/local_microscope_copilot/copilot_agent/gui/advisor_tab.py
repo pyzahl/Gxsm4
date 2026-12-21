@@ -227,7 +227,8 @@ def build_agent_tab(gr, backend):
         with gr.Group():
             with gr.Row():
                 st_in = gr.Textbox(label="Steer the agent", scale=5, lines=1,
-                                   placeholder="#3 zoom | #3 afm | #2 avoid  (numbers of the live scan picture)  |  "
+                                   placeholder="stop; tune; hyperjump; continue (sequence)  |  "
+                                               "#3 zoom | #3 afm | #2 avoid  (numbers of the live scan picture)  |  "
                                                "P75 afm | zoom x y [len]  |  afm here  |  co on / co off / co reset  |  advisor good / advisor bad  |  new site [scan#]  |  "
                                                "or plain advice for the planner")
                 st_btn = gr.Button("Send", scale=1)
