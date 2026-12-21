@@ -6230,7 +6230,7 @@ User request: __USER_REQUEST__
 
         Uses ``self._ag_level_last`` (set by _ag_robust_fast_x_slope: "xa" (np.ndarray, shape (nx,), A), "prof"
         (np.ndarray, shape (nx,), height in A), "slope"/"fit" (float, A/A), "flat" (float, 0..1), "y0"/"yn" (int,
-        line range), "d" (np.ndarray, pixel slopes in A/A), "keep_lo"/"keep_hi" (float, A/A)). Without a
+        line range), "d" (np.ndarray, slopes over the ~30 A baseline in A/A), "lag_px" (int), "baseline_A" (float), "keep_lo"/"keep_hi" (float, A/A)). Without a
         measurement the report is printed as text instead.
 
         Args:
@@ -6254,7 +6254,16 @@ User request: __USER_REQUEST__
         c = float(np.nanmean(prof))
         a1.plot(xa[ok], prof[ok] - c, lw=1.0, color="0.25", label=f"mean of lines {L['y0']}..{L['y0'] + L['yn'] - 1}")
         xm = float(np.mean(xa))
-        a1.plot(xa, L["slope"] * (xa - xm), lw=1.6, color="#1f5fa8", label=f"robust slope {L['slope']:+.5f} A/A")
+        pt = L.get("prof_terrace")
+        off = 0.0
+        if pt is not None and np.isfinite(pt).any():
+            okt = np.isfinite(pt)
+            off = float(np.nanmin(prof[ok] - c)) - 0.3          # terrace points + fit drawn below the mean profile
+            pt_ = pt[okt] - L["slope"] * xm
+            a1.plot(xa[okt], off + pt_ - float(np.mean(pt_ - L["slope"] * (xa[okt] - xm))), ".", ms=2,
+                    color="#1f5fa8", alpha=0.5, label=f"terrace points, per-line level removed ({L.get('terrace_frac', 0):.0%})")
+        a1.plot(xa, off + L["slope"] * (xa - xm), lw=1.6, color="#1f5fa8",
+                label=f"{L.get('method', 'robust')} {L['slope']:+.5f} A/A")
         if L.get("fit") is not None:
             a1.plot(xa, L["fit"] * (xa - xm), lw=1.0, ls="--", color="#b5461f",
                     label=f"plain line fit {L['fit']:+.5f} A/A")
@@ -6269,8 +6278,10 @@ User request: __USER_REQUEST__
         dd = d[(d > lo - 2 * w) & (d < hi + 2 * w)]
         a2.hist(dd, bins=80, color="0.6")
         a2.axvspan(lo, hi, color="#1f5fa8", alpha=0.12, label="used (steps / molecule edges excluded)")
-        a2.axvline(L["slope"], color="#1f5fa8", lw=1.4)
-        a2.set_xlabel("pixel-to-pixel slope dZ/dX (A/A)")
+        a2.axvline(L["slope"], color="#1f5fa8", lw=1.4, label="terrace fit")
+        if L.get("slope_diff") is not None:
+            a2.axvline(L["slope_diff"], color="0.3", lw=1.0, ls=":", label=f"median {L['slope_diff']:+.5f}")
+        a2.set_xlabel(f"slope dZ/dX over {L.get('baseline_A', '?')} A baseline (A/A)")
         a2.legend(fontsize=7)
         return fig
 
@@ -6292,7 +6303,10 @@ User request: __USER_REQUEST__
             sl, flat, fit, rot, S = self._ag_robust_fast_x_slope(int(line_count))
             k_, f_ = self._ag_level_axis(rot)
             axis = f"{k_} (sign factor {f_:+.0f} x rotation-0 sign)" if k_ else "none: rotate to 0, 90, 180 or 270 deg"
-            rep = {"slope_A_per_A": round(sl, 6), "plain_fit_slope_A_per_A": None if fit is None else round(fit, 6),
+            LL = getattr(self, "_ag_level_last", None) or {}
+            rep = {"slope_A_per_A": round(sl, 6), "method": LL.get("method"), "lines_used": LL.get("yn"),
+                   "slope_diff_A_per_A": None if LL.get("slope_diff") is None else round(LL["slope_diff"], 6),
+                   "plain_fit_slope_A_per_A": None if fit is None else round(fit, 6),
                    "flat_fraction": round(flat, 2), "mostly_flat": flat >= self.LEVEL_MIN_FLAT_FRAC,
                    "level_ok": abs(sl) <= self.LEVEL_MAX_SLOPE, "limit_A_per_A": self.LEVEL_MAX_SLOPE,
                    "rotation_deg": rot, "corrects": axis,
@@ -6784,8 +6798,8 @@ def build_ui(backend):
         with gr.Tab("Scan Leveling"):
             gr.Markdown(
                 "Robust level check of the running scan (CH0 topography, the same code as the agent's level-check step): "
-                "fast-axis slope from the median pixel-to-pixel height difference of the recent lines -- steps and "
-                "molecule edges are excluded; the plain line fit is shown for comparison. Correct only on a mostly "
+                "fast-axis slope from a line fit to the dominant terrace of each recent line -- molecules, islands and "
+                "other terraces are excluded; the plain line fit is shown for comparison. Correct only on a mostly "
                 "flat surface (>= 60 % flat terrace) and at Rotation 0 (corrects slope-x) or 90 (slope-y)."
             )
             with gr.Row():

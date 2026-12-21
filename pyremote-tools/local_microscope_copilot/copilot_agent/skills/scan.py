@@ -5,7 +5,60 @@ import glob
 import math
 import os
 import time
+import warnings
 from ..common import _goal_ok
+
+
+def terrace_slope(strip, px, slope0=0.0, tol_A=0.3, iters=3):
+    """Fast-axis slope fitted to the dominant terrace only (molecules, islands and other terraces ignored).
+
+    Per line, the residual after removing the current slope estimate is histogrammed (0.1 A bins); the most
+    populated level is that line's terrace, and only points within +-tol_A of it are used. The slope is the pooled
+    least-squares slope of those points with one offset per line (so lines may differ in height). Repeated `iters`
+    times, starting from `slope0`. Features 1-2 A high and steps (>= 2.4 A on Au) never enter the fit, however wide
+    they are, and the full line length is used as the baseline (precise for a 0.001 A/A limit).
+
+    Args:
+        strip (np.ndarray, shape (n_lines, nx), float): topography lines in A (NaN = invalid).
+        px (float): pixel size along the fast axis in A.
+        slope0 (float, optional): starting slope estimate in A/A. Defaults to 0.0.
+        tol_A (float, optional): half width of the terrace band in A. Defaults to 0.3.
+        iters (int, optional): number of mask / fit iterations. Defaults to 3.
+
+    Returns:
+        tuple: (slope, mask) -- slope (float | None): fitted slope in A/A, None if fewer than 200 terrace points
+            or their x span is below a quarter line; mask (np.ndarray, shape (n_lines, nx), bool): terrace points
+            used in the last iteration.
+    """
+    import numpy as np
+    strip = np.asarray(strip, float)
+    nx = strip.shape[1]
+    xa = np.arange(nx) * px
+    sl, mask = float(slope0), np.zeros(strip.shape, bool)
+    for _ in range(max(1, int(iters))):
+        X, Z = [], []
+        mask = np.zeros(strip.shape, bool)
+        for i, line in enumerate(strip):
+            r = line - sl * xa
+            ok = np.isfinite(r)
+            if ok.sum() < 10:
+                continue
+            rr = r[ok]
+            h, e = np.histogram(rr, bins=np.arange(rr.min(), rr.max() + 0.2, 0.1))
+            lvl = e[np.argmax(h)] + 0.05
+            m = ok & (np.abs(np.where(ok, r, np.inf) - lvl) < tol_A)
+            if m.sum() < 10:
+                continue
+            mask[i] = m
+            X.append(xa[m] - xa[m].mean())
+            Z.append(line[m] - line[m].mean())
+        if not X:
+            return None, mask
+        X, Z = np.concatenate(X), np.concatenate(Z)
+        if X.size < 200 or np.ptp(X) < 0.25 * nx * px:
+            return None, mask
+        sl = float(np.sum(X * Z) / np.sum(X * X))
+    return sl, mask
 
 
 class ScanSkillMixin:
@@ -139,13 +192,15 @@ class ScanSkillMixin:
     LEVEL_MAX_SLOPE = 0.001      # A/A along fast X (1 A per 1000 A; ~6 pm over a 60 A AFM frame)
 
     LEVEL_MIN_FLAT_FRAC = 0.6    # below this the surface is not 'mostly flat' -> the operator levels by hand
+    LEVEL_BASELINE_A = 30.0      # slope from height differences over this distance (A) along the fast axis
 
     def _ag_robust_fast_x_slope(self, line_count=64):
         """Fast-X slope of the recent lines, robust against steps and molecules.
 
-        Median of the pixel-to-pixel height differences along X; differences far outside the terrace distribution
-        (steps, molecule edges; > 4 MAD) are excluded. Also stores the data for the Scan Leveling tab plot in
-        self._ag_level_last.
+        Main estimate: terrace_slope(), a line fit to the dominant terrace of each line only (molecules, islands
+        and other terraces masked out). Start value and fallback: median of the height differences over
+        LEVEL_BASELINE_A along X, differences far outside the terrace distribution (steps, molecule edges; > 4 MAD)
+        excluded. Also stores the data for the Scan Leveling tab plot in self._ag_level_last.
 
         Instrument: reads only (scan data of channel 0 via PySHM get_slice, scan settings).
 
@@ -153,7 +208,7 @@ class ScanSkillMixin:
             line_count (int, optional): number of the most recent scan lines to use. Defaults to 64.
 
         Returns:
-            tuple: (slope, flat, fit, rotation, settings) -- slope (float): robust slope in A/A; flat (float): median
+            tuple: (slope, flat, fit, rotation, settings) -- slope (float): terrace-fit slope in A/A; flat (float): median
             per-line fraction (0..1) within +-0.5 A of the dominant terrace level; fit (float | None): plain line-fit
             slope of the mean profile in A/A; rotation (float): scan rotation in deg; settings (dict): scan settings.
 
@@ -170,14 +225,35 @@ class ScanSkillMixin:
         strip = np.asarray(self.runner.get_slice_array(gx, 0, 0, 0, y0, yn), float)
         S = self.runner._scan_settings(0)
         px = ScanGeometry.from_settings(S).step_x_A
-        d = (np.diff(strip, axis=1) / px).ravel()
+        # height differences over a fixed ~LEVEL_BASELINE_A baseline, not pixel to pixel: lag-1 differences are
+        # skewed by the feedback response along the fast axis (~+0.001 A/A bias on level Au, 2026-12-21 check on
+        # scans 1090-1101: lag 1 +0.0005..+0.0017, lag 16 / 48 agree to ~1e-4) and too noisy for a 0.001 limit
+        nx = strip.shape[1]
+        lag = int(max(1, min(round(self.LEVEL_BASELINE_A / px), nx // 4)))
+        d = ((strip[:, lag:] - strip[:, :-lag]) / (lag * px)).ravel()
         d = d[np.isfinite(d)]
         if d.size < 50:
             raise ValueError("not enough scan data for a slope")
         m = float(np.median(d))
         mad = float(np.median(np.abs(d - m))) * 1.4826 + 1e-9
         keep = np.abs(d - m) < 4 * mad
-        sl = float(np.median(d[keep]))
+        sl_diff = sl = float(np.median(d[keep]))
+        # main estimate: line fit to the dominant terrace only (molecules / islands / other terraces masked out);
+        # 2026-12-21 on scans 1088-1101: scatter +-2e-5 A/A (64 lines), steps no longer pull it (plain fit +0.003)
+        ts, tmask = terrace_slope(strip, px, sl_diff)
+        method = "terrace fit" if ts is not None else f"median of {lag * px:.0f} A differences (terrace fit failed)"
+        if ts is not None:
+            sl = ts
+        with warnings.catch_warnings():            # columns without terrace points: NaN, no warning
+            warnings.simplefilter("ignore", RuntimeWarning)
+            prof_t = None
+            if tmask.any():                       # for the plot: each line's terrace shifted onto z = sl * x
+                xa_ = np.arange(strip.shape[1]) * px
+                al = np.full(strip.shape, np.nan)
+                for i, tm in enumerate(tmask):
+                    if tm.any():
+                        al[i, tm] = strip[i, tm] - strip[i, tm].mean() + sl * xa_[tm].mean()
+                prof_t = np.nanmean(al, axis=0)
         # 'mostly flat': per line, the fraction within +-0.5 A of the line's dominant terrace level (slope removed);
         # molecules (1.5-2 A) and a second terrace behind a step count as not flat. Calibrated on 2026-12-08 maps:
         # flat 86 %, one big step 69 %, step + ribbons 44-49 %, dense ribbon zoom 35 % (slope there bogus).
@@ -195,7 +271,8 @@ class ScanSkillMixin:
         ok = np.isfinite(prof)
         fit = float(np.polyfit(xa[ok], prof[ok], 1)[0]) if ok.sum() > 3 else None
         self._ag_level_last = {"xa": xa, "prof": prof, "slope": sl, "fit": fit, "flat": flat, "y0": y0, "yn": yn,
-                               "d": d, "keep_lo": m - 4 * mad, "keep_hi": m + 4 * mad}   # for the Scan Leveling tab plot
+                               "d": d, "lag_px": lag, "baseline_A": round(lag * px, 1), "slope_diff": sl_diff,
+                               "method": method, "prof_terrace": prof_t, "terrace_frac": float(tmask.mean()), "keep_lo": m - 4 * mad, "keep_hi": m + 4 * mad}   # for the Scan Leveling tab plot
         return sl, flat, fit, float(S.get("Rotation", 0.0)), S
 
     @staticmethod
