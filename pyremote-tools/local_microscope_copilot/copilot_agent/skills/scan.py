@@ -2,11 +2,13 @@
 
 Moved out of microscope_gradio_agent.py (2026-12-21 restructure)."""
 import glob
+import json
 import math
 import os
 import time
 import warnings
 from ..common import _goal_ok
+from ..constants import HERE
 
 
 def terrace_slope(strip, px, slope0=0.0, tol_A=0.3, iters=3):
@@ -189,10 +191,14 @@ class ScanSkillMixin:
             out["SLS"] = "off"
         return out
 
-    LEVEL_MAX_SLOPE = 0.001      # A/A along fast X (1 A per 1000 A; ~6 pm over a 60 A AFM frame)
+    LEVEL_MAX_SLOPE = 0.0002     # A/A along fast X (0.18 A over 900 A; ~1 pm over a 60 A AFM frame). Was 0.001
+                                 # with the old pixel-difference estimate (+-5e-4 noise); terrace fit: +-2e-5
 
     LEVEL_MIN_FLAT_FRAC = 0.6    # below this the surface is not 'mostly flat' -> the operator levels by hand
     LEVEL_BASELINE_A = 30.0      # slope from height differences over this distance (A) along the fast axis
+    LEVEL_PROBE_MIN = 0.0005     # A/A: smallest sign-probe change (0.45 A over 900 A, ~10x the terrace-fit noise)
+    LEVEL_PROBE_MIN_RESPONSE = 0.00015   # A/A: slope change below this tells nothing about the sign
+    LEVEL_SIGN_FILE = "leveling_sign.json"   # in logs/: learned sign per slope parameter and rotation
 
     def _ag_robust_fast_x_slope(self, line_count=64):
         """Fast-X slope of the recent lines, robust against steps and molecules.
@@ -373,22 +379,84 @@ class ScanSkillMixin:
             dmax = float(cd("scan_leveling.max_abs_delta", 0.005) if dmax is None else dmax)
             vdel = float(cd("scan_leveling.verify_delay_s", 20.0) if verify_delay_s is None else verify_delay_s)
             vlin = int(cd("scan_leveling.verify_line_count", 16) if verify_lines is None else verify_lines)
-            # sign = the rotation-0 convention; the fast axis direction in world coordinates flips it
-            delta = max(-dmax, min(dmax, ax_fac * sign * gain * sl))
-            out["sign_used"] = ax_fac * sign
             setter = (lambda v: self.runner.set_scan_slope_leveling(slope_x=v)) if key.endswith("x") else \
                 (lambda v: self.runner.set_scan_slope_leveling(slope_y=v))
-            setter(prev + delta)
-            time.sleep(vdel)
-            sl2, flat2, _, _, _ = self._ag_robust_fast_x_slope(vlin)
-            out.update(corrected=True, parameter=key, previous=prev, applied=round(prev + delta, 6),
-                       slope_after_A_per_A=round(sl2, 5))
-            if abs(sl2) >= abs(sl):
-                setter(prev)
-                out["stop"] = ("the correction made it worse (sign / scan direction?) -- previous value restored; "
-                               "please level by hand (Scan Leveling tab)")
-            elif abs(sl2) > 2 * max_slope:
-                out["stop"] = f"still tilted after the correction ({sl2:.4f} A/A) -- check the Scan Leveling tab"
+            # effective sign (slope param change per measured slope, incl. the rotation factor): learned per axis +
+            # rotation from earlier corrections (logs/leveling_sign.json); without a note the configured rotation-0
+            # sign x rotation factor is only a guess and is tested by a small probe change first
+            skey = f"{key}@{int(round(rot)) % 360}"
+            learned = self._lev_signs().get(skey)
+            s_eff = float(learned["sign"]) if learned else ax_fac * sign
+            notes, cur, sl_now = [], prev, sl
+            if not learned:
+                pm = min(dmax, max(self.LEVEL_PROBE_MIN, 0.4 * abs(sl)))
+                dp = math.copysign(pm, s_eff * sl)
+                sl_p, nl = self._lev_apply_measure(gx, setter, cur + dp, vdel, vlin)
+                k = (sl_p - sl) / dp
+                out["probe"] = {"delta": round(dp, 6), "slope_after": round(sl_p, 5), "new_lines": nl,
+                                "response": round(k, 3)}
+                if abs(sl_p - sl) < max(self.LEVEL_PROBE_MIN_RESPONSE, 0.3 * pm):
+                    setter(prev)
+                    out["stop"] = (f"sign probe inconclusive (slope {sl:+.5f} -> {sl_p:+.5f} A/A for a {dp:+.5f} "
+                                   "change) -- previous value restored; level by hand or retry on a flatter area")
+                    notes.append(out["stop"])
+                else:
+                    s_new = -1.0 if k > 0 else 1.0
+                    if s_new != s_eff:
+                        notes.append(f"{skey}: probe showed the configured sign goes the WRONG way "
+                                     f"(sign {s_eff:+.0f} -> {s_new:+.0f}, response {k:+.2f})")
+                    s_eff, cur, sl_now = s_new, cur + dp, sl_p
+                    self._lev_learn(skey, s_eff, k, notes)
+            if not out.get("stop"):
+                kk = abs(learned["k"]) if learned and learned.get("k") and 0.5 <= abs(learned["k"]) <= 2.0 else 1.0
+                for attempt in (1, 2):
+                    delta = max(-dmax, min(dmax, s_eff * gain * sl_now / kk))
+                    base_sl = sl_now
+                    sl2, nl = self._lev_apply_measure(gx, setter, cur + delta, vdel, vlin)
+                    k = (sl2 - base_sl) / delta if delta else 0.0
+                    out.update(corrected=True, parameter=key, previous=prev, applied=round(cur + delta, 6),
+                               slope_after_A_per_A=round(sl2, 5), verify_new_lines=nl, sign_used=s_eff,
+                               sign_source="learned" if learned else "probe")
+                    if abs(sl2) < abs(base_sl):
+                        if abs(sl2 - base_sl) >= self.LEVEL_PROBE_MIN_RESPONSE:
+                            self._lev_learn(skey, s_eff, k, notes)
+                        cur = cur + delta
+                        break
+                    setter(cur)                       # worse: back to the value before this step
+                    notes.append(f"{skey}: correction went the WRONG way with sign {s_eff:+.0f} "
+                                 f"(slope {base_sl:+.5f} -> {sl2:+.5f} A/A) -- value restored"
+                                 + ("; retrying with the flipped sign" if attempt == 1 else ""))
+                    s_eff = -s_eff
+                    self._lev_learn(skey, s_eff, None, notes, flipped=True)
+                    if attempt == 2:
+                        setter(prev)
+                        out["applied"] = prev
+                        out["stop"] = ("leveling went the wrong way with both signs -- previous value restored; "
+                                       "please level by hand (Scan Leveling tab)")
+                if not out.get("stop") and abs(out.get("slope_after_A_per_A", 0)) > 2 * max_slope:
+                    out["stop"] = (f"still tilted after the correction ({out['slope_after_A_per_A']:.4f} A/A) -- "
+                                   "run it again or check the Scan Leveling tab")
+            if notes:
+                out["notes"] = notes
+                w_ = getattr(self, "_ag_scanwatch", None)
+                for n_ in notes:
+                    if "WRONG" in n_ and w_ is not None:
+                        try:
+                            w_._emit("LEVEL-SIGN", n_, "warn")
+                        except Exception:
+                            pass
+        try:                                     # every level check, whoever runs it (agent / tab, goal or not)
+            rec = {"t": time.strftime("%Y-%m-%d %H:%M:%S"), "goal": goal, "rotation_deg": rot, "lines": wait_lines,
+                   "offset_A": [S.get("OffsetX"), S.get("OffsetY")], "operation": getattr(
+                       self, "microscope_operation_owner", None) and self.microscope_operation_owner.get("name"), **out}
+            os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
+            with open(os.path.join(HERE, "logs", "leveling.jsonl"), "a") as f:
+                f.write(json.dumps(rec, default=str) + "\n")
+        except Exception:
+            pass
+        if _goal_ok(goal) and out.get("notes"):
+            import spm_goals as G
+            G.ledger_add(goal, {"kind": "level_sign_note", "notes": out["notes"]})
         if _goal_ok(goal) and not out.get("stop"):
             import spm_goals as G
             st = G.load_state(goal)
@@ -396,6 +464,83 @@ class ScanSkillMixin:
             G.save_state(goal, st)
             G.ledger_add(goal, {"kind": "level_check", **out})
         return out
+
+    def _lev_signs(self):
+        """Learned leveling signs (logs/leveling_sign.json).
+
+        Returns:
+            dict[str, dict]: "<slope parameter>@<rotation deg>" -> {"sign": +-1.0, "k": float | None (measured
+                slope change per parameter change), "n": int (confirmations), "flips": int, "t": str, "notes":
+                list[str] (last few)}; {} when there is no file yet.
+        """
+        try:
+            return json.load(open(os.path.join(HERE, "logs", self.LEVEL_SIGN_FILE)))
+        except Exception:
+            return {}
+
+    def _lev_learn(self, skey, sign, k, notes, flipped=False):
+        """Record the sign that worked (or the flipped one after a wrong-way step) for one axis and rotation.
+
+        Args:
+            skey (str): "<slope parameter>@<rotation deg>".
+            sign (float): effective sign (+-1) to use next time.
+            k (float | None): measured slope change per parameter change, None if not measured.
+            notes (list[str]): notes of this level check (the last 5 are kept with the entry).
+            flipped (bool, optional): the sign was flipped after a wrong-way step. Defaults to False.
+
+        Returns:
+            None.
+        """
+        d = self._lev_signs()
+        e = d.get(skey) or {"n": 0, "flips": 0, "notes": []}
+        e.update(sign=float(sign), t=time.strftime("%Y-%m-%d %H:%M:%S"))
+        if k is not None:
+            e["k"] = round(float(k), 3)
+            e["n"] = int(e.get("n", 0)) + 1
+        if flipped:
+            e["flips"] = int(e.get("flips", 0)) + 1
+        e["notes"] = (list(e.get("notes") or []) + [f"{e['t']} {n}" for n in notes])[-5:]
+        d[skey] = e
+        try:
+            os.makedirs(os.path.join(HERE, "logs"), exist_ok=True)
+            with open(os.path.join(HERE, "logs", self.LEVEL_SIGN_FILE), "w") as f:
+                json.dump(d, f, indent=1)
+        except Exception:
+            pass
+
+    def _lev_apply_measure(self, gx, setter, value, vdel, vlin):
+        """Set a slope value, then measure the fast-axis slope on lines scanned after the change only.
+
+        Instrument: changes the scan slope leveling; reads scan data.
+
+        Args:
+            gx (Any): connected gxsm4 process object (y_current()).
+            setter (Callable[[float], Any]): writes the slope parameter.
+            value (float): new slope parameter value in A/A.
+            vdel (float): minimum wait after the change in s.
+            vlin (int): new lines to wait for and measure on (at most max(120 s, 4 x vdel) wait).
+
+        Returns:
+            tuple: (slope, new_lines) -- slope (float): measured slope in A/A; new_lines (int): lines scanned since
+                the change (a new frame restarting at line 0 counts from there).
+        """
+        try:
+            y_set = int(float(gx.y_current()))
+        except Exception:
+            y_set = -1
+        setter(value)
+        time.sleep(vdel)
+        t1, y2 = time.time(), y_set
+        while time.time() - t1 < max(120.0, 4 * vdel):
+            try:
+                y2 = int(float(gx.y_current()))
+            except Exception:
+                break
+            if (y2 >= y_set + vlin) or (y_set >= 0 and y2 < y_set and y2 >= vlin):
+                break
+            time.sleep(2.0)
+        sl2 = self._ag_robust_fast_x_slope(vlin)[0]
+        return sl2, (y2 - y_set) if y2 >= y_set else y2
 
     def _ag_needs_level(self, goal):
         """Level check due: a new site (hyperjump / start) and no level check since.

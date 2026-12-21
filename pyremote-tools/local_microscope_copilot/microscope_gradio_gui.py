@@ -6302,7 +6302,10 @@ User request: __USER_REQUEST__
         try:
             sl, flat, fit, rot, S = self._ag_robust_fast_x_slope(int(line_count))
             k_, f_ = self._ag_level_axis(rot)
-            axis = f"{k_} (sign factor {f_:+.0f} x rotation-0 sign)" if k_ else "none: rotate to 0, 90, 180 or 270 deg"
+            ln = self._lev_signs().get(f"{k_}@{int(round(rot)) % 360}") if k_ else None
+            axis = (f"{k_} (learned sign {ln['sign']:+.0f}, {ln.get('n', 0)} confirmations)" if ln else
+                    f"{k_} (sign not learned yet: the first correction probes it)") if k_ else \
+                "none: rotate to 0, 90, 180 or 270 deg"
             LL = getattr(self, "_ag_level_last", None) or {}
             rep = {"slope_A_per_A": round(sl, 6), "method": LL.get("method"), "lines_used": LL.get("yn"),
                    "slope_diff_A_per_A": None if LL.get("slope_diff") is None else round(LL["slope_diff"], 6),
@@ -6317,7 +6320,7 @@ User request: __USER_REQUEST__
             self._ag_level_last = None
             return self.level_figure(rep), rep
 
-    def level_robust_correct(self, line_count, sign, gain, max_abs_delta, verify_delay_s, verify_lines, max_slope, arm):
+    def level_robust_correct(self, line_count, max_abs_delta, verify_delay_s, verify_lines, max_slope, arm):
         """level check + correction (agent's level-check step): only on a mostly flat surface, |delta| limited,
         verified after the delay; if worse the previous value is restored
 
@@ -6325,8 +6328,6 @@ User request: __USER_REQUEST__
 
         Args:
             line_count (int | float): recent scan lines to evaluate (waits up to 15 s for them).
-            sign (float): sign factor of the correction (dsp-adv-scan-slope += sign * gain * slope).
-            gain (float): correction gain (fraction of the measured slope applied).
             max_abs_delta (float): maximum |slope change| per correction in A/A.
             verify_delay_s (float): wait before verification in s.
             verify_lines (int | float): scan lines used for verification.
@@ -6345,7 +6346,7 @@ User request: __USER_REQUEST__
             return self.level_figure(operation_blocked), self.jsonable(operation_blocked)
         try:
             out = self._ag_step_level_check(goal=None, wait_lines=int(line_count), max_wait_s=15,
-                                            sign=float(sign), gain=float(gain), dmax=float(max_abs_delta),
+                                            dmax=float(max_abs_delta),
                                             verify_delay_s=float(verify_delay_s), verify_lines=int(verify_lines),
                                             max_slope=float(max_slope))
             return self.level_figure(out), self.jsonable(out)
@@ -6807,24 +6808,25 @@ def build_ui(backend):
                 measure_level_btn = gr.Button("Measure (read only)")
             level_plot = gr.Plot(label="Recent-line mean profile, robust slope vs plain fit; slope histogram")
             gr.Markdown(
-                "Correction is Level 1 and arm-gated: slope += sign x gain x measured slope (|delta| <= max), "
-                "re-measured after the verify delay; if it got worse the previous value is restored."
+                "Correction is Level 1 and arm-gated. The correction sign is learned per axis and rotation (a small "
+                "probe change the first time; a wrong-way step is undone, noted and the sign flipped -- "
+                "logs/leveling_sign.json). Each step is verified on lines scanned after the change."
             )
             with gr.Row():
                 level_arm = gr.Checkbox(value=False, label="Arm leveling correction")
-                correction_sign = gr.Number(value=gd("scan_leveling.correction_sign", -1.0), label="Correction sign (rotation-0 convention; auto-flipped at 90/180)")
-                correction_gain = gr.Number(value=gd("scan_leveling.correction_gain", 1.0), label="Gain")
-                max_abs_delta = gr.Number(value=gd("scan_leveling.max_abs_delta", 0.005), label="Max abs delta")
-            with gr.Row():
-                level_max = gr.Number(value=backend.LEVEL_MAX_SLOPE, label="Level OK below (A/A)")
-                verify_delay = gr.Number(value=gd("scan_leveling.verify_delay_s", 20.0), label="Verify delay (s)")
-                verify_lines = gr.Number(value=gd("scan_leveling.verify_line_count", 16), label="Verify line count", precision=0)
                 apply_level_btn = gr.Button("Level check + correct", variant="primary")
+            with gr.Accordion("Advanced", open=False):
+                with gr.Row():
+                    max_abs_delta = gr.Number(value=gd("scan_leveling.max_abs_delta", 0.005), label="Max abs delta")
+                    level_max = gr.Number(value=backend.LEVEL_MAX_SLOPE, label="Level OK below (A/A)")
+                    verify_delay = gr.Number(value=gd("scan_leveling.verify_delay_s", 20.0), label="Verify delay (s)")
+                    verify_lines = gr.Number(value=gd("scan_leveling.verify_line_count", 16), label="Verify line count",
+                                             precision=0)
             level_report = gr.JSON(label="Leveling report")
             measure_level_btn.click(backend.level_robust_measure, [level_lines], [level_plot, level_report])
             apply_level_btn.click(
                 backend.level_robust_correct,
-                [level_lines, correction_sign, correction_gain, max_abs_delta, verify_delay, verify_lines, level_max, level_arm],
+                [level_lines, max_abs_delta, verify_delay, verify_lines, level_max, level_arm],
                 [level_plot, level_report],
             )
 
