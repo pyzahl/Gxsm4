@@ -27,7 +27,19 @@ TOPO_RE = re.compile(r'(\d+)-(?:M-)?X[pm]-ZSmTopo\.nc$')
 def read_scans(folder, n0=None, n1=None, t0=None, t1=None):
     """topography scans of the folder as (t_start, number, rangex, rangey, offsetx, offsety, alpha_deg), sorted by
     time (alpha = gxsm Rotation, 0 if missing);
-    selected by scan number range and/or t_start range [t0, t1) (files older than t0 are skipped by mtime)"""
+    selected by scan number range and/or t_start range [t0, t1) (files older than t0 are skipped by mtime)
+
+    Args:
+        folder (str): data folder with *-ZSmTopo.nc files.
+        n0 (int | None, optional): first scan number (inclusive). Defaults to None.
+        n1 (int | None, optional): last scan number (inclusive). Defaults to None.
+        t0 (float | None, optional): earliest t_start, epoch s (inclusive). Defaults to None.
+        t1 (float | None, optional): latest t_start, epoch s (exclusive). Defaults to None.
+
+    Returns:
+        list[tuple]: (t_start (float, epoch s), number (int), rangex, rangey, offsetx, offsety (float, A),
+        alpha_deg (float)) sorted by time. Unreadable files are skipped.
+    """
     import netCDF4
     out = []
     for p in glob.glob(os.path.join(folder, '*ZSmTopo.nc')):
@@ -54,6 +66,18 @@ def read_scans(folder, n0=None, n1=None, t0=None, t1=None):
 
 
 def _frames(scans, agent_scans):
+    """Merge scans into unique frames (same size within 3 %, centre within 5 A, rotation within 0.5 deg).
+
+    Args:
+        scans (list[tuple]): read_scans() tuples.
+        agent_scans (set[int]): scan numbers started by the agent.
+
+    Returns:
+        tuple: (frames, groups) -- frames (list[dict]): "key" (rx, ry, ox, oy in A), "alpha" (deg), "n" (list
+        of scan numbers), "agent" (bool, first use by the agent), "i" (int, first-use number); groups
+        (list[dict]): one label group per shared centre with "x", "y" (A), "ids" (list[int]), "big" (bool,
+        range >= 600 A), "key", "agent".
+    """
     frames = []
     for t, n, rx, ry, ox, oy, *rest in scans:
         al = float(rest[0]) if rest else 0.0
@@ -81,7 +105,14 @@ def _frames(scans, agent_scans):
 
 
 def corners(fr):
-    """world corners of a frame, rotated by its gxsm Rotation (ScanGeometry convention: local +X -> (cos a, -sin a))"""
+    """world corners of a frame, rotated by its gxsm Rotation (ScanGeometry convention: local +X -> (cos a, -sin a))
+
+    Args:
+        fr (dict): frame dict with "key" (rx, ry, ox, oy in A) and optional "alpha" (deg).
+
+    Returns:
+        list[tuple[float, float]]: the 4 world (x, y) corners in A.
+    """
     rx, ry, ox, oy = fr['key']
     th = math.radians(fr.get('alpha') or 0.0)
     c, s_ = math.cos(th), math.sin(th)
@@ -90,7 +121,16 @@ def corners(fr):
 
 def auto_detail(frames, link_A=600.0, min_A=300.0):
     """box (x0, y0, x1, y1) around the zoom cluster (< 600 A frames, single-link within link_A) with the most scans;
-    None without zooms"""
+    None without zooms
+
+    Args:
+        frames (list[dict]): frame dicts from _frames().
+        link_A (float, optional): single-link distance between zoom centres in A. Defaults to 600.0.
+        min_A (float, optional): minimum box size in A. Defaults to 300.0.
+
+    Returns:
+        tuple | None: square box (x0, y0, x1, y1) in A (1.5x the cluster extent), or None without zooms.
+    """
     zs = [fr for fr in frames if fr['key'][0] < 600]
     if not zs:
         return None
@@ -127,7 +167,17 @@ FEAT_STYLE = {   # status -> (marker, face, edge, size, legend label)
 
 def goal_features(goal, t0, t1=None):
     """candidates (P#, with the goal scorer's status) and operator targets (O#) of a copilot goal first seen /
-    set in [t0, t1) -> [{id, xy, status}]"""
+    set in [t0, t1) -> [{id, xy, status}]
+
+    Args:
+        goal (str): copilot goal name (spm_goals).
+        t0 (float): start of the time span, epoch s.
+        t1 (float | None, optional): end of the time span, epoch s; None for open end. Defaults to None.
+
+    Returns:
+        list[dict]: features with "id" (str, e.g. "P3" or "O1"), "xy" ([x, y] world A) and "status"
+        (str, a FEAT_STYLE key). Empty on errors (reported on stderr).
+    """
     import spm_goals as G
     t1 = t1 or 9e99
     out = []
@@ -148,7 +198,21 @@ def goal_features(goal, t0, t1=None):
 def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title=None, features=()):
     """draw the map of the given scans (read_scans) to out (png); detail: 'auto', None or (x0, y0, x1, y1);
     features: detected features [{id, xy, status}] (goal_features) drawn as labelled markers.
-    Returns the frame list (key, scan numbers, agent flag, first-use number)."""
+    Returns the frame list (key, scan numbers, agent flag, first-use number).
+
+    Args:
+        scans (list[tuple]): read_scans() tuples.
+        out (str | Path): output PNG path.
+        agent_scans (Iterable[int], optional): scan numbers started by the agent. Defaults to ().
+        detail (str | tuple | None, optional): 'auto', None (no detail panel) or a box (x0, y0, x1, y1) in A.
+            Defaults to 'auto'.
+        title (str | None, optional): left panel title. Defaults to None (automatic).
+        detail_title (str | None, optional): detail panel title. Defaults to None (automatic).
+        features (Iterable[dict], optional): goal_features() entries. Defaults to ().
+
+    Returns:
+        list[dict]: frame dicts from _frames() (empty if there are no scans; then no file is written).
+    """
     import matplotlib
     matplotlib.use('Agg')
     import matplotlib.pyplot as plt
@@ -161,6 +225,17 @@ def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title
     box = auto_detail(frames) if detail == 'auto' else detail
 
     def draw(ax, fs, skip=None):
+        """Draw all frame outlines and their first-use labels.
+
+        Args:
+            ax (matplotlib.axes.Axes): target axes.
+            fs (int): label font size.
+            skip (tuple | None, optional): box (x0, y0, x1, y1) whose zoom labels are left to the detail panel.
+                Defaults to None.
+
+        Returns:
+            None.
+        """
         for fr in frames:
             rx, ry, ox, oy = fr['key']
             big, zero = rx >= 600, ox == 0 and oy == 0
@@ -191,7 +266,17 @@ def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title
         ax.grid(lw=0.3, alpha=0.35)
 
     def draw_features(ax, fs, skip=None):
-        """after the limits are set: markers + id labels, labels nudged apart at this panel's scale"""
+        """after the limits are set: markers + id labels, labels nudged apart at this panel's scale
+
+        Args:
+            ax (matplotlib.axes.Axes): target axes (limits already set).
+            fs (int): base font size.
+            skip (tuple | None, optional): box (x0, y0, x1, y1) whose feature labels are left to the detail panel.
+                Defaults to None.
+
+        Returns:
+            None.
+        """
         (x0, x1), (y0, y1) = ax.get_xlim(), ax.get_ylim()
         dx, dy = 0.06 * (x1-x0), 0.025 * (y1-y0)
         placed = []
@@ -263,12 +348,31 @@ def make_map(scans, out, agent_scans=(), detail='auto', title=None, detail_title
 
 
 def frame_key_text(frames):
+    """Return a text key of all frames (one line each).
+
+    Args:
+        frames (list[dict]): frame dicts from _frames().
+
+    Returns:
+        str: lines "<i> <agent|oper> <rx>x<ry> @(<ox>,<oy>) [rot <alpha>] scans [..]".
+    """
     return '\n'.join('%3d %-6s %5.0fx%-5.0f @(%7.1f,%7.1f)%s scans %s' % (
         fr['i'], 'agent' if fr['agent'] else 'oper', *fr['key'],
         ' rot %+.0f' % fr['alpha'] if fr.get('alpha') else '', fr['n']) for fr in frames)
 
 
 def parse_ranges(text):
+    """Parse scan number ranges such as "693-728,747-770".
+
+    Args:
+        text (str | None): comma-separated numbers or a-b ranges (inclusive).
+
+    Returns:
+        set[int]: all scan numbers.
+
+    Raises:
+        ValueError: for non-numeric parts.
+    """
     s = set()
     for part in (text or '').split(','):
         if part.strip():

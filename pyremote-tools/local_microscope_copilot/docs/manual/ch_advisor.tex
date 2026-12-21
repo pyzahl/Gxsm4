@@ -1,0 +1,130 @@
+\chapter{The shadow advisor}
+\label{ch:advisor}
+
+The agent's decisions come from rules: the playbook of the goal and the procedure blocks of the knowledge base.
+Rules are predictable and can be checked, but they see only what they were written for. A language model can look
+at a scan image and the whole knowledge base at once, and may notice what no rule covers: a faint CO halo, a tip
+that looks double, a better target. It can also be confidently wrong.
+
+The shadow advisor lets a local model give its opinion on the major decisions \emph{without letting it decide}. The
+rules run as before; the model's advice is written next to them, shown to you, and compared later with what you
+judged. Only when that record shows it is right often enough will it be given a say, and then only among the moves
+the rules allow.
+
+\begin{note}[No authority]
+  The advisor never executes, never changes a setting, never edits a plan. If it disagrees, it says so in the goal
+  discussion; you decide.
+\end{note}
+
+\section{When it is asked}
+The advisor is not called on every scan. It takes two kinds of decisions:
+
+\begin{tabularx}{\linewidth}{@{}l L L@{}}
+  \toprule
+  \textbf{Decision} & \textbf{When} & \textbf{What it answers} \\
+  \midrule
+  CO check & after a CO-pickup, apex-reconfigure or AFM-test scan & is the tip CO-terminated (yes, no, unsure),
+    with a confidence and the evidence it sees in the image; and what next: continue the pickup, an AFM test, a
+    tip tune, a lower bias, a new area, or ask you \\
+  CO check (ordinary scan) & after a zoom or survey scan at the reference gap while no CO tip is known, at most
+    every 30 minutes & the same: a CO can also be picked up during ordinary scanning \\
+  next step & when the plan type changes, or when the agent waits or asks you & its own choice among the moves the
+    playbook offers, and whether it agrees with the rules \\
+  \bottomrule
+\end{tabularx}
+
+For a CO check the model gets the image of the scan that just ended (gray scale, dF for constant-height AFM, else
+the STM topography), its scan parameters, the measured tip state, the key points of the knowledge base with the
+substrate and sample sections of the goal, and the decision the rules made. For a next step it gets the same
+assessment and list of moves that the rules work from.
+
+\section{How it runs}
+\begin{center}
+\begin{tikzpicture}[
+  node distance=6mm and 7mm,
+  box/.style={rectangle,rounded corners=3pt,draw=accent,line width=0.9pt,fill=accentlight,
+    minimum width=26mm,minimum height=12mm,align=center,font=\sffamily\small},
+  opt/.style={box,draw=rule!80!ink,fill=guibg},
+  arr/.style={-{Stealth[length=2.4mm]},line width=0.9pt,color=accent}]
+  \node[box] (end) {\textbf{Scan ends}};
+  \node[box,right=of end] (rules) {\textbf{Rules decide}\\[-1pt]\footnotesize and execute};
+  \node[box,right=of rules] (next) {\textbf{Next scan}};
+  \node[opt,below=of rules] (slot) {\textbf{One slot}\\[-1pt]\footnotesize the decision waits};
+  \node[opt,right=of slot] (model) {\textbf{Model}\\[-1pt]\footnotesize in the background};
+  \node[opt,right=of model] (out) {\textbf{Watch panel}\\[-1pt]\footnotesize ledger, log};
+  \draw[arr] (end) -- (rules);
+  \draw[arr] (rules) -- (next);
+  \draw[arr,dashed] (rules) -- (slot);
+  \draw[arr,dashed] (slot) -- node[below,font=\sffamily\footnotesize,align=center]{guards\\[-2pt]ok} (model);
+  \draw[arr,dashed] (model) -- (out);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item The rules decide first and the agent carries on at once. The advisor works in a background thread while the
+    next scan runs; it never delays the microscope.
+  \item There is one waiting slot. A newer decision replaces a waiting one, but a waiting CO check is never replaced
+    by a routine next-step question. The scan for a CO check is fixed when the decision is made, so a scan that
+    starts later is not mixed in.
+  \item At most one model call every 10 minutes. A call takes about half a minute on the GPU.
+  \item The model is unloaded right after each call (Ollama \key{keep\_alive} 0).
+\end{itemize}
+
+\begin{caution}[Guards: the live GXSM4 comes first]
+  The call is skipped, and the skip logged, when the GPU memory in use plus the model would exceed 15\,GB, or when
+  less than 4\,GB of the host's memory is available. It never falls back to the CPU: on a busy host that would take
+  memory from the running GXSM4.
+\end{caution}
+
+\section{What you see}
+The scan-watch panel ends with the advisor's line: its state (idle, waiting for the rate limit, thinking), and
+its last advice, for example
+\begin{lstlisting}
+LLM advisor (shadow, no authority): idle
+16:42 CO tip unsure (conf 0.3) on scan 685; next: continue_pickup -- no clear halo
+around the CO spots yet ... -- agrees. Steer: 'advisor good' / 'advisor bad' rates it.
+\end{lstlisting}
+
+Every advice goes into the goal's ledger. When the advisor disagrees with the rules, it also writes its reason into
+the goal discussion, where you and the other models see it. A skipped or failed call shows why.
+
+Switch it with \gui{LLM advisor (background, shadow only)} in the scan-watch row. It is on by default: it has no
+authority, and its record is only useful when it is complete.
+
+\section{Rating it}
+The record that decides whether the advisor ever gets more than a voice comes from you:
+\begin{itemize}
+  \item \cmd{co on} and \cmd{co off} in \gui{Steer the agent} are recorded against the last advice. A CO check that
+    said yes or no is scored as a hit or a miss without anything else to do. \cmd{co reset} is recorded too.
+  \item \cmd{advisor good} and \cmd{advisor bad} rate any advice, a next step as well as a CO check.
+\end{itemize}
+
+\begin{tip}[Rate the surprising ones]
+  A rating is worth most when the advisor disagreed with the rules, or when it saw something you had not noticed.
+  ``Unsure'' is an honest answer for a marginal image and is not a miss.
+\end{tip}
+
+\section{The log}
+Each advice, skip, failure and rating is one JSON line in \file{logs/advisor.jsonl}; the images sent with CO checks
+are kept in \file{logs/advisor\_img/}. Both stay on the microscope computer and are not published.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Field} & \textbf{Content} \\
+  \midrule
+  \key{kind} & \cmd{co\_check}, \cmd{next\_step}, \cmd{label} or \cmd{label\_eval} \\
+  \key{id} & the advice's id; a label refers to it in \key{ref} \\
+  \key{det} & what the rules decided \\
+  \key{advice} & the model's answer: \key{co\_tip}, \key{confidence}, \key{evidence}, \key{next}, \key{why},
+    \key{agree\_with\_deterministic} (CO check) or \key{choice}, \key{assessment} (next step) \\
+  \key{skipped}, \key{error} & why there is no advice \\
+  \key{hit} & for a rated CO check: whether the advisor was right \\
+  \key{backend}, \key{latency\_s} & the model and the time it took \\
+  \bottomrule
+\end{tabularx}
+
+\begin{weadvise}
+  Let it run for a few sessions and rate it, then count: how often was it right where the rules and you differed,
+  per kind of decision? Where it is reliably better, it can be given a vote, still only among the moves the rules
+  offer and inside the same gates. Where it is not, it stays a voice, or is switched off.
+\end{weadvise}

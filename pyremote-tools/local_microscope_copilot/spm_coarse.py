@@ -26,6 +26,12 @@ AXES = "XYZ"
 
 # ------------------------------------------------------------------------------------------ step sum (shared file)
 def _read():
+    """Read the shared HV5 step-sum file.
+
+    Returns:
+        tuple: (steps, reset) -- steps (list[int], length 3): integrated step sum for X, Y, Z (zeros if
+        the file is missing or invalid); reset (str): time text of the last reset ("" if unknown).
+    """
     try:
         with open(STEPS_FILE) as f:
             d = json.load(f)
@@ -35,11 +41,28 @@ def _read():
 
 
 def read_steps():
+    """Return the current shared HV5 step sum.
+
+    Returns:
+        list[int]: [X, Y, Z] integrated coarse step counts.
+    """
     return _read()[0]
 
 
 def add_steps(axis, n):
-    """add n (signed) steps on axis 'X'|'Y'|'Z' (or 0..2) to the shared sum; returns the new sum"""
+    """add n (signed) steps on axis 'X'|'Y'|'Z' (or 0..2) to the shared sum; returns the new sum
+
+    Args:
+        axis (str | int): "X", "Y", "Z" or axis index 0..2.
+        n (int): signed number of steps (negative = minus direction).
+
+    Returns:
+        list[int]: the new [X, Y, Z] step sum.
+
+    Raises:
+        ValueError: for an unknown axis letter.
+        OSError: if the steps file cannot be written.
+    """
     k = AXES.index(axis) if isinstance(axis, str) else int(axis)
     os.makedirs(os.path.dirname(STEPS_FILE), exist_ok=True)
     with open(LOCK_FILE, "a") as lk:
@@ -54,11 +77,27 @@ def add_steps(axis, n):
 
 
 def sum_text(steps=None):
+    """Format the step sum for log lines.
+
+    Args:
+        steps (list[int] | None, optional): [X, Y, Z] sum; None (or empty) reads the shared file. Defaults to None.
+
+    Returns:
+        str: "sum X=<x> Y=<y> Z=<z>".
+    """
     return "sum X={} Y={} Z={}".format(*(steps or read_steps()))
 
 
 def log_move(text, logev=None):
-    """'CoarseMove <text>' to ~/gxsm-coarse-moves.log and (if given) gxsm.logev; never raises"""
+    """'CoarseMove <text>' to ~/gxsm-coarse-moves.log and (if given) gxsm.logev; never raises
+
+    Args:
+        text (str): record text after "CoarseMove ", e.g. "START axis=Y- steps=33 volts=80 ...".
+        logev (Callable[[str], Any] | None, optional): gxsm.logev-like function. Defaults to None.
+
+    Returns:
+        str: the full line "CoarseMove <text>".
+    """
     line = "CoarseMove " + text
     try:
         with open(LOCAL_LOG, "a") as f:
@@ -78,7 +117,16 @@ _KV = re.compile(r"(\w+)=([^\s]+)")
 
 
 def parse_coarse(val):
-    """value part of a 'RemoteLogEv : CoarseMove ...' line -> dict (op, axis, dir, steps, sum, src ...) or None"""
+    """value part of a 'RemoteLogEv : CoarseMove ...' line -> dict (op, axis, dir, steps, sum, src ...) or None
+
+    Args:
+        val (str | None): text after the log time stamp, containing "CoarseMove <OP> key=value ...".
+
+    Returns:
+        dict | None: "op" (str, upper case: START/STOP/RESET/SUMMARY), the raw key=value fields (str), and
+        if present "axis" (str, "X"/"Y"/"Z"), "dir" (int, +1/-1), "steps" (int), "sum" (list[int], [X, Y, Z]
+        after the move; not for RESET's "was" sum). None if no CoarseMove record is found.
+    """
     m = re.search(r"CoarseMove\s+(\w+)\s*(.*)", val or "")
     if not m:
         return None
@@ -103,7 +151,17 @@ def parse_coarse(val):
 
 def scan_logs(paths, t_min=0.0, t_max=float("inf")):
     """fast (grep) pass over gxsm event logs: CoarseMove records and *StartScan times, time sorted.
-    returns [{'t', 'ev': 'coarse', ...parse_coarse} | {'t', 'ev': 'start'}]"""
+    returns [{'t', 'ev': 'coarse', ...parse_coarse} | {'t', 'ev': 'start'}]
+
+    Args:
+        paths (Iterable[str]): gxsm event log files (~/Ev_*.log).
+        t_min (float, optional): earliest event time, epoch s. Defaults to 0.0.
+        t_max (float, optional): latest event time, epoch s. Defaults to inf.
+
+    Returns:
+        list[dict]: time-sorted events; each has "t" (float, epoch s) and "ev" ("coarse" or "start");
+        coarse events also carry the parse_coarse() keys.
+    """
     from spm_session_review import parse_vp_date
     out = []
     for p in paths:
@@ -128,7 +186,16 @@ def scan_logs(paths, t_min=0.0, t_max=float("inf")):
 
 def jumps(events):
     """group coarse STARTs/SUMMARYs into jumps: all moves between two scan starts form one jump.
-    returns [{'t0', 't1', 'n', 'steps': {'X': dx, 'Y': dy, 'Z': dz}, 'xy': bool, 'sum': [..] | None, 'src': set}]"""
+    returns [{'t0', 't1', 'n', 'steps': {'X': dx, 'Y': dy, 'Z': dz}, 'xy': bool, 'sum': [..] | None, 'src': set}]
+
+    Args:
+        events (list[dict]): time-sorted events from scan_logs().
+
+    Returns:
+        list[dict]: jumps with "t0", "t1" (float, epoch s of first/last burst), "n" (int, bursts),
+        "steps" (dict axis -> signed int steps), "xy" (bool, any X/Y motion), "sum" (list[int] | None,
+        last logged step sum), "src" (set[str], sources, "hvc" if unlabelled).
+    """
     out, cur = [], None
     for e in events:
         if e["ev"] == "start":
@@ -149,6 +216,14 @@ def jumps(events):
 
 
 def describe(j):
+    """Describe a coarse jump in one line.
+
+    Args:
+        j (dict): jump record from jumps().
+
+    Returns:
+        str: e.g. "coarse XY move: X +10, Y -33 steps (2 bursts, sum after X=.. Y=.. Z=..)".
+    """
     s = j["steps"]
     moved = ", ".join(f"{a} {s[a]:+d}" for a in AXES if s[a]) or "0 steps"
     return (f"coarse {'XY' if j['xy'] else 'Z'} move: {moved} steps ({j['n']} burst{'s' if j['n'] != 1 else ''}"
@@ -156,13 +231,25 @@ def describe(j):
 
 
 def current_logs():
-    """the gxsm event log(s) written now: newest ~/Ev_*.log"""
+    """the gxsm event log(s) written now: newest ~/Ev_*.log
+
+    Returns:
+        list[str]: list with the newest ~/Ev_*.log path, or empty if none exists.
+    """
     ls = sorted(glob.glob(os.path.expanduser("~/Ev_*.log")), key=os.path.getmtime)
     return ls[-1:]
 
 
 def latest_xy_jump(after_t, logs=None):
-    """newest XY coarse jump that started after 'after_t' (s), or None"""
+    """newest XY coarse jump that started after 'after_t' (s), or None
+
+    Args:
+        after_t (float): epoch time in s; only jumps starting later count.
+        logs (list[str] | None, optional): event log paths; None uses current_logs(). Defaults to None.
+
+    Returns:
+        dict | None: the newest XY jump record (see jumps()), or None.
+    """
     logs = logs or current_logs()
     ev = scan_logs(logs, t_min=after_t - 6 * 3600)         # a little history: a jump may straddle after_t
     js = [j for j in jumps(ev) if j["xy"] and j["t0"] > after_t]

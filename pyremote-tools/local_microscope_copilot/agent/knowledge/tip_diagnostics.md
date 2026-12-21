@@ -71,5 +71,21 @@ compact: true
 - Bias-pulse trains alone (Z -1 A, 10 ms) consistently give dZ_fb -0.2 .. -0.4 A (slight shortening) at -3.4 V;
   -4.9 V x3 gave +80 A and an unstable tip (see above): -4.9 V is a "major" action, not a touch-up.
 
+## Tune ledger 2026-12-18 .. 12-19 (Au(111) chevron session, A = 5 mV; base dF at the reference gap)
+The operator's own manual tunes -- the model for the agent's gentle ladder (spm_goals._gentle_next_depth,
+spm_agent rule policy). All dips at 0 V, ramp ~30 s, peak current at the 9.9 nA limit, net dZ_fb only -2 .. +4 A.
+- 12-18 11:15/11:17: -5.1 Hz (shadow flag) -> 4.7 A dip -4.8 Hz -> 6.9 A dip **-2.2 Hz** (one good dip can jump).
+- 12-18 13:21-13:35: 7.0, 7.2, 6.0 A dips at three fresh spots: -4.1 -> -3.9 -> -3.9 -> **-3.2 Hz**.
+- 12-19 20:07: -5.4 Hz with a blurred image (PSF core 19 A): pulse train -3.4 V (10 ms, Z -1 A) + 5 A dip at the
+  same spot -> -4.4 Hz, PSF 13.7 A.
+- 12-19 21:19-22:40: one dip per check scan, 5.1, 5.4, 5.05, 6.2 A: -6.4 -> -4.4 -> -4.3 -> -4.1 -> **-3.96 Hz**,
+  PSF 12.5 -> 10.8 A (sharper). Shadow flag gone by 1043. Small steps (0.15 .. 0.5 Hz) that add up.
+- Lessons: stay at 5..7 A at 0 V; repeat a depth while it helps, even a little; a fresh clean spot for every dip
+  (>= 50 A from earlier dips); a pulse train first when the image is blurred/shadowed or dF is worse than ~-5 Hz;
+  never deeper than ~7 A for touch-ups -- after two no-gain 7 A dips and one pulse train, ask the operator.
+  Check scans: 430..900 A frames at 100 mV / 10 pA (the 84 mV / 17 pA scans are closer: dF not comparable).
+- Ready for CO pickup at about -4 Hz with a sharp image (PSF core <= ~11 A, no shadow) at A = 5 mV.
+- 12-13 .. 12-16 base dF values read ~0 Hz (not comparable -- PLL/amplitude setting different); not used.
+
 ## STS readiness
 - Metallic-tip check on Ag(111): surface-state dI/dV step at -70..-82 mV (nominal -65 mV) in the phased LockIn-X.

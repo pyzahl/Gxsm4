@@ -1,0 +1,88 @@
+\chapter{Starting the copilot}
+\label{ch:start}
+
+\section{What it needs}
+\begin{itemize}
+  \item a running GXSM4 with the PyRemote plug-in: the copilot talks to it through the shared-memory bridge
+    (\file{gxsm4process.py}). GXSM4 owns the shared memory; the copilot only attaches to it.
+  \item Python with the GUI packages of \file{requirements-gui.txt}, in a virtual environment that sees the system
+    NumPy (the one GXSM4 was built against). Do not install a separate pip NumPy into it.
+  \item Ollama with a local model, on the GPU if there is one. The model is used for the discussion and the
+    advisor; the agent's plans and the scan watch do not need it.
+\end{itemize}
+
+Install once, from the copilot folder:
+\begin{lstlisting}
+python3 -m venv --system-site-packages .venv
+.venv/bin/python -m pip install -r requirements-gui.txt
+sh install_ollama.sh
+ollama pull gemma3:12b
+\end{lstlisting}
+
+\section{Starting and stopping}
+\file{copilot\_services.sh} starts, stops and restarts Ollama and the GUI:
+\begin{lstlisting}
+./copilot_services.sh start all --live
+./copilot_services.sh restart gradio --live --https --require-auth --host 0.0.0.0 --port 7870 --model gemma3:12b
+./copilot_services.sh status
+\end{lstlisting}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Option} & \textbf{Meaning} \\
+  \midrule
+  \cmd{-{}-live} & connect to the running GXSM4; without it the GUI starts in dry-run mode \\
+  \cmd{-{}-host}, \cmd{-{}-port} & where the page is served (default 127.0.0.1:7870) \\
+  \cmd{-{}-https}, \cmd{-{}-require-auth} & serve over HTTPS and refuse to start without a GUI password: use
+    both whenever the page is reachable from the network \\
+  \cmd{-{}-model} & the Ollama model for the discussion and the advisor \\
+  \bottomrule
+\end{tabularx}
+
+\begin{note}[Dry run first]
+  Without \cmd{-{}-live} every hardware step is only printed. This is the right mode to try a new goal, a new
+  knowledge rule, or this manual.
+\end{note}
+
+\subsection{Live use: start with a memory cap}
+For live use, start the GUI in its own memory-capped systemd unit:
+\begin{lstlisting}
+systemd-run --user --scope --unit=copilot-gui \
+    -p MemoryHigh=6G -p MemoryMax=10G -p MemorySwapMax=2G \
+    ./copilot_services.sh start gradio --live \
+    --host 127.0.0.1 --port 7870 --https --require-auth
+\end{lstlisting}
+If the GUI grows too large, the kernel first takes memory back from this unit (above \cmd{MemoryHigh}). At
+\cmd{MemoryMax} it stops the GUI alone. The terminal it was started from, GXSM4 and all other programs are left
+alone. \gui{Restart GUI} keeps the new process in the same unit.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Task} & \textbf{Command} \\
+  \midrule
+  memory in use & \cmd{systemctl -{}-user status copilot-gui.scope} \\
+  growth over time & one \cmd{MEM rss=\ldots{} threads=\ldots{} children=\ldots{} gc\_objs=\ldots} line every
+    10\,min in \file{logs/gradio.log} \\
+  stop & \cmd{./copilot\_services.sh stop gradio} or \cmd{systemctl -{}-user stop copilot-gui.scope} \\
+  \bottomrule
+\end{tabularx}
+
+\begin{caution}[Why the cap]
+  On 2026-12-13 the system's out-of-memory daemon (systemd-oomd) ended a whole terminal session, with the copilot
+  in it, after days of memory growth. The scan in progress finished on its own, but the agent was gone overnight.
+  With the cap only the GUI is affected. Restart it and the goal state carries on.
+\end{caution}
+
+\section{Restarting after an update}
+Most of what the agent knows is read at the moment it is needed: the knowledge files, the CO rules, the goal files.
+A change there works at once, without a restart. A change of the Python code needs a restart.
+
+\gui{GUI process: restart / quit} at the bottom of the \tab{SPM Agent} tab restarts the GUI in place, with the same
+start options: tick \gui{Confirm}, then \gui{Restart GUI}. Reload the page if it does not reconnect by itself. The goal's
+state survives the restart (its file \file{state.json}: candidates, tip state, processed scans, ledger); the plan
+in progress does not. \gui{Start / continue plan} turns the watch on again and plans the next step from the goal.
+
+\begin{caution}[Not while a step runs]
+  Restart between scans, not while the agent executes a step: a GVP program or a coarse move that was started is
+  not resumed after the restart.
+\end{caution}

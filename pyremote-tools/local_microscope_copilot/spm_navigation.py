@@ -28,23 +28,59 @@ REACH_A = 2500.0            # +-offset reachable with the scan piezo (microscope
 
 def site_start(st):
     """start time of the current site (coarse position). Set by the operator ('New site' / 'site starts with scan
-    N'); the event log has no record of coarse moves. Without a mark: everything counts (and the GUI says so)."""
+    N'); the event log has no record of coarse moves. Without a mark: everything counts (and the GUI says so).
+
+    Args:
+        st (dict): goal state with "sites" (list of {"start_t": epoch s, ...}).
+
+    Returns:
+        float: start time of the newest site in epoch s, or 0.0 without a site mark.
+    """
     s = st.get("sites") or []
     return s[-1]["start_t"] if s else 0.0
 
 
 def _t_of(st, item):
-    """time of a hazard/find: its own, else that of the scan it came from"""
+    """time of a hazard/find: its own, else that of the scan it came from
+
+    Args:
+        st (dict): goal state with "frames" (scan name -> frame dict with "t").
+        item (dict): hazard/find with optional "t" (epoch s) and "scan" (scan name).
+
+    Returns:
+        float: time in epoch s, 0.0 if unknown.
+    """
     return item.get("t") or ((st.get("frames") or {}).get(item.get("scan")) or {}).get("t") or 0.0
 
 
 def _frames(st, all_sites=False):
+    """Return the usable frames of the goal state (with offset and range), by default of the current site.
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        all_sites (bool, optional): include frames from before the current site start. Defaults to False.
+
+    Returns:
+        list[dict]: copies of the frame dicts with an added "name" (str).
+    """
     t0 = 0.0 if all_sites else site_start(st)
     return [dict(f, name=n) for n, f in (st.get("frames") or {}).items()
             if f.get("offset_A") and f.get("range_A") and f["range_A"][0] and (f.get("t") or 0) >= t0 - 1]
 
 
 def survey_params(plan_params=None):
+    """Return survey parameters with defaults filled in.
+
+    Args:
+        plan_params (dict | None, optional): plan parameters; may set "range_A" (survey frame size, A),
+            "pixel_A" (A/pixel) and "survey_px_max" (A/pixel). Defaults to None.
+
+    Returns:
+        dict: copy of plan_params with "range_A" (default 800.0), "pixel_A" (default 1.5) and
+        "survey_px_max" (default max(2.0, 1.4 * pixel_A)).
+    """
     p = dict(plan_params or {})
     p.setdefault("range_A", 800.0)
     p.setdefault("pixel_A", 1.5)
@@ -53,7 +89,19 @@ def survey_params(plan_params=None):
 
 
 def split_frames(st, sp):
-    """survey-quality frames (explore) vs zooms (look closely); classified by range and pixel size"""
+    """survey-quality frames (explore) vs zooms (look closely); classified by range and pixel size
+
+    Survey frames have range >= 0.45 * survey range and a pixel size <= survey_px_max (or unknown).
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        sp (dict): survey parameters from survey_params().
+
+    Returns:
+        tuple: (big, small) -- lists of frame dicts (see _frames()): survey frames and zooms.
+    """
     fr = _frames(st)
     big = [f for f in fr if float(f["range_A"][0]) >= 0.45 * sp["range_A"]
            and (f.get("pixel_A") is None or f["pixel_A"] <= sp["survey_px_max"])]
@@ -62,7 +110,17 @@ def split_frames(st, sp):
 
 
 def _covers(f, x, y, shrink=0.0):
-    """point inside the frame footprint; rotated frames (gxsm Rotation, ScanGeometry convention) included"""
+    """point inside the frame footprint; rotated frames (gxsm Rotation, ScanGeometry convention) included
+
+    Args:
+        f (dict): frame dict with "offset_A" [x, y] (A), "range_A" [rx, ry] (A), optional "alpha_deg".
+        x (float): world X in A.
+        y (float): world Y in A.
+        shrink (float, optional): fractional shrink of the footprint (0 = full frame). Defaults to 0.0.
+
+    Returns:
+        bool: True if (x, y) is inside the (shrunk) frame.
+    """
     ox, oy = f["offset_A"]
     rx, ry = float(f["range_A"][0]), float(f["range_A"][1] or f["range_A"][0])
     th = math.radians(float(f.get("alpha_deg") or 0.0))
@@ -72,7 +130,14 @@ def _covers(f, x, y, shrink=0.0):
 
 
 def frame_corners(f):
-    """world corners of a frame (rotated rectangle), closed polygon"""
+    """world corners of a frame (rotated rectangle), closed polygon
+
+    Args:
+        f (dict): frame dict with "offset_A" [x, y] (A), "range_A" [rx, ry] (A), optional "alpha_deg".
+
+    Returns:
+        list[tuple[float, float]]: 5 world (x, y) points in A, first point repeated at the end.
+    """
     ox, oy = f["offset_A"]
     rx, ry = float(f["range_A"][0]), float(f["range_A"][1] or f["range_A"][0])
     th = math.radians(float(f.get("alpha_deg") or 0.0))
@@ -82,7 +147,19 @@ def frame_corners(f):
 
 
 def coverage(st, plan_params=None):
-    """grid of cells (half a survey frame) over the reachable area: explored / frontier / unexplored"""
+    """grid of cells (half a survey frame) over the reachable area: explored / frontier / unexplored
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        plan_params (dict | None, optional): survey parameters (see survey_params()). Defaults to None.
+
+    Returns:
+        dict: "cell_A" (float, cell size A), "cells" (dict (i, j) -> {"ij", "xy" [x, y] A, "explored",
+        "zoomed", "frontier" (bool)}), "survey" (dict), "big"/"small" (lists of frames), "explored_fraction"
+        (float 0..1), "n_explored", "n_frontier", "n_cells" (int).
+    """
     sp = survey_params(plan_params)
     cell = sp["range_A"] / 2.0
     big, small = split_frames(st, sp)
@@ -105,17 +182,54 @@ def coverage(st, plan_params=None):
 
 
 def current_position(st):
+    """Return the current scan offset (center of the last frame).
+
+    Args:
+        st (dict): goal state with "last_frame" ({"offset_A": [x, y]}).
+
+    Returns:
+        list[float]: [x, y] world offset in A, [0.0, 0.0] if unknown.
+    """
     lf = st.get("last_frame") or {}
     return lf.get("offset_A") or [0.0, 0.0]
 
 
 def parent_overview(st, sp):
-    """the overview the current zoom came from: newest survey-scale frame (zoom stack, depth 1)"""
+    """the overview the current zoom came from: newest survey-scale frame (zoom stack, depth 1)
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        sp (dict): survey parameters from survey_params().
+
+    Returns:
+        dict | None: newest survey-scale frame dict, or None.
+    """
     big, _ = split_frames(st, sp)
     return max(big, key=lambda f: f.get("t") or 0) if big else None
 
 
 def score_cells(st, cov, candidates=(), weights=None):
+    """Score the frontier cells as candidates for the next survey frame (higher is better).
+
+    Score = promise (finds nearby) - travel - hazards - dips + exploration bonus. Cells whose frame would come
+    within damaged_keep_out_A (default 300 A) of a damaged candidate are dropped.
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        cov (dict): coverage() result.
+        candidates (Iterable[dict], optional): candidate dicts with "xy" [x, y] (A) and "last_t" (epoch s).
+            Defaults to ().
+        weights (dict | None, optional): overrides for the weights "promise", "travel_per_1000A", "hazard",
+            "hazard_cap", "dip", "explore", "damaged_keep_out_A". Defaults to None.
+
+    Returns:
+        list[dict]: cells sorted by descending score, each with "xy" ([x, y], A), "ij" (tuple), "score"
+        (float), "parts" (dict term -> float), "finds_near" (int), "hazards_in_frame" (int), "travel_A" (int, A).
+    """
     w = {"promise": 0.6, "travel_per_1000A": 0.35, "hazard": 0.25, "hazard_cap": 0.75, "dip": 0.2, "explore": 0.15}
     w.update(weights or {})
     sp = cov["survey"]
@@ -133,6 +247,14 @@ def score_cells(st, cov, candidates=(), weights=None):
     keep_out = float(w.get("damaged_keep_out_A", 300.0))       # frame edge >= 300 A from a damaged object
 
     def _clear(c):
+        """Check that a cell's frame keeps the keep-out distance from all damaged candidates.
+
+        Args:
+            c (dict): cell dict with "xy" [x, y] in A.
+
+        Returns:
+            bool: True if no damaged object is within half a frame + keep_out of the cell center.
+        """
         x, y = c["xy"]
         return not any(abs(dx_[0] - x) < half + keep_out and abs(dx_[1] - y) < half + keep_out for dx_ in damaged)
     pool = [c for c in pool if _clear(c)] or \
@@ -158,7 +280,21 @@ def score_cells(st, cov, candidates=(), weights=None):
 
 
 def next_survey_frame(st, plan_params=None, candidates=()):
-    """the next scouting frame (survey scale), or exhausted"""
+    """the next scouting frame (survey scale), or exhausted
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        plan_params (dict | None, optional): survey parameters plus "messy_score_min" (float, default -0.6).
+            Defaults to None.
+        candidates (Iterable[dict], optional): candidate dicts (see score_cells()). Defaults to ().
+
+    Returns:
+        dict: "exhausted" (bool), "why" (str), "coverage" (dict); if not exhausted also "center_xy_A"
+        ([x, y], A), "range_A" (float, A), "pixel_A" (float, A), "ranked" (list, top 8 score_cells()
+        entries); when exhausted because of a low score, "ranked" as well.
+    """
     cov = coverage(st, plan_params)
     sp = cov["survey"]
     if cov["n_explored"] == 0:
@@ -189,7 +325,18 @@ def next_survey_frame(st, plan_params=None, candidates=()):
 
 
 def zoom_frame(cand, cand_state, params):
-    """zoom frame for a candidate; a context frame (2x length, coarser) first if it is cut by a frame edge"""
+    """zoom frame for a candidate; a context frame (2x length, coarser) first if it is cut by a frame edge
+
+    Args:
+        cand (dict): candidate with "id" (str) and "length_A" (float | None, A; default 100).
+        cand_state (dict | None): candidate state with "obs" (list of observations with "at_edge" bool).
+        params (dict | None): zoom parameters "margin_frac" (default 0.25), "pixel_A" (default 0.7),
+            "min_range_A" (default 120).
+
+    Returns:
+        dict: "range_A" (int, A), "pixel_A" (float, A), "context" (bool, True for a context frame),
+        "why" (str).
+    """
     p = dict(params or {})
     m = float(p.get("margin_frac", 0.25))
     L = float(cand.get("length_A") or 100.0)
@@ -205,6 +352,15 @@ def zoom_frame(cand, cand_state, params):
 
 
 def fits_reach(center, rng):
+    """Check that a frame centred at center fits inside the piezo offset reach.
+
+    Args:
+        center (Sequence[float]): [x, y] world center in A.
+        rng (float): frame size in A.
+
+    Returns:
+        bool: True if the whole frame lies within +-REACH_A.
+    """
     return abs(center[0]) + rng / 2 <= REACH_A and abs(center[1]) + rng / 2 <= REACH_A
 
 
@@ -212,7 +368,22 @@ DETAIL_HALF_A = 300.0       # coverage map detail panel: +- around the newest fr
 
 
 def _detail(ax, st, frames, last, candidates, t0, pos):
-    """detail panel: frames near the newest one with scan numbers, features and candidate ids"""
+    """detail panel: frames near the newest one with scan numbers, features and candidate ids
+
+    Args:
+        ax (matplotlib.axes.Axes): axes to draw on.
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        frames (list[dict]): frames of the current site.
+        last (dict): the newest frame.
+        candidates (Iterable[dict]): candidate dicts ("xy", "id", "last_t").
+        t0 (float): site start time, epoch s.
+        pos (Sequence[float]): current [x, y] offset in A.
+
+    Returns:
+        None.
+    """
     import re
     cx, cy = last["offset_A"]
     h = max(DETAIL_HALF_A, 0.6 * max(float(last["range_A"][0]), float(last["range_A"][1] or 0)))
@@ -262,7 +433,22 @@ def _detail(ax, st, frames, last, candidates, t0, pos):
 
 
 def plot(st, plan_params=None, candidates=(), nxt=None, out_png=None, zoom=True):
-    """exploration map: explored cells, survey frames, zooms, hazards, dips, candidates, frontier scores, next frame"""
+    """exploration map: explored cells, survey frames, zooms, hazards, dips, candidates, frontier scores, next frame
+
+    Args:
+        st (dict): goal state (agent/goals/<goal>/state.json) with "frames" (name -> frame dict with
+            "offset_A" [x, y], "range_A" [rx, ry], "pixel_A", "alpha_deg", "t"), "sites", "last_frame",
+            "hazards", "dips", "singles" and "candidates".
+        plan_params (dict | None, optional): survey parameters. Defaults to None.
+        candidates (Iterable[dict], optional): candidate dicts ("xy", "id", "status", "last_t"). Defaults to ().
+        nxt (dict | None, optional): next_survey_frame() result (its coverage and ranking are drawn).
+            Defaults to None.
+        out_png (str | Path | None, optional): save the figure to this PNG file. Defaults to None.
+        zoom (bool, optional): zoom to the frames of this site and add the detail panel. Defaults to True.
+
+    Returns:
+        matplotlib.figure.Figure: the map figure.
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt

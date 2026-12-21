@@ -26,6 +26,7 @@ import time
 import yaml
 
 import spm_observers as O
+import recognition as REC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GOAL_DIR = os.path.join(HERE, "agent", "goals")
@@ -34,17 +35,46 @@ MERGE_RADIUS_A = 35.0          # observations within this distance belong to the
 
 # ------------------------------------------------------------------------------------------------ goal files
 def list_goals():
-    """a goal = a folder agent/goals/<name>/ with goal.md (free text by the operator)"""
+    """List the goals that exist on disk.
+
+    A goal = a folder agent/goals/<name>/ with goal.md (free text by the operator).
+
+    Returns:
+        list[str]: goal names (folder names under GOAL_DIR that contain a goal.md), sorted."""
     return sorted(os.path.basename(os.path.dirname(p)) for p in glob.glob(os.path.join(GOAL_DIR, "*", "goal.md")))
 
 
 def safe_name(name):
+    """Turn a free-text name into a safe file/folder name.
+
+    Runs of characters other than letters, digits, '_' and '-' become '_'; leading/trailing '_' are removed,
+    the result is cut to 60 characters and lower-cased.
+
+    Args:
+        name (str | None): free-text name (e.g. a goal title or a discussion title).
+
+    Returns:
+        str: the sanitised lower-case name; '' when nothing usable is left."""
     import re
     n = re.sub(r"[^A-Za-z0-9_-]+", "_", (name or "").strip()).strip("_")[:60]
     return n.lower()
 
 
 def create_goal(name, text=""):
+    """Create a new goal folder with goal.md and a first discussion.
+
+    goal.md is only written if it does not exist yet (an existing goal is left untouched); a new goal also gets
+    the discussion "first plan".
+
+    Args:
+        name (str): goal title; the folder name is safe_name(name).
+        text (str, optional): initial goal.md content. Defaults to "" (a short template asking for the goal).
+
+    Returns:
+        str: the goal name (folder name) as used by all other functions.
+
+    Raises:
+        ValueError: if safe_name(name) is empty."""
     n = safe_name(name)
     if not n:
         raise ValueError("empty goal name")
@@ -57,6 +87,23 @@ def create_goal(name, text=""):
 
 
 def load_goal(name):
+    """Read goal.md: YAML front matter (if any) and the free text.
+
+    The optional measurement modules 'observer' and 'scorer' of the plan.md front matter (if a plan exists)
+    override those of goal.md.
+
+    Args:
+        name (str): goal name (folder under agent/goals/).
+
+    Returns:
+        tuple: (meta, text).
+            meta (dict): front matter of goal.md (e.g. 'hypotheses', 'signatures', 'success', 'created'
+            ('YYYY-MM-DD'), 'knowledge' (list[str] sample files), 'substrate' (str)), always with 'goal' (str)
+            and, if set in plan.md, 'observer' (str) and 'scorer' (str).
+            text (str): the body after the front matter if meta has 'hypotheses', else the whole file.
+
+    Raises:
+        FileNotFoundError: if agent/goals/<name>/goal.md does not exist."""
     txt = open(goal_path(name, "goal.md")).read()
     meta, body = {}, txt
     if txt.startswith("---\n") and "\n---\n" in txt[4:]:
@@ -74,6 +121,15 @@ def load_goal(name):
 
 
 def goal_path(name, *parts):
+    """Path of a file inside a goal folder; creates the folder (and sub folders) as needed.
+
+    Args:
+        name (str): goal name.
+        *parts (str): path components below agent/goals/<name>/ (e.g. "discussions", "001-x.md"); all but the
+            last are created as directories.
+
+    Returns:
+        str: absolute path agent/goals/<name>/<parts...> (the goal folder itself if no parts are given)."""
     d = os.path.join(GOAL_DIR, name)
     os.makedirs(d, exist_ok=True)
     if len(parts) > 1:
@@ -82,6 +138,20 @@ def goal_path(name, *parts):
 
 
 def load_state(name):
+    """Load the goal's persistent state (state.json), or a fresh empty state.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        dict: the state. Always present: 'goal' (str), 'candidates' (dict id -> {'id', 'xy' [x, y] world A,
+        'first_seen' (scan name), 'obs' (list[dict] observer sightings), optional 'damaged', 'afm_spot'}),
+        'processed' (dict scan name -> file mtime, epoch s), 'calibration' (list[dict] per scan:
+        'single_width_A', 'single_period_A', 'single_period_n', 'pixel_A', 'scan'), 'next_id' (int).
+        Optional keys written elsewhere in this module: 'dips', 'frames' (scan name -> {'range_A', 'offset_A',
+        'alpha_deg', 't', 'pixel_A'}), 'last_frame', 'hazards', 'singles', 'tip', 'tip_ref_prev',
+        'tip_operator', 'tip_checked_t', 'tip_check_pending', 'sites', 'playbook', 'operator_targets',
+        'operator_afm', 'curiosity', 'co_pick', 'co_tip', 'discussion', 'executor'."""
     p = goal_path(name, "state.json")
     if os.path.exists(p):
         return json.load(open(p))
@@ -89,18 +159,44 @@ def load_state(name):
 
 
 def save_state(name, st):
+    """Write the goal state atomically (state.json.tmp, then rename).
+
+    Args:
+        name (str): goal name.
+        st (dict): the state as returned by load_state (values that JSON cannot encode are written as str).
+
+    Returns:
+        None."""
     p = goal_path(name, "state.json")
     json.dump(st, open(p + ".tmp", "w"), indent=1, default=str)
     os.replace(p + ".tmp", p)
 
 
 def ledger_add(name, rec):
+    """Append one record to the goal's ledger (ledger.jsonl) with a 'logged' time stamp.
+
+    Args:
+        name (str): goal name.
+        rec (dict): the record; by convention with 'kind' (str, e.g. 'verdict', 'deliberation', 'tip_flag',
+            'tip_tune_dip', 'step_done', 'new_site', 'curiosity_detour', ...) and kind-specific fields such as
+            'candidate' (str id). Not modified: a copy gets 'logged' (local ISO time, seconds).
+
+    Returns:
+        None."""
     rec = dict(rec, logged=dt.datetime.now().isoformat(timespec="seconds"))
     with open(goal_path(name, "ledger.jsonl"), "a") as f:
         f.write(json.dumps(rec, default=str) + "\n")
 
 
 def ledger(name):
+    """Read the whole ledger of a goal.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        list[dict]: all records of ledger.jsonl in file order (each with 'kind' and 'logged' (ISO time str));
+        [] if there is no ledger yet."""
     p = goal_path(name, "ledger.jsonl")
     if not os.path.exists(p):
         return []
@@ -109,6 +205,14 @@ def ledger(name):
 
 # ------------------------------------------------------------------------------------------------ observation
 def _nearest(cands, xy):
+    """Nearest candidate to a world position.
+
+    Args:
+        cands (dict[str, dict]): candidate id -> candidate state with 'xy' ([x, y] world A).
+        xy (Sequence[float]): position [x, y] in world A.
+
+    Returns:
+        tuple: (candidate id (str), distance (float, A)), or (None, None) if cands is empty."""
     best, bd = None, 1e9
     for cid, c in cands.items():
         d = math.hypot(c["xy"][0] - xy[0], c["xy"][1] - xy[1])
@@ -121,14 +225,42 @@ _UPDATE_LOCK = __import__("threading").RLock()      # GUI plan step and the back
 
 
 def update(name, folder, since_t=None, max_scans=60):
-    """locked wrapper: one state update at a time (load -> process new scans -> save)"""
+    """Process new scans into the goal state (thread-safe).
+
+    Locked wrapper: one state update at a time (load -> process new scans -> save); see _update.
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder (AutoSave folder with the .nc scans and .vpdata GVP files).
+        since_t (float | None, optional): only scans newer than this (epoch s). Defaults to None (goal
+            'created' date minus 14 days, else now minus 14 days).
+        max_scans (int, optional): process at most this many (the newest) unprocessed scans. Defaults to 60.
+
+    Returns:
+        dict: 'scans_processed' (int), 'observations_added' (int), 'candidates' (int, total)."""
     with _UPDATE_LOCK:
         return _update(name, folder, since_t, max_scans)
 
 
 def _update(name, folder, since_t=None, max_scans=60):
-    """scans not processed yet: map frames and tip state (every goal), plus the goal's observer if it names one
-    (e.g. ribbon_pairs -> candidate pairs)"""
+    """Process scans not processed yet: map frames and tip state (every goal), plus the goal's observer.
+
+    Scans not processed yet: map frames and tip state (every goal), plus the goal's observer if it names one
+    (e.g. ribbon_pairs -> candidate pairs). Files younger than 20 s are left for the next call (gxsm may still
+    be writing channels). Also refreshes st['dips'] from the GVP files, merges hazards / singles / pair
+    sightings (pairs within MERGE_RADIUS_A join an existing candidate, else a new id 'P<n>'), and runs the
+    'tip_state' recognition task on the newest scan (base dF, jump between reference-gap scans).
+    Observer errors are logged to the ledger (kind 'observer_error') and the scan is marked processed.
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder.
+        since_t (float | None, optional): only scans newer than this (epoch s). Defaults to None (goal
+            'created' date minus 14 days, else now minus 14 days).
+        max_scans (int, optional): process at most this many (the newest) unprocessed scans. Defaults to 60.
+
+    Returns:
+        dict: 'scans_processed' (int), 'observations_added' (int, pair sightings), 'candidates' (int, total)."""
     meta, _ = load_goal(name)
     st = load_state(name)
     if since_t is None:
@@ -189,7 +321,7 @@ def _update(name, folder, since_t=None, max_scans=60):
         s = scans[-1]
         if (st.get("tip") or {}).get("name") != s["name"] or (st.get("tip") or {}).get("mtime") != s["mtime"]:
             try:
-                ts = O.scan_tip_state(s["key"], s["chans"])
+                ts = REC.run("tip_state", s["key"], s["chans"])
                 old = st.get("tip") or {}
                 ref = st.get("tip_ref_prev") or {}
                 if old.get("at_ref_gap") and old.get("base_dF_flat_Hz") is not None and old.get("name") != s["name"]:
@@ -212,7 +344,15 @@ def _update(name, folder, since_t=None, max_scans=60):
 
 
 def ribbon_period(st):
-    """session calibration: median single-ribbon period over scans with >= 2 measured ribbons"""
+    """Session calibration: median single-ribbon period.
+
+    Session calibration: median single-ribbon period over scans with >= 2 measured ribbons.
+
+    Args:
+        st (dict): goal state (uses 'calibration' entries with 'single_period_A' and 'single_period_n').
+
+    Returns:
+        float | None: median period (A, 2 decimals), or None without qualifying scans."""
     v = [c["single_period_A"] for c in st.get("calibration") or []
          if c.get("single_period_A") and (c.get("single_period_n") or 0) >= 2]
     v.sort()
@@ -220,8 +360,16 @@ def ribbon_period(st):
 
 
 def ribbon_width(st):
-    """session calibration: median single-ribbon width from fine frames (<= 1.1 A/px, plausible 15..40 A); the
-    per-scan value at survey pixels is unreliable (2026-12-18: 12 A at 2.26 A/px for ~20 A chevrons)"""
+    """Session calibration: median single-ribbon width from fine frames.
+
+    Session calibration: median single-ribbon width from fine frames (<= 1.1 A/px, plausible 15..40 A); the
+    per-scan value at survey pixels is unreliable (2026-12-18: 12 A at 2.26 A/px for ~20 A chevrons).
+
+    Args:
+        st (dict): goal state (uses 'calibration' entries with 'single_width_A' and 'pixel_A').
+
+    Returns:
+        float | None: median width (A, 1 decimal), or None with fewer than 3 qualifying scans."""
     v = sorted(c["single_width_A"] for c in st.get("calibration") or []
                if c.get("single_width_A") and (c.get("pixel_A") or 9) <= 1.1 and 15.0 <= c["single_width_A"] <= 40.0)
     return round(v[len(v) // 2], 1) if len(v) >= 3 else None
@@ -231,9 +379,21 @@ PAIR_MIN_WIDTH_FRAC = 1.4      # a pair (two ribbons side by side) is at least ~
 
 
 def _pair_width_check(c, sc, ref_w):
-    """P140 (2026-12-18): one chevron ribbon at 2.26 A/px read as a 'merged pair' (two zigzag edges 8 A apart, total
-    width 22 A). Every pair sighting narrower than PAIR_MIN_WIDTH_FRAC x the session ribbon width -> single ribbon.
-    Operator verdicts keep their status."""
+    """Demote a 'pair' that is too narrow to be two ribbons.
+
+    P140 (2026-12-18): one chevron ribbon at 2.26 A/px read as a 'merged pair' (two zigzag edges 8 A apart,
+    total width 22 A). Every pair sighting narrower than PAIR_MIN_WIDTH_FRAC x the session ribbon width ->
+    single ribbon. Operator verdicts keep their status.
+
+    Args:
+        c (dict): candidate state (uses 'obs': sightings with 'kind' ('merged' | 'separate') and 'width_A'
+            (list[float], A)).
+        sc (dict): scorer result ('status', 'score', 'evidence', ...).
+        ref_w (float | None): session single-ribbon width (A) from ribbon_width; None disables the check.
+
+    Returns:
+        dict: sc unchanged, or a copy with status 'single ribbon (pair implausible)', score -2.0 and one
+        added evidence item ({'w': -2.0, 'what': str})."""
     if not ref_w or sc.get("status") in ("rejected", "STM-supported", "AFM-confirmed (four-membered ring)"):
         return sc
     pairs = [o for o in c.get("obs") or [] if o.get("kind") in ("merged", "separate")]
@@ -251,9 +411,23 @@ def _pair_width_check(c, sc, ref_w):
 
 # ------------------------------------------------------------------------------------------------ scoring
 def score_pair_contact(c, st, verdicts, period=None):
-    """generic built-in scorer for ribbon_pairs candidates: touching vs separate, spacing reproducibility, pixel size,
-    operator verdicts (weights from the plan's verdicts_positive / verdicts_negative). Goal-specific scorers live in
-    the goal folder (scorer_<name>.py, see get_scorer)."""
+    """Built-in scorer for ribbon_pairs candidates.
+
+    Generic built-in scorer for ribbon_pairs candidates: touching vs separate, spacing reproducibility, pixel
+    size, operator verdicts (weights from the plan's verdicts_positive / verdicts_negative). Goal-specific
+    scorers live in the goal folder (scorer_<name>.py, see get_scorer).
+
+    Args:
+        c (dict): candidate state; 'obs' sightings with 'kind' ('merged' | 'separate'), 'spacing_A' (A),
+            'pixel_A' (A/px), 'single_width_A' (A).
+        st (dict): goal state (uses 'goal').
+        verdicts (list[dict]): ledger 'verdict' records for this candidate ('verdict', 'method', 'logged').
+        period (float | None, optional): session ribbon period (A); not used by this scorer. Defaults to None.
+
+    Returns:
+        dict: 'status' (str: 'not touching', 'rejected', 'STM-supported', 'promising (coarse data)',
+        'touching pair (STM)' or 'unclear'), 'score' (float, sum of evidence weights), 'evidence'
+        (list[dict] {'w': float, 'what': str}), 'flags' (list[str]), 'best_pixel_A' (float, finest A/px)."""
     obs = c["obs"]
     merged = [o for o in obs if o["kind"] == "merged"]
     sep = [o for o in obs if o["kind"] == "separate"]
@@ -282,14 +456,32 @@ def score_pair_contact(c, st, verdicts, period=None):
 
 
 def _verdict_sets(name):
-    """(positive, negative) verdict words from the plan front matter: verdicts_positive / verdicts_negative"""
+    """Positive and negative verdict words of the goal's plan.
+
+    (positive, negative) verdict words from the plan front matter: verdicts_positive / verdicts_negative.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        tuple: (positive (set[str]), negative (set[str])); both empty without a plan."""
     pm = (load_playbook(name)[0] or {}) if os.path.exists(goal_path(name, "plan.md")) else {}
     return set(pm.get("verdicts_positive") or []), set(pm.get("verdicts_negative") or [])
 
 
 def get_scorer(name, scorer):
-    """built-in scorer, or agent/goals/<goal>/scorer_<scorer>.py (function score) -- project-specific scoring stays
-    with the goal (and out of the public code)"""
+    """Look up the evidence scorer of a goal.
+
+    Built-in scorer, or agent/goals/<goal>/scorer_<scorer>.py (function score) -- project-specific scoring
+    stays with the goal (and out of the public code).
+
+    Args:
+        name (str): goal name.
+        scorer (str | None): scorer name from the goal/plan front matter.
+
+    Returns:
+        Callable | None: score(candidate_state, goal_state, verdicts, period) -> dict (see
+        score_pair_contact), or None if there is no such scorer."""
     if scorer in SCORERS:
         return SCORERS[scorer]
     p = goal_path(name, f"scorer_{scorer}.py")
@@ -303,10 +495,25 @@ def get_scorer(name, scorer):
 
 
 SCORERS = {"pair_contact": score_pair_contact}
-OBSERVERS = {"ribbon_pairs": lambda key, chans: O.ribbon_pairs(key, chans)}
+OBSERVERS = REC.TaggedTasks("goal_observer")   # goal.md `observer:` = a recognition task tagged goal_observer
 
 
 def assess(name):
+    """Score every candidate of the goal and rank them.
+
+    Each candidate is scored by the goal's scorer (candidates are skipped if there is none), checked with
+    _pair_width_check, and ranked: current coarse site first, then rank_score (score minus 0.1 per 1000 A
+    distance from the newest frame centre), then newest sighting.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        dict: 'goal' (str), 'ribbon_period_A' (float | None, A), 'n_scans_processed' (int), 'candidates'
+        (list[dict], best first): 'id' (str), 'xy' ([x, y] world A), 'n_scans' (int), 'last_scan' (str),
+        'last_t' (float, epoch s), 'length_A' (float, longest overlap, A), the scorer keys ('status',
+        'score', 'evidence', 'flags', 'best_pixel_A'), 'this_site' (bool), 'dist_A' (int | None, A from the
+        newest frame centre), 'rank_score' (float)."""
     meta, _ = load_goal(name)
     st = load_state(name)
     L = ledger(name)
@@ -339,8 +546,20 @@ def assess(name):
 
 # ------------------------------------------------------------------------------------------------ options
 def options(name, assessment, tip=None):
-    """next moves toward the goal with rough value/cost/risk. 'value' = how much the result can change the
-    assessment; 'cost' = minutes of instrument time; risk = what can be lost."""
+    """List the possible next moves toward the goal.
+
+    Next moves toward the goal with rough value/cost/risk. 'value' = how much the result can change the
+    assessment; 'cost' = minutes of instrument time; risk = what can be lost.
+
+    Args:
+        name (str): goal name.
+        assessment (dict): result of assess(name).
+        tip (dict | None, optional): tip info; 'co_tip' (bool) = a CO tip is on. Defaults to None.
+
+    Returns:
+        list[dict]: options, each with 'action' ('survey' | 'zoom' | 'get_co_tip' | 'hrafm' | 'ask_operator'),
+        'value' (str), 'cost_min' (int, minutes), 'risk' (str), 'why' (str) and, where it applies,
+        'candidate' (str id), 'target_xy_A' ([x, y] world A), 'params' (dict: 'range_A', 'pixel_A')."""
     meta, _ = load_goal(name)
     C = [c for c in assessment["candidates"] if c["status"] not in ("not touching", "rejected", "shifted (not target)")]
     best = C[0] if C else None
@@ -363,7 +582,8 @@ def options(name, assessment, tip=None):
                          "params": {"range_A": rng, "pixel_A": 0.7}})
         if best["status"] == "STM-supported" and not co_tip:
             opts.append({"action": "get_co_tip", "candidate": best["id"], "value": "high (unlocks the decisive test)",
-                         "cost_min": 90, "risk": "medium: tip conditioning, keep >= 150 A from candidates",
+                         "cost_min": 90, "risk": "medium: tip conditioning, keep >= "
+                         f"{DIP_RULES['min_from_candidates_A']:.0f} A from candidates",
                          "why": "bond-resolved AFM is the decisive test"})
         if co_tip:
             opts.append({"action": "hrafm", "candidate": best["id"], "target_xy_A": best["xy"],
@@ -375,7 +595,17 @@ def options(name, assessment, tip=None):
 
 
 def baseline_choice(assessment, opts):
-    """deterministic reference reasoning (also the fallback when no model is available)"""
+    """Deterministic choice among the options.
+
+    Deterministic reference reasoning (also the fallback when no model is available): the first offered
+    action in the order hrafm, zoom, get_co_tip, survey, ask_operator.
+
+    Args:
+        assessment (dict): result of assess (not used by the rule itself).
+        opts (list[dict]): options from options().
+
+    Returns:
+        dict: the chosen option, or {'action': 'ask_operator', 'why': 'nothing to do'} if none matches."""
     # cheap and informative first: a fine zoom (minutes) before a CO tip (1-2 h); the decisive AFM once a CO tip
     # and a well-supported candidate exist
     pref = ["hrafm", "zoom", "get_co_tip", "survey", "ask_operator"]
@@ -399,6 +629,18 @@ DELIB_SCHEMA = {
 
 
 def build_prompt(name, assessment, opts, tip=None, extra=None):
+    """Build the deliberation prompt for the local reasoning model.
+
+    Args:
+        name (str): goal name.
+        assessment (dict): result of assess(name); the first 8 candidates are included.
+        opts (list[dict]): offered next moves (the first one is the playbook's).
+        tip (dict | None, optional): tip info, included as JSON. Defaults to None ('unknown').
+        extra (str | None, optional): additional text placed before the answer section. Defaults to None.
+
+    Returns:
+        str: the prompt (background knowledge, goal text, hypotheses, signatures, success criteria,
+        measurements, tip, playbook steps, offered moves, answer schema DELIB_SCHEMA)."""
     meta, body = load_goal(name)
     cands = [{k: c[k] for k in ("id", "xy", "status", "score", "n_scans", "best_pixel_A", "length_A")} |
              {"evidence": [f"{e['w']:+.1f} {e['what']}" for e in c["evidence"]], "flags": c["flags"]}
@@ -425,14 +667,34 @@ def build_prompt(name, assessment, opts, tip=None, extra=None):
     ])
 
 
-def _ollama(prompt, images=(), model=None, cpu_only=False, timeout=900):
+def _ollama(prompt, images=(), model=None, cpu_only=False, timeout=900, host=None):
+    """One JSON-format chat call to an Ollama server (non-streaming).
+
+    Host and model come from the arguments, else local_microscope_copilot_config.json ('ollama_host',
+    'agent_model'), else http://127.0.0.1:11434 and gemma3:12b.
+
+    Args:
+        prompt (str): the user message.
+        images (Iterable[str], optional): image file paths sent base64-encoded (missing files are skipped).
+            Defaults to ().
+        model (str | None, optional): Ollama model name. Defaults to None (config / gemma3:12b).
+        cpu_only (bool, optional): run without GPU (num_gpu 0). Defaults to False.
+        timeout (float, optional): HTTP timeout (s). Defaults to 900.
+        host (str | None, optional): Ollama base URL. Defaults to None (config / localhost).
+
+    Returns:
+        dict: the model's JSON answer (or {'raw': first 2000 chars} if it is not JSON) plus '_backend'
+        (str, 'ollama:<model>[ (cpu)]') and '_latency_s' (float, s).
+
+    Raises:
+        urllib.error.URLError: if the server cannot be reached or answers with an HTTP error (not caught)."""
     import urllib.request
     cfg = {}
     try:
         cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
     except Exception:
         pass
-    host = cfg.get("ollama_host") or "http://127.0.0.1:11434"
+    host = host or cfg.get("ollama_host") or "http://127.0.0.1:11434"
     model = model or cfg.get("agent_model") or "gemma3:12b"
     opts = {"temperature": 0.2, "num_ctx": 12288, "num_thread": 6}
     if cpu_only:
@@ -458,7 +720,18 @@ def _ollama(prompt, images=(), model=None, cpu_only=False, timeout=900):
 
 
 def validate_choice(out, opts):
-    """the model may only pick an offered move; otherwise fall back to the deterministic choice"""
+    """Gateway check of the model's choice.
+
+    The model may only pick an offered move; otherwise fall back to the deterministic choice. A candidate id
+    that does not belong to the chosen action is replaced in place (out['choice']['candidate']) by the
+    action's own candidate.
+
+    Args:
+        out (dict | None): model answer with 'choice' ({'action', 'candidate', 'why'}).
+        opts (list[dict]): offered options.
+
+    Returns:
+        tuple: (ok (bool), reason (str, '' when ok))."""
     ch = (out or {}).get("choice") or {}
     acts = {o["action"] for o in opts}
     if ch.get("action") not in acts:
@@ -470,6 +743,27 @@ def validate_choice(out, opts):
 
 
 def deliberate(name, folder, backend="baseline", tip=None, images=(), cpu_only=False):
+    """One reasoning round: update, assess, list options, choose, write the notebook.
+
+    The playbook step (if a plan exists) provides the first option and wins over a different model choice
+    (the deviation is written to the discussion). With backend != 'baseline' the local model is asked
+    (_ollama) and its choice validated; on failure the deterministic choice is used. Appends a notebook
+    entry and a ledger record (kind 'deliberation').
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder.
+        backend (str, optional): 'baseline' (rules only) or any other value for the local Ollama model.
+            Defaults to "baseline".
+        tip (dict | None, optional): tip info ('co_tip' (bool), ...). Defaults to None.
+        images (Iterable[str], optional): image paths for the multimodal model. Defaults to ().
+        cpu_only (bool, optional): run the model without GPU. Defaults to False.
+
+    Returns:
+        dict: 'update' (dict, from update), 'assessment' (dict, from assess), 'options' (list[dict]),
+        'reasoning' (dict, model or baseline answer with 'choice' and '_backend'), 'chosen' (dict, the option
+        to execute), 'problems' (list[str], gateway notes), 'notebook_md' (str), 'playbook' (dict | None,
+        from playbook_state)."""
     upd = update(name, folder)
     A = assess(name)
     opts = options(name, A, tip)
@@ -513,6 +807,20 @@ def deliberate(name, folder, backend="baseline", tip=None, images=(), cpu_only=F
 
 
 def notebook_entry(name, upd, A, opts, out, chosen, problems):
+    """Write one notebook entry (Markdown) for a deliberation and append it to notebook.md.
+
+    Args:
+        name (str): goal name.
+        upd (dict): result of update ('scans_processed').
+        A (dict): result of assess (candidates table and evidence of the best one).
+        opts (list[dict]): offered options (not used in the text).
+        out (dict): model or baseline answer ('_backend', 'assessment', 'evidence', 'options_considered',
+            'choice', 'would_change_my_mind', 'question_for_operator').
+        chosen (dict): the option to execute ('params', 'target_xy_A').
+        problems (list[str]): gateway notes.
+
+    Returns:
+        str: the Markdown entry as appended."""
     L = [f"## {dt.datetime.now().strftime('%Y-%m-%d %H:%M')} -- {out.get('_backend')}", ""]
     L.append(f"Scans processed: {A['n_scans_processed']} (+{upd['scans_processed']} new); ribbon period "
              f"{A.get('ribbon_period_A')} A; candidates: {len(A['candidates'])}")
@@ -549,13 +857,38 @@ def notebook_entry(name, upd, A, opts, out, chosen, problems):
 
 
 def add_verdict(name, candidate, verdict, method, comment=""):
+    """Record an operator verdict on a candidate in the ledger (kind 'verdict').
+
+    Args:
+        name (str): goal name.
+        candidate (str): candidate id (e.g. 'P12').
+        verdict (str): verdict word (see the plan's 'verdicts', e.g. 'feature_seen', 'baseline_ok').
+        method (str): how it was judged (e.g. 'STM', 'AFM'); 'AFM' in it marks an AFM verdict.
+        comment (str, optional): free text. Defaults to "".
+
+    Returns:
+        None."""
     ledger_add(name, {"kind": "verdict", "candidate": candidate, "verdict": verdict, "method": method,
                       "comment": comment})
 
 
 # ------------------------------------------------------------------------------------------------ picture
 def candidate_figure(name, folder, cid=None, out_png=None):
-    """newest scan containing the candidate, with all candidate pairs marked (world-coordinate labels)"""
+    """Picture of a candidate in its scan.
+
+    Newest scan containing the candidate, with all candidate pairs marked (world-coordinate labels). The
+    scan with the finest pixel (then the newest) among the candidate's sightings is shown, line-levelled,
+    afmhot, in world A (scan rotation ignored).
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder with the scan files.
+        cid (str | None, optional): candidate id. Defaults to None (the best-ranked candidate).
+        out_png (str | None, optional): if given, the figure is also saved there (90 dpi). Defaults to None.
+
+    Returns:
+        matplotlib.figure.Figure | None: the figure, or None if there are no candidates, the candidate is
+        unknown or its scan is not in the folder."""
     import numpy as np
     import matplotlib
     matplotlib.use("Agg")
@@ -607,6 +940,15 @@ TOUCHING = ("touching pair (STM)", "promising (coarse data)", "STM-supported")
 
 
 def load_playbook(name):
+    """Read the goal's plan.md (playbook).
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        tuple: (playbook (dict | None), text (str)). playbook = the YAML front matter ('steps', 'interrupts',
+        'observer', 'scorer', 'verdicts*', 'curiosity', ...), text = the Markdown after it. (None, "") without
+        plan.md; (None, whole text) if there is no front matter or the YAML does not parse."""
     p = goal_path(name, "plan.md")
     if not os.path.exists(p):
         return None, ""
@@ -621,15 +963,34 @@ def load_playbook(name):
 
 
 def _zoom_obs(c_state, max_px=0.75):
+    """Fine 'merged' sightings of a candidate.
+
+    Args:
+        c_state (dict): candidate state with 'obs'.
+        max_px (float, optional): largest pixel size counted (A/px). Defaults to 0.75.
+
+    Returns:
+        list[dict]: sightings of kind 'merged' with pixel_A <= max_px."""
     return [o for o in c_state["obs"] if (o.get("pixel_A") or 9) <= max_px and o["kind"] == "merged"]
 
 
 def _empty_zoom(c, st):
-    """a fine frame (<= 0.75 A/px) centred on the candidate, taken after its last sighting, did not see it again:
+    """Did a later fine frame on the candidate fail to see it again?
+
+    A fine frame (<= 0.75 A/px) centred on the candidate, taken after its last sighting, did not see it again:
     the candidate is not there (e.g. it belongs to an earlier coarse site) -- do not zoom on it again.
-    A candidate only ever seen cut by a frame edge gets a CONTEXT frame first (spm_navigation.zoom_frame: 2x length at
-    ~1 A/px); that frame counts too: if it does not show the pair again, the pair is not there (2026-12-12: 30
-    identical 200 A context frames on P93 -- the observer saw a single ribbon there, and no rule ended the loop)"""
+    A candidate only ever seen cut by a frame edge gets a CONTEXT frame first (spm_navigation.zoom_frame: 2x
+    length at ~1 A/px); that frame counts too: if it does not show the pair again, the pair is not there
+    (2026-12-12: 30 identical 200 A context frames on P93 -- the observer saw a single ribbon there, and no
+    rule ended the loop)
+
+    Args:
+        c (dict): assessed candidate ('id', 'xy' world A, 'last_t' epoch s).
+        st (dict): goal state ('candidates', 'frames').
+
+    Returns:
+        bool: True if such a frame (pixel <= 0.75 A, or <= 1.05 A for edge-only candidates; newer than the
+        last sighting + 60 s; centre within 0.25 x range of the candidate) exists."""
     last = c.get("last_t") or 0
     obs = (st.get("candidates", {}).get(c["id"]) or {}).get("obs") or []
     edge_only = bool(obs) and all(o.get("at_edge") for o in obs)
@@ -644,8 +1005,19 @@ def _empty_zoom(c, st):
 
 
 def zoom_no_progress(name, cid, why):
-    """the agent's loop guard: the same frame was planned again and again without progress -> this candidate's zoom
-    counts as failed, the playbook moves on (next pair or new ground)"""
+    """Mark a candidate's zoom as failed (loop guard).
+
+    The agent's loop guard: the same frame was planned again and again without progress -> this candidate's
+    zoom counts as failed, the playbook moves on (next pair or new ground). Saves the state and logs a
+    'zoom_no_progress' ledger record.
+
+    Args:
+        name (str): goal name.
+        cid (str): candidate id.
+        why (str): reason for the ledger.
+
+    Returns:
+        None."""
     st = load_state(name)
     pb = st.setdefault("playbook", {})
     pb.setdefault("zoomed", {})[cid] = "failed"
@@ -656,6 +1028,20 @@ def zoom_no_progress(name, cid, why):
 
 
 def _pick(how, A, st, pb):
+    """Choose the target candidate of a playbook step.
+
+    For 'best_unzoomed_touching' candidates whose fine zoom found nothing are marked 'absent' in pb['zoomed']
+    (and logged as 'candidate_absent'); the plan's current candidate is kept while it is still open.
+    Candidates rejected by a negative verdict, from other coarse sites or marked damaged are never picked.
+
+    Args:
+        how (str): 'best_unzoomed_touching', 'single_reference' or 'best_supported'.
+        A (dict): result of assess.
+        st (dict): goal state.
+        pb (dict): playbook progress st['playbook'] ('zoomed', 'candidate'); 'zoomed' is updated in place.
+
+    Returns:
+        dict | None: assessed candidate (or a single-ribbon reference from _single_ref), or None."""
     zoomed = pb.setdefault("zoomed", {})
     L = ledger(st["goal"])
     pos, neg = _verdict_sets(st["goal"])
@@ -686,7 +1072,16 @@ def _pick(how, A, st, pb):
 
 
 def _single_ref(st):
-    """nearest isolated single ribbon to the current frame (baseline / reference target)"""
+    """Nearest isolated single ribbon as a reference target.
+
+    Nearest isolated single ribbon to the current frame (baseline / reference target).
+
+    Args:
+        st (dict): goal state ('singles': [{'xy', 'length_A', ...}], 'last_frame').
+
+    Returns:
+        dict | None: {'id': 'S<n>', 'xy' ([x, y] world A), 'length_A' (A), 'status': 'single ribbon
+        (reference)', 'score': 0.0}, or None without singles."""
     sl = st.get("singles") or []
     lf = (st.get("last_frame") or {}).get("offset_A") or [0, 0]
     if not sl:
@@ -697,14 +1092,33 @@ def _single_ref(st):
 
 
 def _afm_done_since_co(L, cid):
+    """Has the candidate had an AFM verdict since the newest 'CO tip on'?
+
+    Args:
+        L (list[dict]): ledger records.
+        cid (str): candidate id.
+
+    Returns:
+        bool: True if a 'verdict' record with 'AFM' in its method, logged at or after the newest ledger
+        'co_tip' record with 'on' set, exists for cid."""
     t_co = max((r["logged"] for r in L if r.get("kind") == "co_tip" and r.get("on")), default="")
     return any(r.get("kind") == "verdict" and r.get("candidate") == cid and "AFM" in (r.get("method") or "")
                and r["logged"] >= t_co for r in L)
 
 
 def _best_relevant_for_afm(A, st):
-    """any relevant target while the CO tip lasts: supported/touching pairs not yet imaged with this CO tip, best
-    first; if none, a single ribbon as the AFM baseline (until the baseline exists)"""
+    """Best AFM target while the CO tip lasts.
+
+    Any relevant target while the CO tip lasts: supported/touching pairs not yet imaged with this CO tip, best
+    first; if none, a single ribbon as the AFM baseline (until the baseline exists). Candidates the operator
+    requested (st['operator_afm']) come first.
+
+    Args:
+        A (dict): result of assess.
+        st (dict): goal state.
+
+    Returns:
+        dict | None: assessed candidate, a single-ribbon reference (_single_ref), or None."""
     L = ledger(st["goal"])
     neg = _verdict_sets(st["goal"])[1]
     rej = {r["candidate"] for r in L if r.get("kind") == "verdict" and r["verdict"] in neg}
@@ -726,11 +1140,27 @@ _WHY = {}          # reason of the last _when() evaluation per condition (shown 
 
 
 def _tip_degraded(v, st, t):
-    """tip judgement from the indirect hints (base dF at the reference gap, its drift within a scan, stability).
-    Rule of thumb (operator): base dF better than -4 Hz is a good metal apex; -4 .. -4.5 Hz is marginal -- case by
-    case from the image (clear edges, no shadows), not a reason to tune by itself; worse than dF_worse_than_Hz ->
-    tune. A dF drop within a scan only counts when it ends below the marginal line.
-    Returns (True/False/None, reason with the numbers)."""
+    """Judge whether the tip is degraded (interrupt condition tip_degraded).
+
+    Tip judgement from the indirect hints (base dF at the reference gap, its drift within a scan, stability).
+    Rule of thumb (operator): base dF better than -4 Hz is a good metal apex; -4 .. -4.5 Hz is marginal --
+    case by case from the image (clear edges, no shadows), not a reason to tune by itself; worse than
+    dF_worse_than_Hz -> tune. A dF drop within a scan only counts when it ends below the marginal line.
+    Returns (True/False/None, reason with the numbers).
+
+    While an agent tip tune is in progress (st['tip_operator']['state'] == 'tuning') the next reference-gap
+    scan decides; on recovery the operator flag is cleared, the state saved and a 'tip_flag' record logged.
+    An operator flag 'degraded'/'ok' wins over the measurements.
+
+    Args:
+        v (dict): condition parameters: 'dF_marginal_Hz' (default -4.0), 'dF_worse_than_Hz' (default -4.5),
+            'dF_drop_Hz' (default 99), 'target_tol_Hz' (default 0.3), 'use_double_tip_flag' (bool).
+        st (dict): goal state ('tip_operator', 'goal'); may be modified and saved (see above).
+        t (dict): tip state of the newest scan st['tip'] ('name', 'mode', 'at_ref_gap', 'base_dF_last_Hz',
+            'unstable', 'dF_step_Hz', 'double_tip', 'mtime').
+
+    Returns:
+        tuple: (degraded (bool | None, None = cannot judge, e.g. a constant-height AFM scan), reason (str))."""
     op = st.get("tip_operator") or {}
     marg = float(v.get("dF_marginal_Hz", -4.0))
     nm = t.get("name") or "?"
@@ -775,7 +1205,20 @@ def _tip_degraded(v, st, t):
 
 
 def _when(cond, A, st, tip):
-    """interrupt conditions; None = cannot tell"""
+    """Evaluate one interrupt condition.
+
+    Interrupt conditions; None = cannot tell. The reason of a 'tip_degraded' evaluation is stored in _WHY.
+
+    Args:
+        cond (dict): one condition {name: value}: {'tip_degraded': params}, {'tip_changed': {'jump_Hz': Hz}}
+            or {'co_tip': bool}.
+        A (dict): result of assess (not used by the current conditions).
+        st (dict): goal state ('tip', 'tip_check_pending', 'tip_checked_t', 'co_tip').
+        tip (dict | None): tip info ('co_tip').
+
+    Returns:
+        bool | None: True if the condition holds, False if not, None for an unknown condition or when
+        tip_degraded cannot judge."""
     k, v = next(iter(cond.items()))
     t = st.get("tip") or {}
     if k == "tip_degraded":
@@ -803,13 +1246,78 @@ DIP_RULES = {"min_from_features_A": 150.0, "min_from_candidates_A": 300.0, "min_
              "first_depth_A": 5.0, "step_A": 2.0, "auto_max_A": 7.0, "max_A": 20.0}
 
 
+def _tip_dF(t):
+    """Base dF of a tip state: the flat-part value if known, else the last value.
+
+    Args:
+        t (dict): tip state ('base_dF_flat_Hz', 'base_dF_last_Hz', Hz).
+
+    Returns:
+        float | None: base dF (Hz), or None."""
+    v = t.get("base_dF_flat_Hz") if t.get("base_dF_flat_Hz") is not None else t.get("base_dF_last_Hz")
+    return None if v is None else float(v)
+
+
+def _gentle_next_depth(mine, tip_now, R):
+    """Depth of the next tip-tune dip (gentle ladder).
+
+    The operator's gentle ladder (learned from the manual tunes 12-18/12-19, Au(111)): 5 A at 0 V first; the
+    same depth again while a dip still helps (>= 0.15 Hz better at the reference gap, small steps add up);
+    without gain one step deeper, up to auto_max_A (7 A) -- repeated there; only after two no-gain dips at 7 A
+    the next step goes deeper (operator's click, auto_ok False).
+
+    Args:
+        mine (list[dict]): ledger 'tip_tune_dip' records of this tune episode, oldest first ('depth_A' (A),
+            'dF_before_Hz' (Hz)).
+        tip_now (dict): current tip state st['tip'] (base dF and 'at_ref_gap').
+        R (dict): dip rules (DIP_RULES): 'first_depth_A', 'step_A', 'auto_max_A', 'max_A' (A), optional
+            'gain_keep_Hz' (Hz, default 0.15).
+
+    Returns:
+        float: next dip depth (A, positive)."""
+    if not mine:
+        return R["first_depth_A"]
+    last = abs(float(mine[-1].get("depth_A") or R["first_depth_A"]))
+    before, after = mine[-1].get("dF_before_Hz"), (_tip_dF(tip_now) if tip_now.get("at_ref_gap") else None)
+    gain = (abs(before) - abs(after)) if before is not None and after is not None else None
+    if gain is None or gain >= R.get("gain_keep_Hz", 0.15):     # helped, or not measurable: never escalate blind
+        return min(last, R["auto_max_A"])
+    if last < R["auto_max_A"] - 0.1:
+        return min(R["auto_max_A"], last + R["step_A"])
+    at_cap = [r for r in mine[-2:] if abs(float(r.get("depth_A") or 0)) >= R["auto_max_A"] - 0.3]
+    if len(at_cap) < 2:
+        return R["auto_max_A"]
+    return min(R["max_A"], last + R["step_A"])
+
+
 def choose_dip_site(name, folder, depth_A=None):
-    """tip fine tune: dip site + depth, deterministic. Site = clean flat Au in the newest scan (feature_map clean_sites:
-    no step edge within 50 A, no hazard within 150 A) that is >= 150 A from every feature (molecules), >= 150 A from
-    the goal's candidates and >= 50 A from earlier dips (last 48 h). Depth: 5 A at 0 V, +2 A per dip of this
-    tune episode (since the tip was flagged degraded) that did not help; above 7 A the operator confirms.
+    """Choose a tip fine-tune dip site and depth.
+
+    Tip fine tune: dip site + depth, deterministic. Site = clean flat Au in the newest scan (feature_map
+    clean_sites: no step edge within 50 A, no hazard within 150 A) that is >= 150 A from every feature
+    (molecules), >= DIP_RULES min_from_candidates_A (300 A) from the goal's candidates and >= 50 A from earlier
+    dips (last 48 h). Depth: 5 A at
+    0 V, +2 A per dip of this tune episode (since the tip was flagged degraded) that did not help; above 7 A
+    the operator confirms.
     Candidates (objects of interest) get 300 A: tip-tune debris must never bury them (operator, 2026-12-08).
-    Also >= 80 A from step edges and >= 60 A inside the frame; flattest site first, then the shortest tip move."""
+    Also >= 80 A from step edges and >= 60 A inside the frame; flattest site first, then the shortest tip
+    move. The limits used are those of DIP_RULES. Only scans of the current coarse site are used (up to 3
+    scans of the newest frame, then overview frames >= 600 A); 'feature_map' runs via the recognition
+    registry. Reads files only; does not touch the instrument.
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder.
+        depth_A (float | None, optional): fixed dip depth (A). Defaults to None (gentle ladder,
+            _gentle_next_depth).
+
+    Returns:
+        dict: 'scan' (str), 'frame' (dict, feature_map frame: 'range_A', 'offset_A', 'px', 'alpha_deg'),
+        'site_xy_A' ([x, y] world A), 'site_local_A' ([x, y] frame-local A), 'depth_A' (float, A),
+        'contact_bias_V' (0.0 V), 'auto_ok' (bool, depth <= auto_max_A), 'n_dips_episode' (int), 'spacing'
+        (dict: 'dist_feature_A', 'dist_candidate_A', 'dist_dip_A', 'dist_step_A', 'roughness_A'),
+        'n_sites_ok' (int), 'dips_world' (list of [x, y] A), 'candidates_world' (list of [x, y] A), 'key'
+        (str), 'chans' (dict), 'fmap' (dict, feature_map result); or {'error': str[, 'scan': str]}."""
     R = DIP_RULES
     since = time.time() - 48 * 3600
     sc, gvps = O.session_index(folder, since_t=since)
@@ -837,7 +1345,7 @@ def choose_dip_site(name, folder, depth_A=None):
     cands = [c["xy"] for c in A["candidates"] if c.get("this_site", True)]
     tried, best = [], None
     for s in same:                     # newest first; a scan in progress covers only part of the frame
-        fm = O.feature_map(s["key"], s["chans"])
+        fm = REC.run("feature_map", s["key"], s["chans"])
         feats = [f["xy"] for f in fm.get("features") or [] if f["kind"] != "dip_mound"]
         fr = fm.get("frame") or {}
         half = [float(r) / 2 for r in fr.get("range_A") or [0, 0]]
@@ -871,7 +1379,7 @@ def choose_dip_site(name, folder, depth_A=None):
     L = ledger(name)
     t_flag = max((r["logged"] for r in L if r.get("kind") == "tip_flag" and r.get("state") == "degraded"), default="")
     mine = [r for r in L if r.get("kind") == "tip_tune_dip" and r["logged"] >= t_flag]
-    d = float(depth_A or (R["first_depth_A"] if not mine else min(R["max_A"], abs(mine[-1]["depth_A"]) + R["step_A"])))
+    d = float(depth_A or _gentle_next_depth(mine, load_state(name).get("tip") or {}, R))
     return {"scan": s["name"], "frame": fm.get("frame"), "site_xy_A": best["xy"], "site_local_A": best["local_xy"],
             "depth_A": round(d, 1), "contact_bias_V": 0.0, "auto_ok": d <= R["auto_max_A"], "n_dips_episode": len(mine),
             "spacing": {k: best[k] for k in ("dist_feature_A", "dist_candidate_A", "dist_dip_A", "dist_step_A",
@@ -881,8 +1389,18 @@ def choose_dip_site(name, folder, depth_A=None):
 
 
 def dip_site_figure(site):
-    """the newest scan with the chosen dip site (yellow star + 50 A keep-out ring), earlier dips (x), goal candidates
-    (purple, 150 A keep-out rings)"""
+    """Picture of the chosen dip site.
+
+    The newest scan with the chosen dip site (yellow star + 50 A keep-out ring), earlier dips (x), goal
+    candidates (purple, DIP_RULES min_from_candidates_A = 300 A keep-out rings). The rings are drawn with DIP_RULES min_from_dips_A and
+    min_from_candidates_A.
+
+    Args:
+        site (dict): result of choose_dip_site (without 'error'): 'key', 'chans', 'fmap', 'frame',
+            'site_xy_A', 'depth_A', 'dips_world', 'candidates_world'.
+
+    Returns:
+        matplotlib.figure.Figure: the map figure (spm_observers.plot_map) with the annotations."""
     import matplotlib.pyplot as plt
     from microscope_coordinates import ScanGeometry
     fig = O.plot_map(site["key"], site["chans"], site["fmap"],
@@ -900,25 +1418,48 @@ def dip_site_figure(site):
     for i, c in enumerate(site["candidates_world"]):
         lc = geo.world_to_local(*c)
         ax.add_patch(plt.Circle((lc.x_A, lc.y_A), DIP_RULES["min_from_candidates_A"], fill=False, ec="#c070ff", lw=1,
-                                ls=":", label="candidate (150 A keep-out)" if i == 0 else None))
+                                ls=":", label=f"candidate ({DIP_RULES['min_from_candidates_A']:.0f} A keep-out)"
+                                if i == 0 else None))
     ax.set_title(ax.get_title() + f"\ndip site ({site['site_xy_A'][0]:.0f}, {site['site_xy_A'][1]:.0f}) A world", fontsize=9)
     ax.legend(loc="upper right", fontsize=7, framealpha=0.7)
     return fig
 
 
 def record_tip_dip(name, site, result):
-    """an agent tip-tune dip was executed: ledger + tip state 'tuning' (the next reference-gap scan decides)"""
+    """Record an executed agent tip-tune dip.
+
+    An agent tip-tune dip was executed: ledger + tip state 'tuning' (the next reference-gap scan decides).
+
+    Args:
+        name (str): goal name.
+        site (dict): the dip site from choose_dip_site ('site_xy_A', 'depth_A', optional 'contact_bias_V').
+        result (Any): execution result; its str (first 300 chars) goes into the ledger.
+
+    Returns:
+        None."""
     st = load_state(name)
     op = st.get("tip_operator") or {}
     st["tip_operator"] = dict(op, state="tuning", t_dip=time.time())
     save_state(name, st)
+    tp = st.get("tip") or {}
     ledger_add(name, {"kind": "tip_tune_dip", "t": time.time(), "xy": site["site_xy_A"], "depth_A": site["depth_A"],
-                      "contact_bias_V": site.get("contact_bias_V", 0.0), "result": str(result)[:300]})
+                      "contact_bias_V": site.get("contact_bias_V", 0.0), "result": str(result)[:300],
+                      "dF_before_Hz": _tip_dF(tp) if tp.get("at_ref_gap") else None, "tip_scan": tp.get("name")})
 
 
 def record_tip_check(name, xy):
-    """a tip-check frame (clean terrace, far from candidates) was started: the tip_changed interrupt is satisfied once
-    a scan newer than this has been measured"""
+    """Record that a tip-check frame was started.
+
+    A tip-check frame (clean terrace, far from candidates) was started: the tip_changed interrupt is satisfied
+    once a scan newer than this has been measured. Sets st['tip_checked_t'] (epoch s) and
+    st['tip_check_pending'].
+
+    Args:
+        name (str): goal name.
+        xy (Sequence[float]): frame centre [x, y] (world A), for the ledger.
+
+    Returns:
+        None."""
     st = load_state(name)
     st["tip_checked_t"] = time.time()
     st["tip_check_pending"] = True
@@ -927,8 +1468,23 @@ def record_tip_check(name, xy):
 
 
 def add_operator_target(name, xy, length_A=100.0, note="", range_A=None, marker_xy=None, size_A=None):
-    """the operator points at something to look at closer (e.g. 'object 5 in the live picture'): it is zoomed next,
-    before further mapping, in the order given. Id O1, O2, ..."""
+    """Add an operator target to zoom on next.
+
+    The operator points at something to look at closer (e.g. 'object 5 in the live picture'): it is zoomed
+    next, before further mapping, in the order given. Id O1, O2, ...
+
+    Args:
+        name (str): goal name.
+        xy (Sequence[float]): target position [x, y] (world A).
+        length_A (float, optional): object size (A) used for the frame. Defaults to 100.0.
+        note (str, optional): operator note. Defaults to "".
+        range_A (float | None, optional): frame size drawn by the operator (A); used as is. Defaults to None.
+        marker_xy (Sequence[float] | None, optional): position of the operator's marker [x, y] (world A).
+            Defaults to None.
+        size_A (Sequence[float] | None, optional): drawn rectangle [width, height] (A). Defaults to None.
+
+    Returns:
+        str: the new target id ('O<n>')."""
     st = load_state(name)
     T = st.setdefault("operator_targets", [])
     tid = f"O{len(T) + 1}"
@@ -946,7 +1502,19 @@ def add_operator_target(name, xy, length_A=100.0, note="", range_A=None, marker_
 
 
 def set_operator_target_status(name, tid, status, why=""):
-    """e.g. 'afm_here': imaged as an AFM window in the current frame -> no STM zoom on it any more"""
+    """Set the status of an operator target.
+
+    E.g. 'afm_here': imaged as an AFM window in the current frame -> no STM zoom on it any more. Only
+    targets with status 'pending' are zoomed by the playbook.
+
+    Args:
+        name (str): goal name.
+        tid (str): target id ('O<n>').
+        status (str): new status (e.g. 'afm_here', 'zoomed', 'done').
+        why (str, optional): reason for the ledger. Defaults to "".
+
+    Returns:
+        bool: True if the target exists (state saved, ledger record written), else False."""
     st = load_state(name)
     for t in st.get("operator_targets") or []:
         if t["id"] == tid:
@@ -958,8 +1526,21 @@ def set_operator_target_status(name, tid, status, why=""):
 
 
 def _operator_target_frame(tg, st, params):
-    """zoom frame on an operator target: the target + margin; shifted (target kept inside with >= 15 A) so that
-    known tall objects stay outside the frame where possible"""
+    """Zoom frame on an operator target.
+
+    Zoom frame on an operator target: the target + margin; shifted (target kept inside with >= 15 A) so that
+    known tall objects stay outside the frame where possible. An operator-drawn frame (tg['range_A']) is never
+    shifted, only warned about. Only hazards of the current coarse site count.
+
+    Args:
+        tg (dict): operator target ('id', 'xy' world A, 'length_A' A, optional 'range_A' A).
+        st (dict): goal state ('hazards', 'sites').
+        params (dict | None): zoom step params ('pixel_A', 'margin_frac', 'min_range_A', ...) for
+            spm_navigation.zoom_frame.
+
+    Returns:
+        dict: spm_navigation.zoom_frame result ('range_A', 'pixel_A', 'why', ...) plus 'center' ([x, y]
+        world A) and 'warn' (list[str], tall objects still inside)."""
     import spm_navigation as N
     zf = N.zoom_frame({"id": tg["id"], "length_A": tg["length_A"]}, None, params)
     if tg.get("range_A"):                                  # the operator drew the frame (GXSM rectangle): use it as is
@@ -994,7 +1575,18 @@ def _operator_target_frame(tg, st, params):
 
 
 def request_afm(name, cid, note=""):
-    """the operator wants AFM on this candidate: the AFM steps (CO-tip interrupt, strong-evidence step) take it first"""
+    """Queue a candidate for AFM (operator request).
+
+    The operator wants AFM on this candidate: the AFM steps (CO-tip interrupt, strong-evidence step) take it
+    first. The candidate moves to the front of st['operator_afm'].
+
+    Args:
+        name (str): goal name.
+        cid (str): candidate id.
+        note (str, optional): operator note for the ledger. Defaults to "".
+
+    Returns:
+        bool: True if the candidate exists (queued), else False."""
     st = load_state(name)
     if cid not in st["candidates"]:
         return False
@@ -1006,6 +1598,15 @@ def request_afm(name, cid, note=""):
 
 
 def nearest_candidate(name, xy, max_A=40.0):
+    """Id of the candidate nearest to a position, within a radius.
+
+    Args:
+        name (str): goal name.
+        xy (Sequence[float]): position [x, y] (world A).
+        max_A (float, optional): largest accepted distance (A). Defaults to 40.0.
+
+    Returns:
+        str | None: candidate id, or None if none lies within max_A."""
     st = load_state(name)
     best = min(((math.hypot(c["xy"][0] - xy[0], c["xy"][1] - xy[1]), cid) for cid, c in st["candidates"].items()
                 if c.get("xy")), default=None)
@@ -1013,8 +1614,22 @@ def nearest_candidate(name, xy, max_A=40.0):
 
 
 def set_afm_spot(name, cid, xy, range_A=60.0, note="", avoid=()):
-    """the AFM target inside a candidate (world A) + frame size; 'avoid' = tall objects that must stay outside the
-    constant-height frame. The AFM prep plan uses it instead of the candidate centre."""
+    """Set the AFM target spot and frame size of a candidate.
+
+    The AFM target inside a candidate (world A) + frame size; 'avoid' = tall objects that must stay outside
+    the constant-height frame. The AFM prep plan uses it instead of the candidate centre.
+
+    Args:
+        name (str): goal name.
+        cid (str): candidate id.
+        xy (Sequence[float]): spot [x, y] (world A).
+        range_A (float, optional): AFM frame size (A). Defaults to 60.0.
+        note (str, optional): operator note. Defaults to "".
+        avoid (Iterable[Sequence[float]], optional): positions [x, y] (world A) of tall objects that must be
+            more than 15 A outside the frame. Defaults to ().
+
+    Returns:
+        tuple: (ok (bool), message (str)); not ok for an unknown candidate or an object inside the frame."""
     st = load_state(name)
     c = st["candidates"].get(cid)
     if c is None:
@@ -1031,8 +1646,20 @@ def set_afm_spot(name, cid, xy, range_A=60.0, note="", avoid=()):
 
 
 def set_tip_flag(name, state, note=""):
-    """operator's tip judgement: 'degraded' (fires tip_degraded interrupts), 'ok' (overrides the measured flags),
-    or 'auto' (clear: measurements decide)"""
+    """Set the operator's tip judgement.
+
+    Operator's tip judgement: 'degraded' (fires tip_degraded interrupts), 'ok' (overrides the measured
+    flags), or 'auto' (clear: measurements decide). 'tuning' is also accepted (agent dip in progress). With
+    'degraded' the target base dF for the recovery check is kept from an earlier degraded/tuning flag, else
+    taken from the newest reference-gap scan.
+
+    Args:
+        name (str): goal name.
+        state (str): 'degraded', 'ok', 'tuning' or anything else (e.g. 'auto') to clear.
+        note (str, optional): operator note. Defaults to "".
+
+    Returns:
+        str: confirmation text."""
     st = load_state(name)
     if state == "degraded":
         prev = st.get("tip_operator") or {}
@@ -1051,6 +1678,19 @@ def set_tip_flag(name, state, note=""):
 
 
 def _interrupt(pbdef, A, st, tip):
+    """First playbook interrupt whose conditions all hold.
+
+    At a new coarse site without any frame yet, tip_tune and tip_check interrupts are skipped (map first).
+    An interrupt with a 'pick' is skipped if no target is found.
+
+    Args:
+        pbdef (dict): playbook ('interrupts': list of {'id', 'title', 'when', 'do', 'pick', ...}).
+        A (dict): result of assess.
+        st (dict): goal state.
+        tip (dict | None): tip info ('co_tip').
+
+    Returns:
+        tuple: (interrupt (dict | None), candidate (dict | None))."""
     import spm_navigation as N
     site_mapped = bool(N._frames(st))            # any scan at the current coarse site yet?
     for it in pbdef.get("interrupts") or []:
@@ -1065,7 +1705,23 @@ def _interrupt(pbdef, A, st, tip):
 
 
 def _tests(step, cand, A, st, pb, tip):
-    """evaluate the step's pass tests. value None = no data yet (pending, not failed)"""
+    """Evaluate the step's pass tests.
+
+    Evaluate the step's pass tests. value None = no data yet (pending, not failed). Test names not in
+    KNOWN_TESTS (and 'operator_check') are operator checkpoints: they pass once a 'step_done' ledger record
+    for the step exists.
+
+    Args:
+        step (dict): playbook step ('id', 'pass': {test: needed value}, 'params').
+        cand (dict | None): the step's target candidate (assessed, with 'id').
+        A (dict): result of assess.
+        st (dict): goal state.
+        pb (dict): playbook progress ('zoomed').
+        tip (dict | None): tip info ('co_tip').
+
+    Returns:
+        list[dict]: one per test: 'test' (str), 'value' (measured value or None), 'need' (the plan's
+        value), 'ok' (bool | None, None = pending)."""
     out = []
     L = ledger(st["goal"])
     cs = st["candidates"].get(cand["id"]) if cand else None
@@ -1097,7 +1753,8 @@ def _tests(step, cand, A, st, pb, tip):
             ok = None if v is None else v in need
         elif k == "co_tip":
             v = bool((tip or {}).get("co_tip") or st.get("co_tip"))
-            ok = v == need if v else None
+            # CO tip present: pass if wanted. No CO tip: pending if wanted (fetch one), pass if 'co_tip: false'.
+            ok = bool(need) if v else (None if need else True)
         elif k == "map_frames_min":
             import spm_navigation as N
             v = len(N._frames(st))
@@ -1144,9 +1801,21 @@ KNOWN_TESTS = ("touching_candidates_min", "best_pixel_max_A", "spacing_spread_ma
 
 
 def new_site(name, start_scan=None, label="", start_t=None):
-    """coarse move: a new site starts now, at start_t (e.g. the logged CoarseMove time), or with the given scan
-    (number or name) -- frames, candidates, hazards of earlier sites no longer count for navigation and targeting
-    (they stay in the record)"""
+    """Start a new coarse site.
+
+    Coarse move: a new site starts now, at start_t (e.g. the logged CoarseMove time), or with the given scan
+    (number or name) -- frames, candidates, hazards of earlier sites no longer count for navigation and
+    targeting (they stay in the record). Also drops the playbook's current candidate.
+
+    Args:
+        name (str): goal name.
+        start_scan (str | int | None, optional): scan name or number (matched against processed frames).
+            Defaults to None.
+        label (str, optional): site label. Defaults to "" (the scan name, 'now' or 'the coarse move').
+        start_t (float | None, optional): start time (epoch s); wins over start_scan. Defaults to None.
+
+    Returns:
+        tuple: (ok (bool), message (str)); not ok if start_scan is not among the processed scans."""
     st = load_state(name)
     t0, what = time.time(), "now"
     if start_t:
@@ -1165,10 +1834,34 @@ def new_site(name, start_scan=None, label="", start_t=None):
 
 
 def mark_step_done(name, step_id, comment=""):
+    """Record that the operator confirmed a playbook step (ledger kind 'step_done').
+
+    Args:
+        name (str): goal name.
+        step_id (str): playbook step id.
+        comment (str, optional): operator comment. Defaults to "" ('confirmed by the operator').
+
+    Returns:
+        None."""
     ledger_add(name, {"kind": "step_done", "step": step_id, "comment": comment or "confirmed by the operator"})
 
 
 def _action(step, cand, st, A=None):
+    """Turn a playbook step (or interrupt) into an executable action.
+
+    Zoom frames come from spm_navigation.zoom_frame, survey frames from spm_navigation.next_survey_frame (an
+    exhausted area turns the survey into ask_operator); hrafm uses the candidate's AFM spot if set.
+
+    Args:
+        step (dict): step or interrupt ('id', 'do', 'title', 'params', 'question').
+        cand (dict | None): target candidate ('id', 'xy' world A, ...).
+        st (dict): goal state.
+        A (dict | None, optional): result of assess (candidates for the survey choice). Defaults to None.
+
+    Returns:
+        dict: 'action' (str), 'step' (str), 'why' (str), 'params' (dict, e.g. 'range_A' A, 'pixel_A' A/px),
+        'value', 'risk', 'cost_min' (int | None, minutes) and, where it applies, 'candidate' (str | None),
+        'target_xy_A' ([x, y] world A), 'nav' (str), 'question' (str)."""
     import spm_navigation as N
     do = step.get("do")
     p = dict(step.get("params") or {})
@@ -1202,7 +1895,24 @@ def _action(step, cand, st, A=None):
 
 
 def playbook_state(name, A=None, tip=None, advance=True):
-    """current step of the playbook with its tests; advances over passed steps, follows fail_next on failure"""
+    """Current playbook step with its tests and the action to take.
+
+    Current step of the playbook with its tests; advances over passed steps, follows fail_next on failure.
+    Order of precedence: interrupts, pending operator targets, a curiosity detour, then the plan steps. The
+    progress (st['playbook']: 'step', 'tries', 'zoomed', 'history', 'candidate', 'force_survey') is saved.
+
+    Args:
+        name (str): goal name.
+        A (dict | None, optional): result of assess. Defaults to None (computed).
+        tip (dict | None, optional): tip info ('co_tip'). Defaults to None.
+        advance (bool, optional): move on over passed/failed steps; False only evaluates the current step.
+            Defaults to True.
+
+    Returns:
+        dict | None: None without a playbook; else 'step' (dict), 'candidate' (dict | None), 'tests'
+        (list[dict], see _tests), 'status' (str: 'pending', 'passed', 'failed', 'interrupt', 'goal reached'
+        or 'failed <n>x -- ...'), 'action' (dict, see _action), 'trail' (list[str]) and, for interrupts /
+        operator targets / detours, 'resumes' (str step id), 'reason' (str), 'curiosity' (str)."""
     pbdef, _ = load_playbook(name)
     if not pbdef:
         return None
@@ -1338,6 +2048,14 @@ CURIOSITY_DEFAULTS = {"mode": "off", "max_per_day": 3, "max_min": 45}
 
 
 def curiosity_cfg(name):
+    """Current curiosity settings of a goal.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        dict: 'mode' (str, one of CURIOSITY_MODES), 'max_per_day' (int), 'max_min' (float, minutes per
+        detour), 'today' (int, detours started in the last 24 h)."""
     cur = load_state(name).get("curiosity") or {}
     cfg = {k: cur.get(k, v) for k, v in CURIOSITY_DEFAULTS.items()}
     cfg["today"] = sum(1 for v in (cur.get("visits") or {}).values() if time.time() - v.get("t", 0) < 86400)
@@ -1345,6 +2063,19 @@ def curiosity_cfg(name):
 
 
 def set_curiosity(name, mode=None, max_per_day=None, max_min=None):
+    """Change the curiosity settings (operator switch) and log them.
+
+    Args:
+        name (str): goal name.
+        mode (str | None, optional): 'off', 'look' or 'look+afm'. Defaults to None (unchanged).
+        max_per_day (int | None, optional): detours per 24 h (>= 0). Defaults to None (unchanged).
+        max_min (float | None, optional): time budget per detour (minutes, >= 5). Defaults to None (unchanged).
+
+    Returns:
+        dict: the new settings (see curiosity_cfg).
+
+    Raises:
+        ValueError: if mode is not one of CURIOSITY_MODES."""
     st = load_state(name)
     cur = st.setdefault("curiosity", {})
     if mode is not None:
@@ -1362,7 +2093,17 @@ def set_curiosity(name, mode=None, max_per_day=None, max_min=None):
 
 
 def _goal_hook(name, fn_name):
-    """optional function of the goal's scorer file (agent/goals/<goal>/scorer_<scorer>.py), or None"""
+    """Optional function of the goal's scorer file.
+
+    Optional function of the goal's scorer file (agent/goals/<goal>/scorer_<scorer>.py), or None. The file is
+    imported (executed) on every call.
+
+    Args:
+        name (str): goal name.
+        fn_name (str): function name (e.g. 'curious').
+
+    Returns:
+        Callable | None: the function, or None without a scorer file or without that function."""
     meta, _ = load_goal(name)
     p = goal_path(name, f"scorer_{meta.get('scorer')}.py")
     if not meta.get("scorer") or not os.path.exists(p):
@@ -1375,8 +2116,23 @@ def _goal_hook(name, fn_name):
 
 
 def curious_candidates(name, A=None, st=None, pbdef=None):
-    """[(interest, assessed candidate, why)], most interesting first -- structures only, this site, clear of tall
-    objects, not damaged"""
+    """Candidates worth a curiosity detour.
+
+    [(interest, assessed candidate, why)], most interesting first -- structures only, this site, clear of tall
+    objects, not damaged. Interest comes from the plan's curiosity 'statuses' (weight 1.0) and/or the goal
+    hook curious(candidate_state, goal_state, verdicts, period, assessed) -> {'interest', 'why'} | None; hook
+    errors are logged ('curiosity_error').
+
+    Args:
+        name (str): goal name.
+        A (dict | None, optional): result of assess. Defaults to None (computed).
+        st (dict | None, optional): goal state. Defaults to None (loaded).
+        pbdef (dict | None, optional): playbook ('curiosity': {'statuses', 'hazard_clear_A' (A, default
+            30)}). Defaults to None (loaded).
+
+    Returns:
+        list[tuple]: (interest (float > 0), assessed candidate (dict), why (str)), sorted by interest, then
+        distance."""
     st = st or load_state(name)
     A = A or assess(name)
     pbdef = pbdef if pbdef is not None else (load_playbook(name)[0] or {})
@@ -1421,13 +2177,41 @@ def curious_candidates(name, A=None, st=None, pbdef=None):
 
 
 def _covered_since(st, xy, t0, max_px):
-    """a frame with pixel <= max_px, newer than t0, whose centre lies within a quarter of its range of xy"""
+    """Is there a fine frame on a position newer than a time?
+
+    A frame with pixel <= max_px, newer than t0, whose centre lies within a quarter of its range of xy.
+
+    Args:
+        st (dict): goal state ('frames').
+        xy (Sequence[float]): position [x, y] (world A).
+        t0 (float): earliest frame time (epoch s, exclusive).
+        max_px (float): largest pixel size (A/px).
+
+    Returns:
+        bool: True if such a frame exists."""
     return any((f.get("pixel_A") or 9) <= max_px and (f.get("t") or 0) > t0 and
                math.hypot(f["offset_A"][0] - xy[0], f["offset_A"][1] - xy[1]) < 0.25 * float(f["range_A"][0] or 0)
                for f in (st.get("frames") or {}).values())
 
 
 def _curiosity_detour(name, pbdef, A, st, pb):
+    """Advance an open curiosity detour or start a new one.
+
+    An open detour (stage 'zoom' or 'afm') advances when its frame exists (zoom -> afm in mode 'look+afm',
+    else done; no AFM if the zoom did not confirm the pair) or ends after max_min minutes. A new detour is
+    started within the daily budget from curious_candidates. Stage changes are logged ('curiosity_detour',
+    'curiosity_done') and stored in st['curiosity']['visits'] (st is modified, not saved here).
+
+    Args:
+        name (str): goal name.
+        pbdef (dict): playbook (steps used for the detour's zoom/hrafm params).
+        A (dict): result of assess.
+        st (dict): goal state (modified in place).
+        pb (dict): playbook progress ('step', the step to resume).
+
+    Returns:
+        dict | None: a playbook result for the detour (see _curiosity_res), or None (curiosity off, budget
+        used up or nothing interesting)."""
     cur = st.get("curiosity") or {}
     cfg = {k: cur.get(k, v) for k, v in CURIOSITY_DEFAULTS.items()}
     if cfg["mode"] not in CURIOSITY_MODES[1:]:
@@ -1493,6 +2277,20 @@ def _curiosity_detour(name, pbdef, A, st, pb):
 
 
 def _curiosity_res(pbdef, a, v, st, A, pb):
+    """Playbook result for a curiosity detour step.
+
+    Args:
+        pbdef (dict): playbook ('steps'; the first zoom / hrafm step provides the params).
+        a (dict): assessed candidate ('id', 'xy' world A, ...).
+        v (dict): detour record ('stage' ('zoom' | 'afm'), 'why').
+        st (dict): goal state.
+        A (dict): result of assess.
+        pb (dict): playbook progress ('step').
+
+    Returns:
+        dict: 'step' (dict, id 'CUR_zoom' or 'CUR_hrafm'), 'candidate' (dict), 'tests' ([]), 'status'
+        ('pending'), 'action' (dict, see _action, value 'curiosity'), 'trail' (list[str]), 'resumes' (str),
+        'curiosity' (str, why)."""
     do = "zoom" if v["stage"] == "zoom" else "hrafm"
     base = next((s for s in pbdef["steps"] if s.get("do") == do), None) or \
         {"params": {"pixel_A": 0.7, "margin_frac": 0.25, "min_range_A": 120} if do == "zoom" else {"range_A": 60}}
@@ -1505,6 +2303,13 @@ def _curiosity_res(pbdef, a, v, st, A, pb):
 
 
 def playbook_md(res):
+    """Markdown summary of a playbook result (step, tests, next action).
+
+    Args:
+        res (dict | None): result of playbook_state.
+
+    Returns:
+        str: Markdown text; '_No playbook for this goal yet._' for None."""
     if not res:
         return "_No playbook for this goal yet._"
     s, c = res["step"], res["candidate"]
@@ -1530,10 +2335,25 @@ def playbook_md(res):
 
 # ================================================================================================ discussion
 def list_discussions(name):
+    """File names of the goal's discussions.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        list[str]: discussion file names ('NNN-<title>.md') in discussions/, sorted."""
     return sorted(os.path.basename(p) for p in glob.glob(goal_path(name, "discussions", "*.md")))
 
 
 def new_discussion(name, title=""):
+    """Start a new discussion file and make it the current one.
+
+    Args:
+        name (str): goal name.
+        title (str, optional): discussion title. Defaults to "" ('discussion').
+
+    Returns:
+        str: the new file name ('NNN-<safe title>.md')."""
     n = len(list_discussions(name)) + 1
     fn = f"{n:03d}-{safe_name(title) or 'discussion'}.md"
     p = goal_path(name, "discussions", fn)
@@ -1545,6 +2365,15 @@ def new_discussion(name, title=""):
 
 
 def current_discussion(name, disc=None):
+    """File name of the discussion to use.
+
+    Args:
+        name (str): goal name.
+        disc (str | None, optional): wanted discussion file name; used if it exists. Defaults to None.
+
+    Returns:
+        str: disc, else the state's current discussion, else the newest one; a new 'first plan' discussion
+        is created if there is none."""
     ds = list_discussions(name)
     if disc and disc in ds:
         return disc
@@ -1553,11 +2382,31 @@ def current_discussion(name, disc=None):
 
 
 def discussion_add(name, who, text, disc=None):
+    """Append one contribution to a discussion.
+
+    Args:
+        name (str): goal name.
+        who (str): author label (e.g. 'operator', 'local agent (...)', 'large model (...)', 'system').
+        text (str): Markdown text.
+        disc (str | None, optional): discussion file name. Defaults to None (current discussion).
+
+    Returns:
+        None."""
     with open(goal_path(name, "discussions", current_discussion(name, disc)), "a") as f:
         f.write(f"\n### {who} -- {dt.datetime.now().strftime('%Y-%m-%d %H:%M')}\n\n{text.strip()}\n")
 
 
 def discussion_text(name, max_chars=None, disc=None, all_discussions=False):
+    """Text of the current (or a given) discussion, or of all discussions.
+
+    Args:
+        name (str): goal name.
+        max_chars (int | None, optional): keep only the last max_chars characters. Defaults to None (all).
+        disc (str | None, optional): discussion file name. Defaults to None (current discussion).
+        all_discussions (bool, optional): all discussions joined, oldest first. Defaults to False.
+
+    Returns:
+        str: Markdown text ('' if the file does not exist)."""
     if all_discussions:
         t = "\n\n".join(open(goal_path(name, "discussions", d)).read() for d in list_discussions(name))
     else:
@@ -1567,7 +2416,17 @@ def discussion_text(name, max_chars=None, disc=None, all_discussions=False):
 
 
 def discussion_messages(name, disc=None):
-    """the discussion as chat messages: operator = user, everyone else = assistant (name shown)"""
+    """The discussion as chat messages.
+
+    The discussion as chat messages: operator = user, everyone else = assistant (name shown).
+
+    Args:
+        name (str): goal name.
+        disc (str | None, optional): discussion file name. Defaults to None (current discussion).
+
+    Returns:
+        list[dict]: {'role': 'user' | 'assistant', 'content': str}; assistant contents start with
+        '**<who>** (HH:MM)'."""
     import re
     t = discussion_text(name, disc=disc)
     out = []
@@ -1579,11 +2438,28 @@ def discussion_messages(name, disc=None):
 
 
 def _chat_images(name, n=3):
-    """newest operator images (max n) for the multimodal local model"""
+    """Newest operator reference images of the goal.
+
+    Newest operator images (max n) for the multimodal local model.
+
+    Args:
+        name (str): goal name.
+        n (int, optional): maximum number of images. Defaults to 3.
+
+    Returns:
+        list[str]: absolute image paths from refs/index.json, oldest first."""
     return [p for p in (goal_path(name, r["file"]) for r in refs(name) if r["kind"] == "image")][-n:]
 
 
 def _with_images(msg, paths):
+    """Attach images (base64) to a chat message and name them in its text.
+
+    Args:
+        msg (dict): chat message {'role', 'content'}; modified in place.
+        paths (list[str]): image file paths (may be empty).
+
+    Returns:
+        dict: msg, with 'images' (list[str], base64) and a note appended to 'content' if paths is not empty."""
     if paths:
         msg["images"] = [base64.b64encode(open(p, "rb").read()).decode() for p in paths]
         msg["content"] += ("\n\nAttached images, in order: " + ", ".join(os.path.basename(p) for p in paths)
@@ -1601,6 +2477,13 @@ TEXT_EXT = (".txt", ".md", ".csv", ".json", ".dat")
 
 
 def _formula(elems):
+    """Hill-order sum formula of a list of element symbols.
+
+    Args:
+        elems (Iterable[str]): element symbols, one per atom.
+
+    Returns:
+        str: formula, C and H first, then the rest alphabetically (e.g. 'C24H12N2')."""
     from collections import Counter
     c = Counter(elems)
     order = ["C", "H"] + sorted(k for k in c if k not in ("C", "H"))
@@ -1608,7 +2491,17 @@ def _formula(elems):
 
 
 def _struct_summary(p):
-    """atoms, formula and extent of a structure file (no chemistry toolkit needed)"""
+    """Short summary of a structure file.
+
+    Atoms, formula and extent of a structure file (no chemistry toolkit needed). Parses .xyz, .mol/.sdf,
+    .pdb and .mol2; also counts simple carbon cycles (bond < 1.7 A, sizes 3..8) for up to 3000 C atoms.
+
+    Args:
+        p (str): file path.
+
+    Returns:
+        str: e.g. '42 atoms, C30H12, extent 18.1 x 9.4 x 0.0 A (planar); simple C cycles: 7x 6-membered',
+        or a note ('could not parse (...)', 'no atoms found', '<ext> file (stored; no parser ...)')."""
     import numpy as np
     ext = os.path.splitext(p)[1].lower()
     el, xyz = [], []
@@ -1656,6 +2549,16 @@ def _struct_summary(p):
         rings = set()
 
         def walk(path):
+            """Depth-first search for simple carbon cycles starting at path[0].
+
+            Closed cycles (length >= 3) are added to the enclosing 'rings' set as frozensets of atom indices; only
+            atoms with an index larger than the start atom are visited (each cycle once per start).
+
+            Args:
+                path (list[int]): carbon atom indices of the current path (start atom first).
+
+            Returns:
+                None."""
             if len(path) > 8:
                 return
             for n in nb[path[-1]]:
@@ -1674,6 +2577,14 @@ def _struct_summary(p):
 
 
 def ref_summary(p):
+    """Short summary of a reference file by type.
+
+    Args:
+        p (str): file path.
+
+    Returns:
+        str: 'image W x H px' for images, the structure summary for structure files, the first ~1200 chars
+        of text for PDFs (pdftotext, first 3 pages) and text files, else '<ext> file (stored)'."""
     ext = os.path.splitext(p)[1].lower()
     if ext in IMG_EXT:
         try:
@@ -1697,11 +2608,28 @@ def ref_summary(p):
 
 
 def refs(name):
+    """Index of the goal's reference material.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        list[dict]: refs/index.json entries: 'file' (path relative to the goal folder), 'name', 'note',
+        'summary', 'added' (ISO time), 'kind' ('image' | 'structure' | 'pdf' | 'text/other'); [] if none."""
     p = goal_path(name, "refs", "index.json")
     return json.load(open(p)) if os.path.exists(p) else []
 
 
 def add_ref(name, src, note=""):
+    """Copy a reference file into the goal's refs/ folder, index it and note it in the discussion.
+
+    Args:
+        name (str): goal name.
+        src (str): source file path.
+        note (str, optional): operator note. Defaults to "".
+
+    Returns:
+        dict: the new index entry (see refs)."""
     import shutil
     d = goal_path(name, "refs")
     os.makedirs(d, exist_ok=True)
@@ -1774,7 +2702,13 @@ KNOWLEDGE_DIR = os.path.join(HERE, "agent", "knowledge")
 
 
 def _key_points(body):
-    """the '## Key points' section of a knowledge file (whole body if there is none)"""
+    """The '## Key points' section of a knowledge file (whole body if there is none).
+
+    Args:
+        body (str): Markdown text of a knowledge file (without front matter).
+
+    Returns:
+        str: the section text (up to the next '## ' heading), stripped."""
     if "## Key points" not in body:
         return body.strip()
     part = body.split("## Key points", 1)[1]
@@ -1782,8 +2716,17 @@ def _key_points(body):
 
 
 def co_pick_params(name):
-    """CO pick settings for this goal: the ```co_pick block of procedures/co_tip.md -- the general one, overridden by
-    the one in the goal's '## Substrate:' section. Returns (params, source text)."""
+    """CO pick settings for a goal.
+
+    CO pick settings for this goal: the ```co_pick block of procedures/co_tip.md -- the general one,
+    overridden by the one in the goal's '## Substrate:' section. Returns (params, source text).
+
+    Args:
+        name (str | None): goal name (its 'substrate' selects the section); None/'' = general settings only.
+
+    Returns:
+        tuple: (params (dict, spm_scan_policy.CO_PICK_DEFAULTS updated by the parsed blocks), source (str,
+        e.g. 'code defaults + co_tip.md (general) + co_tip.md (Au(111))'))."""
     import spm_scan_policy as SP
     p = os.path.join(KNOWLEDGE_DIR, "procedures", "co_tip.md")
     body = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
@@ -1804,7 +2747,15 @@ def co_pick_params(name):
 
 
 def co_pick_rules(name):
-    """escalation rules: the ```co_pick_if_no_pickup block of the goal's substrate section, else the general one"""
+    """CO pick escalation rules for a goal.
+
+    Escalation rules: the ```co_pick_if_no_pickup block of the goal's substrate section, else the general one.
+
+    Args:
+        name (str | None): goal name (its 'substrate' selects the section).
+
+    Returns:
+        tuple: (rules (list, spm_scan_policy.parse_co_rules), bad (list, unparsable rule lines), source (str))."""
     import spm_scan_policy as SP
     p = os.path.join(KNOWLEDGE_DIR, "procedures", "co_tip.md")
     body = open(p, encoding="utf-8").read() if os.path.exists(p) else ""
@@ -1819,7 +2770,17 @@ def co_pick_rules(name):
 
 
 def co_pick_count(name, reset=False):
-    """CO pick scans since the last 'CO tip on' / reset"""
+    """CO pick scan counter of the goal.
+
+    CO pick scans since the last 'CO tip on' / reset.
+
+    Args:
+        name (str): goal name.
+        reset (bool, optional): clear the CO-hunt record (n 0, t0 now) and save. Defaults to False.
+
+    Returns:
+        dict: st['co_pick']: 'n' (int, scans), 't0' (epoch s), optional 't_last', 'fired', 'gap', 'area',
+        'visited'. Without reset a new record is not saved."""
     st = load_state(name)
     cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
     if reset:
@@ -1830,7 +2791,18 @@ def co_pick_count(name, reset=False):
 
 
 def co_pick_mark(name, key, gap=None):
-    """a rule fired (key 'i@n'); gap = persistent override {'bias_mV':..} / {'current_pA':..}"""
+    """Record that a CO-pick escalation rule fired.
+
+    A rule fired (key 'i@n'); gap = persistent override {'bias_mV':..} / {'current_pA':..}.
+
+    Args:
+        name (str): goal name.
+        key (str): rule key 'i@n' (rule index @ scan count), appended to st['co_pick']['fired'].
+        gap (dict | None, optional): gap override, e.g. {'bias_mV': mV} or {'current_pA': pA}, merged into
+            st['co_pick']['gap']. Defaults to None.
+
+    Returns:
+        None."""
     st = load_state(name)
     cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
     cp.setdefault("fired", []).append(key)
@@ -1840,6 +2812,13 @@ def co_pick_mark(name, key, gap=None):
 
 
 def co_pick_scan_started(name):
+    """Count one started CO pick scan.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        int: CO pick scans in this hunt, including this one."""
     st = load_state(name)
     cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
     cp["n"] = int(cp.get("n") or 0) + 1
@@ -1848,16 +2827,143 @@ def co_pick_scan_started(name):
     return cp["n"]
 
 
+CO_AREA_TILES = ((1, 0), (0, -1), (-1, 0), (0, 1), (1, -1), (-1, -1), (-1, 1), (1, 1))
+
+
+def co_pick_area(name, folder, range_A, repeats):
+    """Where the next CO pickup scan goes.
+
+    Where the next CO pickup scan goes (operator's workflow, 2026-12-19): scan the SAME area several times
+    (`repeats`) -- a CO pickup is a chance event per pass -- then move to an adjacent NEW tile of the same
+    size to cover new ground (more less-coordinated CO). Tiles keep >= DIP_RULES min_from_candidates_A from
+    the candidates and never overlap a tile already used in this CO hunt. The first area is clean ground from
+    the newest scan.
+    Returns {xy, pass, of, new_area, why, lookahead[]} or {error}.
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder (for choose_dip_site when no adjacent tile fits).
+        range_A (float): scan frame size (A); a different size than the current area's starts a new area.
+        repeats (int): passes per area (>= 1).
+
+    Returns:
+        dict: 'xy' ([x, y] world A, frame centre), 'pass' (int), 'of' (int, repeats), 'new_area' (bool),
+        'area_no' (int), 'why' (str), 'lookahead' (list[str]); or {'error': str}. A new area is saved in
+        st['co_pick'] ('area', 'visited')."""
+    st = load_state(name)
+    cp = st.setdefault("co_pick", {"n": 0, "t0": time.time()})
+    A = cp.get("area")
+    repeats = max(1, int(repeats))
+    if A and int(A.get("n") or 0) < repeats and abs(float(A.get("range_A") or 0) - range_A) < 1:
+        k = int(A.get("n") or 0) + 1
+        return {"xy": A["xy"], "pass": k, "of": repeats, "new_area": False, "area_no": len(cp.get("visited") or []),
+                "why": f"same area again (pass {k}/{repeats}): a pickup is a chance per pass",
+                "lookahead": _co_lookahead(cp, repeats, k)}
+    visited = cp.get("visited") or []
+    xy, why = None, ""
+    if A:
+        try:
+            cands = [c["xy"] for c in assess(name)["candidates"] if c.get("this_site", True)]
+        except Exception:
+            cands = []
+        cx, cy = A["xy"]
+        dmin_c = DIP_RULES["min_from_candidates_A"]
+        for dx, dy in CO_AREA_TILES:
+            p = [cx + dx * range_A, cy + dy * range_A]
+            if any(math.hypot(p[0] - v[0], p[1] - v[1]) < 0.8 * range_A for v in visited):
+                continue
+            if any(math.hypot(p[0] - c[0], p[1] - c[1]) < dmin_c for c in cands):
+                continue
+            xy, why = [round(p[0], 1), round(p[1], 1)], (f"new ground: the adjacent {range_A:.0f} A tile "
+                                                         f"({dx:+d},{dy:+d}) of the last area")
+            break
+    if xy is None:
+        site = choose_dip_site(name, folder, depth_A=1.0)          # clean ground, >= 300 A from the candidates
+        if site.get("error"):
+            return {"error": site["error"]}
+        xy, why = site["site_xy_A"], f"clean ground in {site['scan']} " \
+                                     f"({site['spacing']['dist_candidate_A']:.0f} A from the nearest candidate)"
+    cp["area"] = {"xy": xy, "n": 0, "range_A": range_A, "t0": time.time()}
+    cp["visited"] = visited + [xy]
+    save_state(name, st)
+    return {"xy": xy, "pass": 1, "of": repeats, "new_area": True, "area_no": len(cp["visited"]), "why": why,
+            "lookahead": _co_lookahead(cp, repeats, 1)}
+
+
+def _co_lookahead(cp, repeats, k):
+    """The next few CO-hunt moves as plain text.
+
+    The next few CO-hunt moves as plain text (shown with the plan; the rules may still change them).
+
+    Args:
+        cp (dict): CO-hunt record st['co_pick'] (not used).
+        repeats (int): passes per area.
+        k (int): current pass number.
+
+    Returns:
+        list[str]: up to 4 lines."""
+    out = [f"pass {j}/{repeats} on this area" for j in range(k + 1, repeats + 1)]
+    out.append("then: a new adjacent tile (or a tip touch-up first if a rule is due)")
+    return out[:4]
+
+
+def co_pick_area_pass(name):
+    """Count one pass on the current CO pickup area.
+
+    A CO pickup scan on the current area started.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        None."""
+    st = load_state(name)
+    A = (st.get("co_pick") or {}).get("area")
+    if A is not None:
+        A["n"] = int(A.get("n") or 0) + 1
+        save_state(name, st)
+
+
+def co_pick_new_area(name):
+    """Force a new CO pickup area for the next scan.
+
+    Force a new area for the next pickup scan (after a tip action the frame moved anyway, or by steering):
+    the current area's pass count is set beyond any repeats.
+
+    Args:
+        name (str): goal name.
+
+    Returns:
+        None."""
+    st = load_state(name)
+    A = (st.get("co_pick") or {}).get("area")
+    if A is not None:
+        A["n"] = 10 ** 6
+        save_state(name, st)
+
+
 AFM_TEST_RULES = {"max_height_spread": 0.15, "min_from_candidates_A": 150.0, "min_from_dips_A": 60.0,
                   "min_from_step_A": 40.0, "min_gap_A": 30.0, "length_A": (15.0, 150.0), "hazard_margin_A": 50.0}
 
 
 def choose_afm_test_molecule(name, folder):
-    """CO check by AFM (operator, 2026-12-11): a short constant-height test over a good-looking molecule on clean, flat,
-    homogeneous ground decides whether the tip is CO when the STM halo is only marginal. Pick from the newest scans
-    of this coarse site: chain / molecule cluster, fully imaged, evenly high (no bright specks = not spotty), isolated,
-    on terrace (not at a step), away from hazards, dip sites and >= 150 A from the goal's candidates (a test must not
-    risk an object of interest). Best gnr_candidates score first. Returns the feature + 'scan', or {'error': ...}."""
+    """Pick a molecule for a constant-height AFM CO check.
+
+    CO check by AFM (operator, 2026-12-11): a short constant-height test over a good-looking molecule on
+    clean, flat, homogeneous ground decides whether the tip is CO when the STM halo is only marginal. Pick
+    from the newest scans of this coarse site: chain / molecule cluster, fully imaged, evenly high (no bright
+    specks = not spotty), isolated, on terrace (not at a step), away from hazards, dip sites and >= 150 A
+    from the goal's candidates (a test must not risk an object of interest). Best gnr_candidates score first.
+    Returns the feature + 'scan', or {'error': ...}. Limits: AFM_TEST_RULES; up to the 4 newest scans are
+    searched ('feature_map' via the recognition registry). Reads files only.
+
+    Args:
+        name (str): goal name.
+        folder (str): session data folder.
+
+    Returns:
+        dict: the spm_agent.gnr_candidates feature ('xy' world A, 'length_A', 'height_spread', 'gap_A',
+        'near_step_A', ...) plus 'scan' (str); or {'error': str}."""
     import spm_agent as AG
     import spm_navigation as N
     R = AFM_TEST_RULES
@@ -1871,7 +2977,7 @@ def choose_afm_test_molecule(name, folder):
     why = {}
     for s in list(reversed(sc))[:4]:                    # newest first
         try:
-            fm = O.feature_map(s["key"], s["chans"], dip_xy=dips)
+            fm = REC.run("feature_map", s["key"], s["chans"], dip_xy=dips)
         except Exception as e:                          # e.g. a file still being written
             why["unreadable " + s["name"][-12:]] = str(e)[:60]
             continue
@@ -1900,11 +3006,25 @@ def choose_afm_test_molecule(name, folder):
 
 
 def _substrate_key(s):
+    """Normalised substrate name for matching ('Au(111)' -> 'au111').
+
+    Args:
+        s (str | None): substrate name.
+
+    Returns:
+        str: lower-case alphanumeric characters only."""
     return "".join(ch for ch in str(s or "").lower() if ch.isalnum())          # 'Au(111)' -> 'au111'
 
 
 def _substrate_section(body, substrate):
-    """the '## Substrate: <name>' section matching the goal's substrate (empty if none)"""
+    """The '## Substrate: <name>' section matching the goal's substrate (empty if none).
+
+    Args:
+        body (str): Markdown text of a knowledge/procedure file.
+        substrate (str | None): the goal's substrate (e.g. 'Au(111)').
+
+    Returns:
+        str: the section from its '## ' heading on (up to the next '## '), or ''."""
     want = _substrate_key(substrate)
     for part in body.split("\n## ")[1:]:
         head = part.split("\n", 1)[0]
@@ -1914,9 +3034,23 @@ def _substrate_section(body, substrate):
 
 
 def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True, substrate=None):
-    """shared know-how for every model: instructions.md + memory.md (always, in full) + agent/knowledge/*.md.
-    mode 'compact' (small local context): only the Key points of files marked compact: true, titles of the rest.
-    mode 'full' (large model, briefing): every file in full. samples: knowledge/samples/<name> listed by the goal."""
+    """Shared background knowledge as one text.
+
+    Shared know-how for every model: instructions.md + memory.md (always, in full) + agent/knowledge/*.md.
+    mode 'compact' (small local context): only the Key points of files marked compact: true, titles of the
+    rest. mode 'full' (large model, briefing): every file in full. samples: knowledge/samples/<name> listed by
+    the goal. In compact mode the substrate section of a compact file is added too.
+
+    Args:
+        mode (str, optional): 'compact' or 'full'. Defaults to "compact".
+        samples (Iterable[str] | None, optional): sample file names (with or without 'samples/' / '.md').
+            Defaults to None.
+        max_chars (int | None, optional): cut the text to this length. Defaults to None.
+        rules (bool, optional): include instructions.md and memory.md. Defaults to True.
+        substrate (str | None, optional): goal substrate (e.g. 'Au(111)'). Defaults to None.
+
+    Returns:
+        str: Markdown text."""
     agent = os.path.join(HERE, "agent")
     L = []
     for f, title in (("instructions.md", "Operator rules (instructions.md, binding)"),
@@ -1953,7 +3087,17 @@ def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True, sub
 
 
 def knowledge_propose(text, source):
-    """collect 'KNOWLEDGE: ...' lines of a model answer into knowledge/proposed.md for the operator to review"""
+    """Collect proposed knowledge lines of a model answer.
+
+    Collect 'KNOWLEDGE: ...' lines of a model answer into knowledge/proposed.md for the operator to review
+    (lines with more than 10 characters after the marker).
+
+    Args:
+        text (str | None): model answer.
+        source (str): who proposed it (label written with each line).
+
+    Returns:
+        int: number of lines appended."""
     lines = [ln.split("KNOWLEDGE:", 1)[1].strip() for ln in (text or "").splitlines() if "KNOWLEDGE:" in ln]
     lines = [x for x in lines if len(x) > 10]
     if lines:
@@ -1964,8 +3108,21 @@ def knowledge_propose(text, source):
 
 
 def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"):
-    """everything a model needs about a goal, as text. knowledge='compact' = the local model (small context):
-    goal, plan, candidates and notebook are cut shorter so the discussion keeps room."""
+    """Everything a model needs about a goal, as text.
+
+    Everything a model needs about a goal, as text. knowledge='compact' = the local model (small context):
+    goal, plan, candidates and notebook are cut shorter so the discussion keeps room.
+
+    Args:
+        name (str): goal name.
+        max_disc (int, optional): last characters of the discussion(s) included. Defaults to 12000.
+        all_discussions (bool, optional): all discussions instead of the current one. Defaults to True.
+        knowledge (str | None, optional): 'compact', 'full', or falsy for no background knowledge.
+            Defaults to "compact".
+
+    Returns:
+        str: Markdown text (knowledge, goal, plan, current step, executor, measurements, candidates,
+        references, notebook, discussions)."""
     small = knowledge == "compact"
     _, body = load_goal(name)
     goal_txt = open(goal_path(name, "goal.md")).read()
@@ -2001,11 +3158,37 @@ LOCAL_CHARS_PER_TOKEN = 3.0      # conservative for gemma3 on this mixed Markdow
 
 
 def local_prompt_budget(num_ctx, reserve_tokens=2500):
-    """max prompt characters that fit the local model's context, leaving room for template, images and answer"""
+    """Prompt size that fits the local model.
+
+    Max prompt characters that fit the local model's context, leaving room for template, images and answer.
+
+    Args:
+        num_ctx (int): context window (tokens).
+        reserve_tokens (int, optional): tokens kept free. Defaults to 2500.
+
+    Returns:
+        int: characters (LOCAL_CHARS_PER_TOKEN per token)."""
     return int((num_ctx - reserve_tokens) * LOCAL_CHARS_PER_TOKEN)
 
 
 def _local_llm(prompt, images=(), gpu=True, fmt=None, timeout=900, num_ctx=16384):
+    """One chat call to the local Ollama model (non-streaming).
+
+    Model and host from local_microscope_copilot_config.json ('agent_model', 'ollama_host').
+
+    Args:
+        prompt (str): the user message.
+        images (Iterable[str], optional): image paths attached base64-encoded. Defaults to ().
+        gpu (bool, optional): False = CPU only (num_gpu 0). Defaults to True.
+        fmt (str | dict | None, optional): Ollama 'format' (e.g. 'json'). Defaults to None (free text).
+        timeout (float, optional): HTTP timeout (s). Defaults to 900.
+        num_ctx (int, optional): context window (tokens). Defaults to 16384.
+
+    Returns:
+        tuple: (answer (str), info (str, '<model>, <n> s')).
+
+    Raises:
+        RuntimeError: on an HTTP error from Ollama (message with the status code and detail)."""
     import urllib.request
     import urllib.error
     cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
@@ -2034,8 +3217,14 @@ def _local_llm(prompt, images=(), gpu=True, fmt=None, timeout=900, num_ctx=16384
 
 
 def large_model_config():
-    """online large model (Anthropic API or a compatible endpoint). Off unless configured AND the key is in the
-    environment (never in a file). Sending goal data there publishes it outside the lab -- the operator decides."""
+    """Configuration and key of the online large model.
+
+    Online large model (Anthropic API or a compatible endpoint). Off unless configured AND the key is in the
+    environment (never in a file). Sending goal data there publishes it outside the lab -- the operator
+    decides.
+
+    Returns:
+        tuple: (config (dict | None, config 'large_model' section; None if off), key (str | None))."""
     lm, key, _ = large_model_status()
     return lm, key
 
@@ -2044,9 +3233,15 @@ SECRETS_FILE = os.path.expanduser("~/.config/microscope-copilot/secrets.env")
 
 
 def large_model_status():
-    """(config or None, key, reason). The key comes from the environment variable named in the config, or from the
-    private file ~/.config/microscope-copilot/secrets.env (KEY=value lines; only used if it is readable by the owner
-    alone, chmod 600). Never from the repository."""
+    """Large-model configuration, key and readiness.
+
+    (config or None, key, reason). The key comes from the environment variable named in the config, or from
+    the private file ~/.config/microscope-copilot/secrets.env (KEY=value lines; only used if it is readable by
+    the owner alone, chmod 600). Never from the repository. With backend 'claude-code' no key is needed (the
+    Claude Code CLI must be found).
+
+    Returns:
+        tuple: (config (dict | None), key (str | None), reason (str, 'ok' or why it is off))."""
     cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
     lm = cfg.get("large_model") or {}
     if lm.get("backend") == "claude-code":
@@ -2072,8 +3267,16 @@ def large_model_status():
 
 
 def claude_cli(lm=None):
-    """the Claude Code binary: large_model.claude_cli, 'claude' on PATH, or the newest one bundled with the VS Code
-    extension. It runs under the operator's own Claude Code login (claude.ai account) -- no API key."""
+    """Path of the Claude Code binary.
+
+    The Claude Code binary: large_model.claude_cli, 'claude' on PATH, or the newest one bundled with the VS
+    Code extension. It runs under the operator's own Claude Code login (claude.ai account) -- no API key.
+
+    Args:
+        lm (dict | None, optional): large_model config ('claude_cli'). Defaults to None.
+
+    Returns:
+        str | None: executable path, or None if not found."""
     import shutil
     p = os.path.expanduser((lm or {}).get("claude_cli") or "")
     if p and os.access(p, os.X_OK):
@@ -2086,8 +3289,22 @@ def claude_cli(lm=None):
 
 
 def _claude_code_llm(lm, prompt, images=(), timeout=900):
-    """one headless Claude Code turn (claude -p): read-only (Read tool only, for the attached images), no session
-    saved, working directory = the folder of the first image or the agent folder"""
+    """One headless Claude Code turn.
+
+    One headless Claude Code turn (claude -p): read-only (Read tool only, for the attached images), no session
+    saved, working directory = the folder of the first image or the agent folder.
+
+    Args:
+        lm (dict): large_model config ('claude_cli', 'model_cli', default 'opus').
+        prompt (str): the prompt (image paths are appended).
+        images (Iterable[str], optional): image paths the model may read. Defaults to ().
+        timeout (float, optional): subprocess timeout (s). Defaults to 900.
+
+    Returns:
+        tuple: (answer (str), info (str, 'Claude Code <model>, <n> s')).
+
+    Raises:
+        RuntimeError: if the output is not JSON or the result is an error."""
     import subprocess
     imgs = [os.path.abspath(p) for p in images if p and os.path.exists(p)]
     if imgs:
@@ -2111,7 +3328,12 @@ def _claude_code_llm(lm, prompt, images=(), timeout=900):
 
 
 def test_large_model():
-    """connection test with a fixed one-line prompt -- sends no goal or lab data"""
+    """Connection test of the large model.
+
+    Connection test with a fixed one-line prompt -- sends no goal or lab data.
+
+    Returns:
+        tuple: (ok (bool), message (str))."""
     lm, key, why = large_model_status()
     if not lm:
         return False, why
@@ -2123,6 +3345,19 @@ def test_large_model():
 
 
 def _large_llm(prompt, images=(), max_tokens=4000):
+    """One call to the large model (Anthropic Messages API or Claude Code CLI).
+
+    Args:
+        prompt (str): the prompt.
+        images (Iterable[str], optional): image paths, sent base64-encoded (or named for Claude Code).
+            Defaults to ().
+        max_tokens (int, optional): answer length limit (API only). Defaults to 4000.
+
+    Returns:
+        tuple: (answer (str), info (str, '<model>, <n> s')).
+
+    Raises:
+        RuntimeError: if no large model is configured (or from the Claude Code call)."""
     import urllib.request
     lm, key = large_model_config()
     if not lm:
@@ -2160,10 +3395,32 @@ CHAT_ROLE = ("You are the SPM agent's planning partner in a discussion with the 
 
 
 def chat(name, message, who="local", gpu=True, disc=None):
-    """one discussion turn: the operator's message, then the answer of the local or the large model"""
+    """One discussion turn.
+
+    One discussion turn: the operator's message, then the answer of the local or the large model. Both go
+    into the discussion; KNOWLEDGE lines of the answer are collected for review. For the local model the
+    discussion part is shortened to fit the context; an HTTP 400 is retried once with a short prompt and no
+    images. Model errors become the answer text.
+
+    Args:
+        name (str): goal name.
+        message (str): operator message (empty = only ask for an answer).
+        who (str, optional): 'local' or 'large'. Defaults to "local".
+        gpu (bool, optional): local model on the GPU. Defaults to True.
+        disc (str | None, optional): discussion file name. Defaults to None (current discussion).
+
+    Returns:
+        str: the model's answer (or an error note)."""
     if (message or "").strip():
         discussion_add(name, "operator", message, disc)
     def _prompt(max_disc):
+        """Build the chat prompt with a given discussion length.
+
+        Args:
+            max_disc (int): last characters of the current discussion included.
+
+        Returns:
+            str: CHAT_ROLE + goal context + the answer instruction."""
         return "\n".join([CHAT_ROLE, "", goal_context(name, max_disc=max_disc, all_discussions=False,
                                                        knowledge="full" if who == "large" else "compact"), "",
                            "Answer the operator's last message (Markdown, at most ~250 words for the local model)."])
@@ -2198,8 +3455,19 @@ def chat(name, message, who="local", gpu=True, disc=None):
 
 
 def draft_plan(name, who="local", gpu=True):
-    """a complete plan.md drafted from goal + all discussions + references + measurements. NOT saved: it goes into
-    the plan box for the operator to edit and save."""
+    """Draft a complete plan.md with the local or the large model.
+
+    A complete plan.md drafted from goal + all discussions + references + measurements. NOT saved: it goes
+    into the plan box for the operator to edit and save. The draft is checked (check_plan_text) and a note
+    is written to the discussion.
+
+    Args:
+        name (str): goal name.
+        who (str, optional): 'local' or 'large'. Defaults to "local".
+        gpu (bool, optional): local model on the GPU. Defaults to True.
+
+    Returns:
+        tuple: (plan text (str | None, None if the model failed), message (str, check result or error))."""
     cur = open(goal_path(name, "plan.md")).read() if os.path.exists(goal_path(name, "plan.md")) else ""
     prompt = "\n".join([
         "You write the plan (plan.md) for an SPM agent working toward the operator's goal. The local agent follows",
@@ -2230,7 +3498,15 @@ WHENS = ("co_tip", "tip_degraded", "tip_changed")
 
 
 def split_front_matter(txt):
-    """(yaml_text, rest) of a '---' block at the top; the closing '---' may also end the file"""
+    """Split a '---' YAML block off the top of a text.
+
+    (yaml_text, rest) of a '---' block at the top; the closing '---' may also end the file.
+
+    Args:
+        txt (str): file text.
+
+    Returns:
+        tuple: (yaml_text (str | None), rest (str)); (None, txt) without a front matter block."""
     if not txt.startswith("---\n"):
         return None, txt
     if "\n---\n" in txt[4:]:
@@ -2242,8 +3518,17 @@ def split_front_matter(txt):
 
 
 def check_plan_text(txt, name=None):
-    """can the code run this plan? Unknown test names become operator checkpoints (reported, allowed).
-    Errors: no YAML, unknown actions/picks/conditions, observer/scorer that does not exist, bad step links."""
+    """Check whether the code can run a plan.
+
+    Can the code run this plan? Unknown test names become operator checkpoints (reported, allowed).
+    Errors: no YAML, unknown actions/picks/conditions, observer/scorer that does not exist, bad step links.
+
+    Args:
+        txt (str | None): plan.md text.
+        name (str | None, optional): goal name (to accept a goal-local scorer_<name>.py). Defaults to None.
+
+    Returns:
+        tuple: (ok (bool), message (str: summary with operator checkpoints, or up to 8 errors))."""
     ytxt, _ = split_front_matter(txt or "")
     if ytxt is None:
         return False, "no YAML front matter ('---' block at the top) -- the code cannot run it"
@@ -2281,6 +3566,14 @@ def check_plan_text(txt, name=None):
 
 
 def save_plan(name, txt):
+    """Check and save plan.md (the old one goes to history/), restart the playbook from the top.
+
+    Args:
+        name (str): goal name.
+        txt (str): plan.md text.
+
+    Returns:
+        tuple: (ok (bool), message (str, from check_plan_text)); nothing is saved if not ok."""
     ok, msg = check_plan_text(txt, name)
     if not ok:
         return False, msg
@@ -2297,7 +3590,17 @@ def save_plan(name, txt):
 
 
 def briefing(name, folder=None):
-    """one file with everything a large model needs (for Claude Code / Opus when no online model is configured)"""
+    """Write a briefing file for a large model.
+
+    One file with everything a large model needs (for Claude Code / Opus when no online model is
+    configured). With a folder, pictures of the top 3 candidates are written too (candidate_<id>.png).
+
+    Args:
+        name (str): goal name.
+        folder (str | None, optional): session data folder for the candidate pictures. Defaults to None.
+
+    Returns:
+        str: path of agent/goals/<name>/briefing.md."""
     figs = []
     if folder:
         A = assess(name)

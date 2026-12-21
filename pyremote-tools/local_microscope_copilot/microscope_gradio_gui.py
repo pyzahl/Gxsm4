@@ -104,6 +104,18 @@ EMERGENCY_STOP_CSS = """
 
 
 def deep_merge_dict(base, override):
+    """Recursively merge two dicts; values from ``override`` win.
+
+    Nested dicts present in both inputs are merged recursively; any other value from ``override`` replaces the
+    value in ``base``. Neither input is modified.
+
+    Args:
+        base (dict | None): base mapping (e.g. defaults). None is treated as {}.
+        override (dict | None): mapping whose values take precedence. None is treated as {}.
+
+    Returns:
+        dict: new merged dict.
+    """
     result = dict(base or {})
     for key, value in dict(override or {}).items():
         if (
@@ -117,11 +129,31 @@ def deep_merge_dict(base, override):
 
 
 def load_json_file(path):
+    """Load and return a JSON file.
+
+    Args:
+        path (str | Path): JSON file path.
+
+    Returns:
+        Any: decoded JSON content (normally a dict).
+
+    Raises:
+        OSError: if the file cannot be opened.
+        json.JSONDecodeError: if the file is not valid JSON.
+    """
     with open(path, "r") as file:
         return json.load(file)
 
 
 def load_optional_json_file(path):
+    """Load a JSON file if it exists, otherwise return an empty dict.
+
+    Args:
+        path (str | Path): JSON file path.
+
+    Returns:
+        Any: decoded JSON content, or {} if the file does not exist.
+    """
     path = Path(path)
     if not path.exists():
         return {}
@@ -129,6 +161,20 @@ def load_optional_json_file(path):
 
 
 def load_config(path, controller_config_path=None, gui_config_path=None):
+    """Build the GUI configuration by layering controller, GUI and main config files.
+
+    Merge order (later wins): controller config, GUI config, then the mandatory main config at ``path``.
+
+    Args:
+        path (str | Path): main (required) JSON config file.
+        controller_config_path (str | Path | None, optional): controller config JSON. Defaults to None
+            (DEFAULT_CONTROLLER_CONFIG, microscope_controller_config.json).
+        gui_config_path (str | Path | None, optional): GUI config JSON. Defaults to None
+            (DEFAULT_GUI_CONFIG, microscope_gui_config.json).
+
+    Returns:
+        dict: merged configuration.
+    """
     controller_config_path = Path(controller_config_path or DEFAULT_CONTROLLER_CONFIG)
     gui_config_path = Path(gui_config_path or DEFAULT_GUI_CONFIG)
     config = {}
@@ -140,6 +186,22 @@ def load_config(path, controller_config_path=None, gui_config_path=None):
 
 class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPlannerGuiMixin, AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin):
     def __init__(self, config, live=False, output_dir=None):
+        """Create the GUI backend, its action controllers and, in live mode, connect to gxsm4.
+
+        Defaults from the controller and GUI config files are deep-merged below ``config``. In live mode the
+        initial PySHM connection is made under the microscope operation gate; a failure is stored in
+        ``self.live_connection_error`` instead of raising.
+
+        Args:
+            config (dict): merged configuration (see load_config); keys such as "model", "ollama_host",
+                "controller", "gui", "thv_base_url".
+            live (bool, optional): True to drive the live gxsm4 instance, False for dry-run. Defaults to False.
+            output_dir (str | Path | None, optional): directory for GUI outputs (plots, logs, JSON). Defaults to
+                None (SCRIPT_DIR/gui_outputs). Created if missing.
+
+        Returns:
+            None.
+        """
         defaults = {}
         defaults = deep_merge_dict(defaults, load_optional_json_file(DEFAULT_CONTROLLER_CONFIG))
         defaults = deep_merge_dict(defaults, load_optional_json_file(DEFAULT_GUI_CONFIG))
@@ -230,6 +292,16 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         self.chat_messages = [{"role": "system", "content": DEFAULT_SYSTEM_PROMPT}]
 
     def nested_config(self, section, key, default=None):
+        """Look up a dotted key inside one top-level config section.
+
+        Args:
+            section (str): top-level config section, e.g. "gui" or "controller".
+            key (str): dotted path inside the section, e.g. "operation_gate.stale_after_s".
+            default (Any, optional): value returned when any path component is missing. Defaults to None.
+
+        Returns:
+            Any: the configured value or ``default``.
+        """
         value = self.config.get(section, {})
         for part in str(key).split("."):
             if not isinstance(value, dict) or part not in value:
@@ -238,15 +310,55 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         return value
 
     def gui_default(self, key, default=None):
+        """Return a value from the "gui" config section.
+
+        Args:
+            key (str): dotted key inside the "gui" section.
+            default (Any, optional): fallback value. Defaults to None.
+
+        Returns:
+            Any: configured value or ``default``.
+        """
         return self.nested_config("gui", key, default)
 
     def controller_default(self, key, default=None):
+        """Return a value from the "controller" config section.
+
+        Args:
+            key (str): dotted key inside the "controller" section.
+            default (Any, optional): fallback value. Defaults to None.
+
+        Returns:
+            Any: configured value or ``default``.
+        """
         return self.nested_config("controller", key, default)
 
     def controller_limits(self):
+        """Return a copy of the controller safety limits.
+
+        Returns:
+            dict: "controller.safety_limits" config section (e.g. max bias/current/range limits), {} if absent.
+        """
         return dict(self.controller_default("safety_limits", {}))
 
     def acquire_microscope_operation(self, name, blocking=False):
+        """Acquire the re-entrant, per-thread microscope operation gate.
+
+        Serializes GUI hardware operations (PySHM/get_slice, planner actions). The owning thread may re-enter
+        (depth counter). An owner older than ``microscope_operation_stale_s`` held by another thread is
+        cleared automatically.
+
+        Args:
+            name (str): human-readable operation name stored as the owner.
+            blocking (bool, optional): if True, poll every 0.1 s until the gate is free; if False, return a
+                "busy" dict immediately. Defaults to False.
+
+        Returns:
+            dict | None: None when the gate was acquired (or re-entered); otherwise a blocked dict with keys
+            "blocked" (str, "microscope_operation_busy"), "requested_operation" (str), "current_operation"
+            (dict: name, thread_id, started_at, started_monotonic), "current_operation_age_s" (float | None, s),
+            "stale_after_s" (float, s) and "reason" (str).
+        """
         thread_id = threading.get_ident()
         while True:
             with self.microscope_operation_lock:
@@ -295,6 +407,13 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
             time.sleep(0.1)
 
     def release_microscope_operation(self):
+        """Release one level of the microscope operation gate held by the calling thread.
+
+        Does nothing if another thread owns the gate. The gate is freed when the depth reaches zero.
+
+        Returns:
+            None.
+        """
         thread_id = threading.get_ident()
         with self.microscope_operation_lock:
             owner = self.microscope_operation_owner
@@ -308,6 +427,16 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
                 self.microscope_operation_owner = None
 
     def run_microscope_operation(self, name, callback, blocking=False):
+        """Run a callback while holding the microscope operation gate.
+
+        Args:
+            name (str): operation name for the gate owner.
+            callback (Callable[[], Any]): zero-argument function performing the hardware operation.
+            blocking (bool, optional): wait for the gate instead of returning a busy result. Defaults to False.
+
+        Returns:
+            Any: callback result, or the JSON-safe blocked dict from acquire_microscope_operation when busy.
+        """
         operation_blocked = self.acquire_microscope_operation(name, blocking=blocking)
         if operation_blocked:
             return self.jsonable(operation_blocked)
@@ -317,10 +446,25 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
             self.release_microscope_operation()
 
     def clamp_config_value(self, value, config_key, default_range):
+        """Clamp a value to a [min, max] range taken from the controller config.
+
+        Args:
+            value (float): value to clamp.
+            config_key (str): key in the "controller" config section holding a [min, max] pair.
+            default_range (Sequence[float]): [min, max] used when the key is not configured.
+
+        Returns:
+            float: clamped value.
+        """
         limits = self.controller_default(config_key, default_range)
         return max(float(limits[0]), min(float(limits[1]), value))
 
     def status_text(self):
+        """Build the one-line GUI status string.
+
+        Returns:
+            str: "Mode: LIVE GXSM4|DRY RUN | Control: <level> | Ollama: <host> | Model: <model> | Output: <dir>".
+        """
         mode = "LIVE GXSM4" if self.live else "DRY RUN"
         model = self.config.get("model", "qwen3:4b")
         host = self.config.get("ollama_host", "http://127.0.0.1:11434")
@@ -333,9 +477,31 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         )
 
     def jsonable(self, value):
+        """Convert a value to a JSON-serializable structure via the action runner.
+
+        Args:
+            value (Any): value possibly containing numpy arrays/scalars, Paths, etc.
+
+        Returns:
+            Any: JSON-serializable equivalent.
+        """
         return self.runner._jsonable(value)
 
     def chat(self, message, history, chat_arm=False, llm_intent_mode=True):
+        """Gradio chat handler: route a user message to deterministic commands, LLM intents or Ollama chat.
+
+        Order: direct_safety_reply (deterministic routers), then optional LLM intent parsing, then a free
+        advisory Ollama chat whose reply is passed through enforce_chat_action_boundary.
+
+        Args:
+            message (str): user chat text.
+            history (list[dict] | None): Gradio "messages" history, items {"role": str, "content": str}.
+            chat_arm (bool, optional): operator arm checkbox allowing Level-1 chat actions. Defaults to False.
+            llm_intent_mode (bool, optional): try LLM JSON intent parsing before free chat. Defaults to True.
+
+        Returns:
+            tuple: (str: "" to clear the input box, list[dict]: updated chat history).
+        """
         if not message:
             return "", history
         direct = self.direct_safety_reply(message, chat_arm=chat_arm)
@@ -386,6 +552,15 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         return "", history
 
     def enforce_chat_action_boundary(self, text):
+        """Prefix a safety correction if an LLM reply claims to have executed a hardware action.
+
+        Args:
+            text (str): LLM reply text.
+
+        Returns:
+            str: original text, or the text prefixed with a "SAFETY CORRECTION" note when it matches both
+            ACTION_CLAIM_RE and HARDWARE_WORD_RE.
+        """
         if ACTION_CLAIM_RE.search(text) and HARDWARE_WORD_RE.search(text):
             return (
                 "SAFETY CORRECTION: No microscope hardware action was executed "
@@ -397,6 +572,18 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         return text
 
     def direct_safety_reply(self, message, chat_arm=False):
+        """Try the deterministic chat routers in order and return the first reply.
+
+        Order: route_chat_intent, try_chat_scan_analysis, try_chat_scan_action, try_chat_parameter_write (only
+        for set/change/move-like verbs), try_chat_parameter_read.
+
+        Args:
+            message (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply, or None if no deterministic route matched.
+        """
         text = str(message)
         routed = self.route_chat_intent(text, chat_arm=chat_arm)
         if routed is not None:
@@ -421,6 +608,15 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         return None
 
     def try_llm_intent_reply(self, message, chat_arm=False):
+        """Parse a microscope-like request with the LLM into a JSON intent and execute it safely.
+
+        Args:
+            message (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: reply markdown; None if the message does not look like a microscope request.
+        """
         if not self.looks_like_microscope_intent_request(str(message).lower()):
             return None
         try:
@@ -437,6 +633,19 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         return self.execute_llm_intent(intent, original_message=message, chat_arm=chat_arm)
 
     def request_llm_intent(self, message):
+        """Ask Ollama (JSON format, temperature 0) to map a chat request to an intent object.
+
+        Args:
+            message (str): user chat text.
+
+        Returns:
+            dict | None: intent dict with keys "intent" (str), "confidence" (float 0..1), "parameters" (dict),
+            "rationale" (str); None if no JSON object could be parsed.
+
+        Raises:
+            requests.ConnectionError: if Ollama is not reachable.
+            requests.HTTPError: on a non-2xx Ollama response.
+        """
         prompt = self.build_llm_intent_prompt(message)
         reply = requests.post(
             self.config.get("ollama_host", "http://127.0.0.1:11434") + "/api/chat",
@@ -467,6 +676,14 @@ class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPl
         return obj
 
     def build_llm_intent_prompt(self, message):
+        """Build the LLM prompt listing allowed intents, parameter shapes and unit rules.
+
+        Args:
+            message (str): user chat text (inserted JSON-quoted).
+
+        Returns:
+            str: prompt text.
+        """
         template = """
 Return exactly one JSON object with this shape:
 {
@@ -505,6 +722,14 @@ User request: __USER_REQUEST__
         return template.replace("__USER_REQUEST__", json.dumps(str(message)))
 
     def parse_llm_intent_json(self, content):
+        """Parse LLM output as JSON, falling back to the first balanced {...} object in the text.
+
+        Args:
+            content (str): raw LLM reply.
+
+        Returns:
+            Any | None: decoded JSON value, or None if nothing parseable was found.
+        """
         text = str(content).strip()
         try:
             return json.loads(text)
@@ -540,6 +765,19 @@ User request: __USER_REQUEST__
         return None
 
     def execute_llm_intent(self, intent, original_message="", chat_arm=False):
+        """Validate an LLM JSON intent and dispatch it to the deterministic chat routers.
+
+        Nothing is executed when confidence < 0.75, the intent is "no_action"/"clarify"/empty, or parameters are
+        not a dict. Hardware actions still pass the Level-1 chat gates (control level + chat arm).
+
+        Args:
+            intent (dict): LLM intent with keys "intent" (str), "confidence" (float), "parameters" (dict).
+            original_message (str, optional): original user text (currently unused). Defaults to "".
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply describing the result, rejection or safe failure.
+        """
         name = str(intent.get("intent", "")).strip().lower()
         params = intent.get("parameters") or {}
         try:
@@ -626,6 +864,16 @@ User request: __USER_REQUEST__
         ).format(name)
 
     def execute_llm_set_parameter_intent(self, params, chat_arm=False):
+        """Execute an LLM "set_parameter" intent via route_parameter_write.
+
+        Args:
+            params (dict): intent parameters, "parameter" (str, e.g. "bias", "current_setpoint", "cp") and
+                "value" (str, number with unit, e.g. "200 mV").
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply (write result or rejection).
+        """
         aliases = {
             "bias": "bias",
             "current": "current_setpoint",
@@ -655,6 +903,16 @@ User request: __USER_REQUEST__
         )
 
     def execute_llm_scan_geometry_intent(self, params, chat_arm=False):
+        """Execute an LLM "set_scan_geometry" intent as a Level-1 chat plan.
+
+        Args:
+            params (dict): intent parameters, optional "range" (str with length unit), "points" (int) and
+                "rotation" (str, deg).
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply (plan result or rejection).
+        """
         plan = []
         range_text = str(params.get("range", "")).strip()
         points = params.get("points", None)
@@ -699,6 +957,15 @@ User request: __USER_REQUEST__
         return self.execute_chat_level1_plan(plan, chat_arm=chat_arm)
 
     def execute_llm_read_parameter_intent(self, params):
+        """Execute an LLM "read_parameter" intent (read-only).
+
+        Args:
+            params (dict): intent parameters with "parameter" (str: a PARAM_SPECS key/alias, "scan_geometry" or
+                "all").
+
+        Returns:
+            str: markdown readback table or an error message.
+        """
         parameter = str(params.get("parameter", "")).strip().lower()
         if parameter in ("all", "scan_geometry", "geometry"):
             return self.format_parameter_readback(list(KNOWN_READBACK_REFS))
@@ -723,6 +990,17 @@ User request: __USER_REQUEST__
         )
 
     def route_chat_intent(self, text, chat_arm=False):
+        """Deterministic chat router for help, tip GVP actions, tip loop, analysis, scan, monitor and parameters.
+
+        Updates ``self.chat_context["last_action_domain"]`` for context-dependent follow-ups.
+
+        Args:
+            text (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply, or None if no deterministic intent matched.
+        """
         text_l = text.lower().strip()
         if not text_l:
             return None
@@ -806,6 +1084,19 @@ User request: __USER_REQUEST__
         return None
 
     def route_tip_gvp_intent(self, text, chat_arm=False):
+        """Route "tip pulse" / "tip dip/tune" chat requests to GVP load or load+execute.
+
+        Loading needs a load/prepare verb; execution additionally needs the exact
+        ``gvp_execute_extra_confirmation`` phrase. Otherwise only the parsed parameters are explained.
+        Requests mentioning process/loop/improve/planner are left to route_tip_tune_loop_intent.
+
+        Args:
+            text (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply, or None if the text is not a tip pulse/dip request.
+        """
         text_l = text.lower().strip()
         if any(word in text_l for word in ("process", "loop", "improve", "improvement", "planner")):
             return None
@@ -871,6 +1162,15 @@ User request: __USER_REQUEST__
         )
 
     def parse_tip_pulse_chat_parameters(self, text):
+        """Parse the tip bias pulse amplitude from chat text and clamp it to the Level-1 limit.
+
+        Args:
+            text (str): user chat text, e.g. "load tip pulse 2.5 V".
+
+        Returns:
+            dict: "kind" (str, "bias_pulse"), "pulse_du_V" (float, V), "max_abs_pulse_du_V" (float, V),
+            "note" (str).
+        """
         text_l = text.lower()
         pulse = float(self.controller_default("gvp_defaults.bias_pulse_du_V", 2.0))
         match = re.search(r"([-+]?\d+(?:\.\d+)?)\s*v", text_l)
@@ -888,6 +1188,15 @@ User request: __USER_REQUEST__
         }
 
     def parse_tip_dip_chat_parameters(self, text):
+        """Parse tip Z-dip (tune / fine tune) parameters from chat text, using config defaults and clamps.
+
+        Args:
+            text (str): user chat text, e.g. "tip tune 5 A contact bias 0.1 V ramp 20 s".
+
+        Returns:
+            dict: "kind" (str, "tip_z_dip"), "fine_tune" (bool), "dip_depth_A" (float, A, >= 0),
+            "contact_bias_V" (float, V), "ramp_time_s" (float, s, vector 2/4 ramp time), "note" (str).
+        """
         text_l = text.lower()
         fine_tune = "fine tune" in text_l or "finetune" in text_l
         dip_depth = float(
@@ -938,6 +1247,21 @@ User request: __USER_REQUEST__
         }
 
     def execute_chat_gvp_tip_action(self, action_label, params, load_callback, chat_arm=False):
+        """Load and execute a GVP tip action from chat after the Level-1 chat gates.
+
+        Execution waits up to clamp(2 * ramp_time_s + extra, execute_wait_min_s, execute_wait_max_s) seconds.
+
+        Args:
+            action_label (str): human-readable action name for replies.
+            params (dict): parsed parameters (see parse_tip_pulse/dip_chat_parameters); "ramp_time_s" (s) is used
+                for the wait time.
+            load_callback (Callable[[], dict]): loads the GVP program; returns a report dict (may contain "error",
+                "blocked" or "cancelled").
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply with a JSON block {"parameters", "load", "execute"} or a refusal.
+        """
         if self.control_level < 1:
             return (
                 "I did not execute {}. Chat Level 1 actions require Control "
@@ -1010,6 +1334,15 @@ User request: __USER_REQUEST__
         )
 
     def route_tip_tune_loop_intent(self, text, chat_arm=False):
+        """Route requests to start the Tip Tune Planner loop; requires the exact TIP_LOOP_CONFIRMATION phrase.
+
+        Args:
+            text (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply (instructions or loop result), or None if not a tip-loop request.
+        """
         text_l = text.lower().strip()
         wants_tip_loop = (
             any(
@@ -1055,6 +1388,17 @@ User request: __USER_REQUEST__
         return self.execute_chat_tip_tune_loop(text, chat_arm=chat_arm)
 
     def execute_chat_tip_tune_loop(self, text, chat_arm=False):
+        """Run the Tip Tune Planner loop from chat after the Level-1 chat gates.
+
+        Stores the loop report in ``self.tip_planner_state["last_chat_loop_report"]``.
+
+        Args:
+            text (str): user chat text (loop parameters parsed by parse_tip_loop_chat_parameters).
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply with a JSON block {"parameters", "report"} or a refusal.
+        """
         if self.control_level < 1:
             return (
                 "I did not execute the Tip Tune Planner loop. Chat Level 1 "
@@ -1094,6 +1438,18 @@ User request: __USER_REQUEST__
         ).format(json.dumps(self.jsonable({"parameters": params, "report": report}), indent=2))
 
     def parse_tip_loop_chat_parameters(self, text):
+        """Parse Tip Tune Planner loop parameters from chat text, clamped to configured ranges.
+
+        Defaults come from "controller.tip_loop_defaults"; ranges from "controller.tip_loop_ranges.*".
+
+        Args:
+            text (str): user chat text.
+
+        Returns:
+            dict: "max_cycles" (int), "channel" (int), "min_lines" (int), "range_A" (float, A), "points" (int),
+            "max_large_hazards" (int), "max_abs_dfreq_Hz" (float, Hz), "auto_shift_on_blobs" (bool),
+            "shift_direction" (str, e.g. "image_left_below"), plus any extra configured defaults.
+        """
         text_l = text.lower()
         params = dict(self.controller_default("tip_loop_defaults", {}))
         params.setdefault("max_cycles", 2)
@@ -1152,6 +1508,15 @@ User request: __USER_REQUEST__
         return params
 
     def route_compound_level1_intent(self, text, chat_arm=False):
+        """Route combined requests such as "set bias 1 V and start scan" into one Level-1 plan.
+
+        Args:
+            text (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply, or None when the text has no scan action plus writable parameter/geometry.
+        """
         text_l = text.lower().strip()
         scan_action = self.infer_scan_action(text_l)
         if not scan_action:
@@ -1211,6 +1576,21 @@ User request: __USER_REQUEST__
         return self.execute_chat_level1_plan(plan, chat_arm=chat_arm)
 
     def build_parameter_write_plan_entry(self, text, key):
+        """Validate one parameter write from chat text and build a Level-1 plan entry (no hardware access).
+
+        Applies the Level-1 safety limits (bias, current, rotation, slope, CP/CI range). Relative requests use a
+        live readback of the current value.
+
+        Args:
+            text (str): user chat text containing the target value and unit.
+            key (str): PARAM_SPECS key, e.g. "bias", "current_setpoint", "scan_speed", "rotation", "offset_x",
+                "offset_y", "slope_x", "slope_y", "feedback_cp", "feedback_ci".
+
+        Returns:
+            dict | str | None: plan entry {"action_name" (str), "target" (str | float), "callback"
+            (Callable[[], Any]) performing the write}; a str refusal/missing-unit message; or None if the key is
+            not writable.
+        """
         spec = PARAM_SPECS.get(key)
         if not spec or not spec.get("write"):
             return None
@@ -1352,6 +1732,13 @@ User request: __USER_REQUEST__
         return None
 
     def chat_router_capabilities(self):
+        """Describe the deterministic chat router capabilities (for the help reply).
+
+        Returns:
+            dict: "control_level" (int), "live_mode" (bool), "level1_writes" (dict key -> {label, unit,
+            aliases}), "level1_actions" (list[str]), "readbacks" (dict key -> {label, refname, unit}),
+            "safety_limits" (dict).
+        """
         return {
             "control_level": self.control_level,
             "live_mode": self.live,
@@ -1377,6 +1764,14 @@ User request: __USER_REQUEST__
         }
 
     def looks_like_tip_or_scan_analysis(self, text_l):
+        """Heuristic: does the text ask for a tip/scan analysis (tip shape, double tip, analyze scan, ...)?
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            bool: True if an analysis request is detected.
+        """
         return (
             any(
                 phrase in text_l
@@ -1401,6 +1796,14 @@ User request: __USER_REQUEST__
         )
 
     def looks_like_microscope_intent_request(self, text_l):
+        """Heuristic: does the text mention microscope terms worth sending to the LLM intent parser?
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            bool: True if any microscope keyword (bias, scan, tip, offset, set, read, ...) is present.
+        """
         return bool(
             re.search(
                 r"\b("
@@ -1415,12 +1818,28 @@ User request: __USER_REQUEST__
         )
 
     def looks_like_live_monitor_read(self, text_l):
+        """Heuristic: is the text a request to read the live/fast RPSPMC XYZ monitors?
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            bool: True if a live/fast/rpspmc/xyz word and a read/show/monitor/status word are present.
+        """
         return (
             any(word in text_l for word in ("live", "fast", "rpspmc", "xyz"))
             and any(word in text_l for word in ("read", "show", "report", "monitor", "status"))
         )
 
     def looks_like_read_request(self, text_l):
+        """Heuristic: does the text contain a read verb (read, show, get, status, what is, ...)?
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            bool: True if a read-style word is present.
+        """
         return bool(
             re.search(
                 r"\b(read|show|get|report|status|settings|what('?s| is)?|current|where|monitor)\b",
@@ -1429,6 +1848,14 @@ User request: __USER_REQUEST__
         )
 
     def looks_like_write_request(self, text_l):
+        """Heuristic: does the text contain a write verb (set, change, increase, faster, ...)?
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            bool: True if a write-style word is present.
+        """
         return bool(
             re.search(
                 r"\b(set|change|adjust|make|configure|apply|rotate|move|shift|increase|decrease|raise|lower|faster|slower)\b",
@@ -1437,12 +1864,28 @@ User request: __USER_REQUEST__
         )
 
     def looks_like_scan_geometry_request(self, text_l):
+        """Heuristic: does the text refer to scan size/range/geometry/points (e.g. "700 x 700 A")?
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            bool: True if a scan geometry request is detected.
+        """
         return (
             "scan" in text_l
             and any(word in text_l for word in ("size", "range", "geometry", "points"))
         ) or bool(re.search(r"\b\d+\s*x\s*\d+\s*(?:a|ang|angstrom|points?)\b", text_l))
 
     def infer_scan_action(self, text_l):
+        """Infer a start/stop scan command from the text (or from a previous scan context).
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            str | None: "start", "stop", or None.
+        """
         mentions_scan = any(word in text_l for word in ("scan", "scanning", "image"))
         context_scan = self.chat_context.get("last_action_domain") == "scan"
         if mentions_scan or context_scan:
@@ -1453,6 +1896,15 @@ User request: __USER_REQUEST__
         return None
 
     def route_restart_scan_intent(self, text_l, chat_arm=False):
+        """Route "restart scan" requests to a Level-1 restart (stop, wait/autosave check, start).
+
+        Args:
+            text_l (str): lower-cased user text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply, or None if not a restart request.
+        """
         if not re.search(r"\b(restart|rerun|re[- ]?start)\b", text_l):
             return None
         if not any(word in text_l for word in ("scan", "scanning", "image")):
@@ -1466,6 +1918,16 @@ User request: __USER_REQUEST__
         )
 
     def infer_parameter_keys(self, text_l, allow_context=False):
+        """Find PARAM_SPECS keys whose aliases appear in the text; remembers the first as last_parameter.
+
+        Args:
+            text_l (str): lower-cased user text.
+            allow_context (bool, optional): resolve "it"/"that"/"same parameter" to the last parameter from the
+                chat context. Defaults to False.
+
+        Returns:
+            list[str]: matched PARAM_SPECS keys in priority order (may be empty).
+        """
         matches = []
         for key, spec in PARAM_SPECS.items():
             for alias in spec["aliases"]:
@@ -1487,10 +1949,24 @@ User request: __USER_REQUEST__
         return []
 
     def context_parameter_key(self):
+        """Return the last chat parameter key if it is still a valid PARAM_SPECS key.
+
+        Returns:
+            str | None: PARAM_SPECS key or None.
+        """
         key = self.chat_context.get("last_parameter")
         return key if key in PARAM_SPECS else None
 
     def route_scan_geometry_write(self, text, chat_arm=False):
+        """Parse a scan range/points request and run it as a Level-1 chat action.
+
+        Args:
+            text (str): user chat text, e.g. "set scan size 700 A 400 points".
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply (result or missing-unit refusal).
+        """
         parsed = self.parse_scan_geometry_request(text)
         if parsed is None:
             return (
@@ -1508,6 +1984,19 @@ User request: __USER_REQUEST__
         )
 
     def route_parameter_write(self, text, key, chat_arm=False):
+        """Validate a single parameter write from chat text and execute it as a Level-1 chat action.
+
+        Same validation and safety limits as build_parameter_write_plan_entry, but executes immediately through
+        execute_chat_level1_action.
+
+        Args:
+            text (str): user chat text containing target value and unit.
+            key (str): PARAM_SPECS key (see build_parameter_write_plan_entry).
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply (result or refusal), or None if the key is not writable.
+        """
         spec = PARAM_SPECS.get(key)
         if not spec or not spec.get("write"):
             return None
@@ -1645,6 +2134,15 @@ User request: __USER_REQUEST__
         return None
 
     def route_absolute_offset_xy_write(self, text, chat_arm=False):
+        """Route "set offset X and Y to <length>" to a combined OffsetX/Y Level-1 write.
+
+        Args:
+            text (str): user chat text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply (result or error), or None if the text is not such a request.
+        """
         parsed = self.parse_absolute_offset_xy_write(text)
         if parsed is None:
             return None
@@ -1669,6 +2167,15 @@ User request: __USER_REQUEST__
         )
 
     def parse_absolute_offset_xy_write(self, text):
+        """Parse a shared absolute OffsetX/Y value from text like "set offset x and y to 0 A".
+
+        Args:
+            text (str): user chat text.
+
+        Returns:
+            dict | None: None if not a shared X/Y offset write; {"error": str} if the unit is missing; otherwise
+            {"offset_x_A" (float, A), "offset_y_A" (float, A), "interpretation" (str)}.
+        """
         text_s = str(text)
         text_l = text_s.lower()
         if not re.search(r"\b(set|change|adjust|make|configure|apply|move)\b", text_l):
@@ -1696,6 +2203,18 @@ User request: __USER_REQUEST__
         }
 
     def route_relative_offset_shift(self, text, chat_arm=False):
+        """Shift the scan offset relative to the current image frame (rotation-aware) as a Level-1 action.
+
+        Reads OffsetX/Y and Rotation, converts the local image-frame shift into world coordinates and writes the
+        new OffsetX/Y.
+
+        Args:
+            text (str): user chat text, e.g. "shift image 100 A left".
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply (result or error), or None if the text is not a shift request.
+        """
         parsed = self.parse_relative_offset_shift(text)
         if parsed is None:
             return None
@@ -1742,6 +2261,16 @@ User request: __USER_REQUEST__
         )
 
     def parse_relative_offset_shift(self, text):
+        """Parse a relative image shift (direction words and length) in the local scan frame.
+
+        Args:
+            text (str): user chat text, e.g. "shift scan down by 10 nm".
+
+        Returns:
+            dict | None: None if not a shift request; {"error": str} if the length unit is missing; otherwise
+            {"amount_A" (float, A), "directions" (list[str]), "local_dx_A" (float, A, +right),
+            "local_dy_A" (float, A, +up)}.
+        """
         text_s = str(text)
         text_l = text_s.lower()
         if not re.search(r"\b(shift|move|relocate)\b", text_l):
@@ -1794,6 +2323,22 @@ User request: __USER_REQUEST__
         percent_ok=False,
         relative_words=None,
     ):
+        """Resolve a unitless numeric target from text, supporting relative and percent changes.
+
+        Handles relative words (e.g. "faster" -> factor), "increase/decrease ... <n>" deltas, "+/- n %" and
+        falls back to the last number in the text.
+
+        Args:
+            text (str): user chat text.
+            current_refname (str | None, optional): gxsm parameter refname for the current value, needed for
+                relative changes. Defaults to None.
+            percent_ok (bool, optional): allow percent changes. Defaults to False.
+            relative_words (dict[str, float] | None, optional): word -> multiplicative factor. Defaults to None.
+
+        Returns:
+            float | None: target value in the parameter's native unit, or None (e.g. relative request without a
+            valid readback, or no number).
+        """
         text_l = text.lower()
         current = None
         if current_refname:
@@ -1832,6 +2377,13 @@ User request: __USER_REQUEST__
         return self.last_number(text)
 
     def si_quantity_specs(self):
+        """Return the unit tables used to parse physical quantities from chat text.
+
+        Returns:
+            dict: kind -> {"base_unit" (str), "units" (dict[str, float] unit spelling -> factor to base unit)}.
+            Kinds: "voltage" (V), "current" (nA), "length_A" (A), "scan_speed" (A/s), "angle" (deg), "db" (dB),
+            "slope" (A/A), "points" (points).
+        """
         return {
             "voltage": {
                 "base_unit": "V",
@@ -1952,6 +2504,19 @@ User request: __USER_REQUEST__
         }
 
     def parse_si_quantity(self, text, kind):
+        """Parse the last "<number> <unit>" occurrence of a quantity kind from text.
+
+        Args:
+            text (str): user text.
+            kind (str): key of si_quantity_specs(), e.g. "voltage", "current", "length_A", "scan_speed".
+
+        Returns:
+            dict | None: {"value" (float, in the kind's base unit), "raw_value" (float, as typed), "unit" (str, as
+            typed), "base_unit" (str), "text" (str, matched substring)}; None if no value with a known unit.
+
+        Raises:
+            KeyError: if ``kind`` is not a known quantity kind.
+        """
         spec = self.si_quantity_specs()[kind]
         units = spec["units"]
         number_pattern = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
@@ -1977,11 +2542,29 @@ User request: __USER_REQUEST__
         }
 
     def missing_unit_message(self, label, expected):
+        """Build the standard "no change, unit required" chat reply.
+
+        Args:
+            label (str): parameter label, e.g. "bias".
+            expected (str): markdown example(s) of valid input, e.g. "`0.234 V` or `200 mV`".
+
+        Returns:
+            str: refusal message.
+        """
         return (
             "I did not change {}. Please include an explicit unit, for example {}."
         ).format(label, expected)
 
     def voltage_unit_scale(self, unit):
+        """Return the factor converting a voltage unit spelling to V.
+
+        Args:
+            unit (str | None): unit text such as "V", "mV", "uV", "kV", "MV" (case-sensitive for MV vs mV).
+                None means V.
+
+        Returns:
+            float: multiplier to volts (1.0 for unknown spellings).
+        """
         unit_text = str(unit or "V")
         unit_l = unit_text.lower()
         if unit_text == "MV":
@@ -1995,10 +2578,31 @@ User request: __USER_REQUEST__
         return 1.0
 
     def parse_last_voltage_literal_V(self, text):
+        """Parse the last voltage literal with unit from text.
+
+        Args:
+            text (str): user text.
+
+        Returns:
+            float | None: voltage in V, or None if none found.
+        """
         parsed = self.parse_si_quantity(text, "voltage")
         return None if parsed is None else parsed["value"]
 
     def resolve_voltage_target_V(self, text, current_refname=None, percent_ok=False):
+        """Resolve an absolute or relative bias target in volts from chat text.
+
+        Supports "increase/decrease ... <n> <unit>" deltas, "+/- n %" (if ``percent_ok``) and absolute literals.
+
+        Args:
+            text (str): user text.
+            current_refname (str | None, optional): gxsm refname of the current bias, needed for relative changes.
+                Defaults to None.
+            percent_ok (bool, optional): allow percent changes. Defaults to False.
+
+        Returns:
+            float | None: target bias in V, or None (missing unit, or relative request without valid readback).
+        """
         text_l = str(text).lower()
         current = None
         if current_refname:
@@ -2035,6 +2639,20 @@ User request: __USER_REQUEST__
         return self.parse_last_voltage_literal_V(text)
 
     def resolve_quantity_target(self, text, kind, current_refname=None, percent_ok=False, relative_words=None):
+        """Resolve an absolute or relative target for a unit-bearing quantity from chat text.
+
+        Args:
+            text (str): user text.
+            kind (str): si_quantity_specs() kind, e.g. "scan_speed", "slope", "db".
+            current_refname (str | None, optional): gxsm refname of the current value for relative changes.
+                Defaults to None.
+            percent_ok (bool, optional): allow percent changes. Defaults to False.
+            relative_words (dict[str, float] | None, optional): word -> multiplicative factor (e.g.
+                {"faster": 1.2}). Defaults to None.
+
+        Returns:
+            float | None: target in the kind's base unit, or None if not resolvable.
+        """
         text_l = str(text).lower()
         current = None
         if current_refname:
@@ -2073,6 +2691,17 @@ User request: __USER_REQUEST__
         return None if parsed is None else parsed["value"]
 
     def resolve_scan_speed_target_A_s(self, text, current_refname=None, percent_ok=False, relative_words=None):
+        """Resolve a scan speed target from chat text (see resolve_quantity_target).
+
+        Args:
+            text (str): user text, e.g. "scan speed 700 A/s" or "scan faster".
+            current_refname (str | None, optional): refname of the current scan speed. Defaults to None.
+            percent_ok (bool, optional): allow percent changes. Defaults to False.
+            relative_words (dict[str, float] | None, optional): word -> factor. Defaults to None.
+
+        Returns:
+            float | None: scan speed in A/s, or None.
+        """
         return self.resolve_quantity_target(
             text,
             "scan_speed",
@@ -2082,6 +2711,16 @@ User request: __USER_REQUEST__
         )
 
     def resolve_rotation_target_deg(self, text):
+        """Resolve an absolute scan rotation from chat text.
+
+        Uses an angle with unit if present, otherwise the last number when a rotation/angle word is present.
+
+        Args:
+            text (str): user text.
+
+        Returns:
+            float | None: rotation in deg, or None.
+        """
         parsed = self.parse_si_quantity(text, "angle")
         if parsed is not None:
             return parsed["value"]
@@ -2095,6 +2734,15 @@ User request: __USER_REQUEST__
         return None if not matches else float(matches[-1])
 
     def resolve_offset_target_A(self, text, axis):
+        """Resolve an absolute OffsetX or OffsetY target with explicit length unit from chat text.
+
+        Args:
+            text (str): user text, e.g. "set offset x to 100 A".
+            axis (str): "x" or "y".
+
+        Returns:
+            float | None: offset in A (world coordinates), or None if the axis/value/unit is missing.
+        """
         axis = str(axis).lower()
         if axis not in ("x", "y"):
             return None
@@ -2138,12 +2786,40 @@ User request: __USER_REQUEST__
         return float(match.group(1)) * units[unit_key]
 
     def resolve_slope_target_A_per_A(self, text, current_refname=None):
+        """Resolve a scan slope target (A/A) from chat text.
+
+        Args:
+            text (str): user text.
+            current_refname (str | None, optional): refname of the current slope for relative changes.
+                Defaults to None.
+
+        Returns:
+            float | None: slope in A/A, or None.
+        """
         return self.resolve_quantity_target(text, "slope", current_refname=current_refname)
 
     def resolve_db_target(self, text, current_refname=None):
+        """Resolve a feedback CP/CI target in dB from chat text.
+
+        Args:
+            text (str): user text.
+            current_refname (str | None, optional): refname of the current CP/CI value for relative changes.
+                Defaults to None.
+
+        Returns:
+            float | None: target in dB, or None.
+        """
         return self.resolve_quantity_target(text, "db", current_refname=current_refname)
 
     def is_relative_request(self, text):
+        """Heuristic: does the text request a relative change (increase/decrease/more/less or %)?
+
+        Args:
+            text (str): user text.
+
+        Returns:
+            bool: True for a relative request.
+        """
         return bool(
             re.search(
                 r"\b(increase|raise|decrease|lower|up|down|more|less)\b",
@@ -2153,6 +2829,15 @@ User request: __USER_REQUEST__
         )
 
     def resolve_current_target_nA(self, text, current_refname):
+        """Resolve a tunneling current setpoint target from chat text.
+
+        Args:
+            text (str): user text, e.g. "current setpoint 10 pA" or "increase current by 20 %".
+            current_refname (str): gxsm refname of the current setpoint (used for relative changes).
+
+        Returns:
+            float | None: setpoint in nA, or None if no unit-bearing value could be resolved.
+        """
         text_l = text.lower()
         if re.search(r"\b(increase|raise|decrease|lower|up|down)\b", text_l) or "%" in text_l:
             return self.resolve_numeric_target(
@@ -2167,10 +2852,24 @@ User request: __USER_REQUEST__
         return None
 
     def parse_percent(self, text_l):
+        """Parse the first "<number> %" from text.
+
+        Args:
+            text_l (str): lower-cased user text.
+
+        Returns:
+            float | None: percent value (e.g. 20.0 for "20 %"), or None.
+        """
         match = re.search(r"([-+]?\d+(?:\.\d+)?)\s*%", text_l)
         return None if not match else float(match.group(1))
 
     def format_live_monitor_readback(self):
+        """Read the fast XYZ and RPSPMC monitors and format them as a chat reply.
+
+        Returns:
+            str: markdown with compact values (xyz_monitor_V, bias_V, current_nA, gvp_u_V, pac_ampl_mV,
+            pac_dfreq_Hz) plus a full JSON block, or an error message with traceback.
+        """
         try:
             xyz = self.runner.read_xyz_monitor()
             rpspmc = self.runner.read_rpspmc_monitor()
@@ -2196,6 +2895,15 @@ User request: __USER_REQUEST__
             ).format(str(exc), traceback.format_exc())
 
     def try_chat_scan_analysis(self, text):
+        """Run a deterministic tip/scan analysis on the current scan when the text asks for it.
+
+        Args:
+            text (str): user text; may contain "channel N" and "<N> lines" (default channel 0, 256 lines).
+
+        Returns:
+            str | None: markdown analysis reply or error; a dry-run notice when not live; None if the text is not
+            an analysis request.
+        """
         if not self.live:
             return "Tip/scan analysis needs live GXSM scan data. The GUI is currently in dry-run mode."
         text_l = text.lower()
@@ -2238,6 +2946,17 @@ User request: __USER_REQUEST__
             ).format(str(exc), traceback.format_exc())
 
     def format_tip_analysis_reply(self, report, report_path):
+        """Format a tip/scan analysis report as a chat reply.
+
+        Args:
+            report (dict): analysis report with "tip_quality" (verdict, confidence, flattened_stats.roughness_std
+                in A, autocorrelation_secondary_peaks) and "landscape" (hazards, flat_candidates, best_candidate
+                with px/py and world_x_A/world_y_A).
+            report_path (str | None): path of the saved full JSON report.
+
+        Returns:
+            str: markdown summary plus compact JSON block.
+        """
         quality = report.get("tip_quality", {}) if isinstance(report, dict) else {}
         landscape = report.get("landscape", {}) if isinstance(report, dict) else {}
         peaks = [
@@ -2300,10 +3019,28 @@ User request: __USER_REQUEST__
         )
 
     def parse_channel_request(self, text, default=0):
+        """Parse "ch N" / "channel N" from text.
+
+        Args:
+            text (str): user text.
+            default (int, optional): channel when none is given. Defaults to 0.
+
+        Returns:
+            int: scan channel index.
+        """
         match = re.search(r"\bch(?:annel)?\s*=?\s*(\d+)\b", text, re.IGNORECASE)
         return int(match.group(1)) if match else int(default)
 
     def parse_line_count_request(self, text, default=256):
+        """Parse "<N> lines" from text, clamped to gui "live_readouts.line_count_range".
+
+        Args:
+            text (str): user text.
+            default (int, optional): line count when none is given. Defaults to 256.
+
+        Returns:
+            int: number of scan lines.
+        """
         match = re.search(r"(\d+)\s*(?:lines?|scan lines?)\b", text, re.IGNORECASE)
         if not match:
             return int(default)
@@ -2311,6 +3048,14 @@ User request: __USER_REQUEST__
         return max(int(lo), min(int(hi), int(match.group(1))))
 
     def try_chat_parameter_read(self, text):
+        """Legacy fallback: read parameters named in a read-style chat message.
+
+        Args:
+            text (str): user text.
+
+        Returns:
+            str | None: markdown readback, or None if no read verb or known parameter alias was found.
+        """
         if not re.search(
             r"\b(read|show|get|report|status|settings|what('?s| is)?|current)\b",
             text,
@@ -2336,6 +3081,15 @@ User request: __USER_REQUEST__
         return self.format_parameter_readback(matches)
 
     def try_chat_scan_action(self, text, chat_arm=False):
+        """Legacy fallback: route "start/stop scan" chat text to a Level-1 action.
+
+        Args:
+            text (str): user text.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply, or None if not a scan start/stop request.
+        """
         text_l = text.lower()
         if "scan" not in text_l:
             return None
@@ -2356,6 +3110,16 @@ User request: __USER_REQUEST__
         return None
 
     def format_parameter_readback(self, items):
+        """Read gxsm parameters and format them as a chat reply; updates the chat context.
+
+        Adds informational pixel spacings steps_x/y_A_informative = Range/(Points-1) in A.
+
+        Args:
+            items (Iterable[tuple[str, str]]): (label, gxsm refname) pairs; duplicate labels are skipped.
+
+        Returns:
+            str: markdown list of values plus JSON {"values", "records"}, or an error message with traceback.
+        """
         seen = set()
         result = {}
         records = {}
@@ -2390,6 +3154,15 @@ User request: __USER_REQUEST__
             ).format(str(exc), traceback.format_exc())
 
     def add_scan_spacing(self, values):
+        """Add informational pixel spacings to a readback dict in place.
+
+        Args:
+            values (dict): readback values; uses "range_x_A"/"range_y_A" (A) and "points_x"/"points_y" (int) and
+                adds "steps_x_A_informative"/"steps_y_A_informative" (A). Errors are ignored.
+
+        Returns:
+            None.
+        """
         try:
             rx = values.get("range_x_A")
             ry = values.get("range_y_A")
@@ -2403,6 +3176,16 @@ User request: __USER_REQUEST__
             pass
 
     def try_chat_parameter_write(self, text, chat_arm=False):
+        """Legacy fallback: parse keyword-based parameter writes (bias, current setpoint, scan speed, geometry,
+        offsets, slopes, CP/CI) and run them as Level-1 chat actions.
+
+        Args:
+            text (str): user text with a set/change verb.
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str | None: markdown reply (result or refusal), or None if nothing matched.
+        """
         if not re.search(r"\b(set|change|adjust|make|configure|apply|rotate|move)\b", text, re.IGNORECASE):
             return None
         text_l = text.lower()
@@ -2529,6 +3312,17 @@ User request: __USER_REQUEST__
         return None
 
     def execute_chat_level1_action(self, action_name, target, chat_arm, callback):
+        """Run one Level-1 chat action after the control-level and chat-arm gates.
+
+        Args:
+            action_name (str): action label, e.g. "bias", "start scan", "load tip pulse GVP".
+            target (Any): human-readable target (str, float or dict) shown in the reply.
+            chat_arm (bool): chat actions armed by the operator.
+            callback (Callable[[], Any]): performs the action; a dict result with "error" is reported as failure.
+
+        Returns:
+            str: markdown reply with the JSON result, or a refusal if the gates are not satisfied.
+        """
         is_scan_action = action_name in ("start scan", "stop scan", "restart scan")
         is_load_action = str(action_name).startswith("load ")
         blocked_phrase = (
@@ -2568,6 +3362,16 @@ User request: __USER_REQUEST__
         ).format(success_prefix, target, json.dumps(result, indent=2))
 
     def execute_chat_level1_plan(self, plan, chat_arm=False):
+        """Run a multi-step Level-1 chat plan in order; stop at the first error/blocked/cancelled step.
+
+        Args:
+            plan (list[dict]): steps with "action_name" (str), "target" (str | float | dict) and "callback"
+                (Callable[[], Any]).
+            chat_arm (bool, optional): chat actions armed by the operator. Defaults to False.
+
+        Returns:
+            str: markdown reply with JSON {"steps": [{index, action_name, target, result}, ...]} or a refusal.
+        """
         names = [step["action_name"] for step in plan]
         if self.control_level < 1:
             return (
@@ -2606,16 +3410,40 @@ User request: __USER_REQUEST__
         )
 
     def last_number(self, text):
+        """Return the last plain number in the text.
+
+        Args:
+            text (str): any text.
+
+        Returns:
+            float | None: last number, or None if there is none.
+        """
         nums = re.findall(r"[-+]?\d+(?:\.\d+)?", str(text))
         return None if not nums else float(nums[-1])
 
     def parse_current_request(self, text):
+        """Parse a current value with unit (pA/nA/...) from text.
+
+        Args:
+            text (str): user text, e.g. "10 pA".
+
+        Returns:
+            tuple[float, str] | None: (value in nA, "nA"), or None if no current with unit is found.
+        """
         parsed = self.parse_si_quantity(text, "current")
         if parsed is None:
             return None
         return parsed["value"], "nA"
 
     def parse_scan_points_request(self, text):
+        """Parse a scan point count ("400 points", "px 256") from text.
+
+        Args:
+            text (str): user text.
+
+        Returns:
+            int | None: number of points per line, or None.
+        """
         parsed = self.parse_si_quantity(text, "points")
         if parsed is not None:
             return int(round(parsed["value"]))
@@ -2634,6 +3462,14 @@ User request: __USER_REQUEST__
         return None if not match else int(match.group(1))
 
     def parse_scan_geometry_request(self, text):
+        """Parse scan range and point count from text; missing parts fall back to live RangeX/PointsX.
+
+        Args:
+            text (str): user text, e.g. "70 nm 400 px".
+
+        Returns:
+            tuple[float, int] | None: (range_A in A, points), or None if neither a length nor points was given.
+        """
         text_l = text.lower()
         range_parsed = self.parse_si_quantity(text_l, "length_A")
         points_value = self.parse_scan_points_request(text_l)
@@ -2652,6 +3488,15 @@ User request: __USER_REQUEST__
         return range_A, points
 
     def read_float_parameter(self, refname, fallback):
+        """Read a gxsm parameter as float, returning a fallback on any failure.
+
+        Args:
+            refname (str): gxsm parameter refname, e.g. "RangeX", "OffsetX", "dsp-fbs-bias".
+            fallback (float): value returned if the read fails or yields None.
+
+        Returns:
+            float: parameter value in its gxsm unit (A, V, nA, ...) or ``fallback``.
+        """
         try:
             rec = self.runner.get_parameter(refname)
             if rec.result_summary is None:
@@ -2661,6 +3506,14 @@ User request: __USER_REQUEST__
             return float(fallback)
 
     def set_control_level(self, choice):
+        """Gradio handler: set the GUI control level from the dropdown choice (clamped to 0..3).
+
+        Args:
+            choice (str): dropdown text such as "Level 1: ..."; unparseable input means level 0.
+
+        Returns:
+            tuple: (str: status line, dict: {"control_level" (int), "description" (str), "help" (str)}).
+        """
         text = str(choice)
         try:
             level = int(text.split(":", 1)[0].replace("Level", "").strip())
@@ -2674,6 +3527,12 @@ User request: __USER_REQUEST__
         }
 
     def microscope_operation_status(self):
+        """Report the GUI-side microscope operation gate state (not gxsm scan/GVP status).
+
+        Returns:
+            dict: "status" ("busy" | "idle"), "current_operation" (dict | None), "depth" (int), "age_s"
+            (float | None, s), "stale_after_s" (float, s), "note" (str).
+        """
         with self.microscope_operation_lock:
             owner = dict(self.microscope_operation_owner or {})
             depth = int(self.microscope_operation_depth or 0)
@@ -2698,6 +3557,11 @@ User request: __USER_REQUEST__
         )
 
     def clear_microscope_operation_gate(self):
+        """Force-clear the GUI operation gate (no gxsm command is sent).
+
+        Returns:
+            dict: "cleared" (bool), "before" (dict), "after" (dict) gate status, "note" (str).
+        """
         before = self.microscope_operation_status()
         with self.microscope_operation_lock:
             self.microscope_operation_owner = None
@@ -2714,6 +3578,16 @@ User request: __USER_REQUEST__
         }
 
     def require_control_level(self, required, action_name):
+        """Check that the GUI control level is at least ``required``.
+
+        Args:
+            required (int): minimum control level (0..3).
+            action_name (str): action name for the blocked report.
+
+        Returns:
+            dict | None: None if allowed, else {"blocked" (str), "required_level" (int), "current_level" (int),
+            "reason" (str)}.
+        """
         if self.control_level < required:
             return {
                 "blocked": action_name,
@@ -2724,11 +3598,31 @@ User request: __USER_REQUEST__
         return None
 
     def require_arm(self, arm, action_name):
+        """Check that the action's arm checkbox is set.
+
+        Args:
+            arm (bool): arm checkbox value.
+            action_name (str): action description for the message ("Check the arm box to <action_name>.").
+
+        Returns:
+            dict | None: None if armed, else {"cancelled": str}.
+        """
         if not arm:
             return {"cancelled": "Check the arm box to {}.".format(action_name)}
         return None
 
     def safety_limits(self):
+        """Return the controller safety limits, mapping legacy top-level config keys.
+
+        Legacy keys max_bias_auto_V, max_current_auto_nA, max_scan_slope_abs fill level1_max_abs_bias_V,
+        level1_max_current_nA, level1_max_abs_scan_slope when not set.
+
+        Returns:
+            dict: limits such as "level1_max_abs_bias_V" (V), "level1_max_current_nA" (nA),
+            "level1_max_abs_scan_slope" (A/A), "level1_rotation_deg" ([lo, hi] deg),
+            "level1_feedback_cp_ci_range_dB" ([lo, hi] dB), "level1_max_abs_gvp_bias_pulse_du_V" (V),
+            "gvp_execute_extra_confirmation" (str).
+        """
         limits = self.controller_limits()
         legacy_map = {
             "max_bias_auto_V": "level1_max_abs_bias_V",
@@ -2741,6 +3635,16 @@ User request: __USER_REQUEST__
         return limits
 
     def read_gxsm_dconf_settings(self):
+        """Read gxsm main-window, controller and adjustment settings from dconf (read-only).
+
+        Paths and keys come from the "controller.gxsm_dconf" config. Adjustment arrays are [upper, lower].
+
+        Returns:
+            dict: JSON-safe report with "enabled", "read_only", the three dconf paths, "main_window_current",
+            "controller_current", "adjustments" (name -> dconf record, with "range" [min, max]), "comparison"
+            (see compare_config_to_dconf_adjustments) and optional "errors"; or {"enabled", "error"/"note"} when
+            disabled or dconf is missing.
+        """
         cfg = self.controller_default("gxsm_dconf", {})
         if not cfg.get("enabled", True):
             return {"enabled": False, "note": "GXSM dconf readback disabled in controller config."}
@@ -2792,6 +3696,16 @@ User request: __USER_REQUEST__
         return self.jsonable(report)
 
     def dconf_read_value(self, base_path, key):
+        """Read one key with ``dconf read`` (2 s timeout).
+
+        Args:
+            base_path (str): dconf directory path, e.g. "/org/gnome/gxsm4/...".
+            key (str): key name.
+
+        Returns:
+            dict: "path" (str), "raw" (str), "returncode" (int), "value" (Any, parsed literal or None), optional
+            "stderr_note" (str) and "error" (str).
+        """
         path = "{}{}".format(str(base_path).rstrip("/") + "/", key)
         try:
             proc = subprocess.run(
@@ -2821,6 +3735,14 @@ User request: __USER_REQUEST__
         return rec
 
     def parse_dconf_literal(self, raw):
+        """Parse a dconf/GVariant text literal into a Python value.
+
+        Args:
+            raw (str): dconf output, e.g. "[1.0, -1.0]" or "0.5".
+
+        Returns:
+            Any: Python literal, float, or the stripped text if neither parses.
+        """
         text = str(raw).strip()
         try:
             return ast.literal_eval(text)
@@ -2832,6 +3754,14 @@ User request: __USER_REQUEST__
             return text
 
     def clean_dconf_stderr(self, stderr):
+        """Join non-empty stderr lines from dconf into one line.
+
+        Args:
+            stderr (str): raw stderr text.
+
+        Returns:
+            str: single-line stderr summary.
+        """
         lines = [
             line.strip()
             for line in str(stderr).splitlines()
@@ -2840,6 +3770,14 @@ User request: __USER_REQUEST__
         return " ".join(lines)
 
     def compare_config_to_dconf_adjustments(self, adjustments):
+        """Compare the copilot's Level-1 limits against gxsm dconf adjustment ranges.
+
+        Args:
+            adjustments (dict): name -> dconf record with "range" [min, max] (from read_gxsm_dconf_settings).
+
+        Returns:
+            dict: "checks" (list[dict]), "warnings" (checks with status "outside_gxsm_limit"), "note" (str).
+        """
         limits = self.safety_limits()
         checks = []
         self.add_abs_limit_dconf_check(
@@ -2894,6 +3832,18 @@ User request: __USER_REQUEST__
         }
 
     def add_abs_limit_dconf_check(self, checks, config_key, config_value, adjustment, refname=None):
+        """Append a check that abs(config limit) fits inside the gxsm adjustment range.
+
+        Args:
+            checks (list[dict]): list to append to (modified in place).
+            config_key (str): copilot safety limit key.
+            config_value (float | None): configured limit; None skips the check.
+            adjustment (dict | None): dconf record with "range" [min, max] and "path"; missing skips the check.
+            refname (str | None, optional): gxsm refname for the report; defaults to the last path element.
+
+        Returns:
+            None.
+        """
         if config_value is None or not adjustment or adjustment.get("range") is None:
             return
         gxsm_min, gxsm_max = adjustment["range"]
@@ -2910,6 +3860,17 @@ User request: __USER_REQUEST__
         )
 
     def add_upper_limit_dconf_check(self, checks, config_key, config_value, adjustment):
+        """Append a check that a configured upper limit does not exceed the gxsm adjustment maximum.
+
+        Args:
+            checks (list[dict]): list to append to (modified in place).
+            config_key (str): copilot safety limit key.
+            config_value (float | None): configured limit; None skips the check.
+            adjustment (dict | None): dconf record with "range" [min, max] and "path"; missing skips the check.
+
+        Returns:
+            None.
+        """
         if config_value is None or not adjustment or adjustment.get("range") is None:
             return
         gxsm_min, gxsm_max = adjustment["range"]
@@ -2925,6 +3886,18 @@ User request: __USER_REQUEST__
         )
 
     def add_range_dconf_check(self, checks, config_key, config_range, adjustment, refname):
+        """Append a check that a configured [min, max] range lies inside the gxsm adjustment range.
+
+        Args:
+            checks (list[dict]): list to append to (modified in place).
+            config_key (str): copilot safety limit key.
+            config_range (Sequence[float] | None): configured [min, max]; None skips the check.
+            adjustment (dict | None): dconf record with "range" [min, max]; missing skips the check.
+            refname (str): gxsm refname for the report.
+
+        Returns:
+            None.
+        """
         if config_range is None or not adjustment or adjustment.get("range") is None:
             return
         gxsm_min, gxsm_max = adjustment["range"]
@@ -2945,6 +3918,11 @@ User request: __USER_REQUEST__
         )
 
     def read_monitors(self):
+        """Gradio handler: read the live tip position monitor (GVP X/Y/Z monitors).
+
+        Returns:
+            tuple: (dict: JSON-safe monitor data or {"error", "traceback"}, str: status line).
+        """
         try:
             rec = self.runner.get_live_tip_position_monitor()
             data = self.runner.data.get("live_tip_position") or rec.__dict__
@@ -2953,6 +3931,13 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}, self.status_text()
 
     def read_xyz_monitor(self):
+        """Gradio handler: read the fast XYZ monitor (controller volts, not A) with position context.
+
+        Returns:
+            tuple: (float | None: X monitor in V, float | None: Y monitor in V, float | None: Z monitor in V,
+            dict: report with "timestamp", "source", "unit", "XYZ_monitor", "position_context" or
+            {"error", "traceback"}).
+        """
         try:
             data = self.runner.read_xyz_monitor()
             monitor = data.get("monitor") or [None, None, None]
@@ -2975,6 +3960,14 @@ User request: __USER_REQUEST__
             return None, None, None, report
 
     def load_default_instrument_gains_cache(self):
+        """Initialize the instrument gains cache from gui "live_readouts.instrument_gains_default".
+
+        Falls back to Vxyz [12, 12, 24] and AVxyz [552, 552, 189.6] A/V when not configured. Sets
+        ``self.instrument_gains_cache`` (keys "values", "raw", "updated_at", "updated_at_text", "error", "source").
+
+        Returns:
+            None.
+        """
         default_gains = self.gui_default("live_readouts.instrument_gains_default", {})
         if not default_gains:
             default_gains = {
@@ -3002,6 +3995,16 @@ User request: __USER_REQUEST__
             }
 
     def read_fast_live_dashboard_fast_shm(self, gain_x_V=12.0, gain_y_V=12.0, gain_z_V=24.0):
+        """Read the live dashboard from fast SHM monitors only (no PySHM calls, no gate).
+
+        Args:
+            gain_x_V (float, optional): external X piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_y_V (float, optional): external Y piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_z_V (float, optional): external Z piezo amplifier gain (V/V). Defaults to 24.0.
+
+        Returns:
+            tuple: (str: monitor HTML, dict: JSON-safe report), see read_fast_live_dashboard.
+        """
         return self.read_fast_live_dashboard(
             gain_x_V,
             gain_y_V,
@@ -3010,6 +4013,16 @@ User request: __USER_REQUEST__
         )
 
     def read_fast_live_dashboard_fast_shm_html(self, gain_x_V=12.0, gain_y_V=12.0, gain_z_V=24.0):
+        """Timer handler: return only the minimal fast-SHM monitor HTML (see read_fast_live_dashboard_ultra_html).
+
+        Args:
+            gain_x_V (float, optional): external X piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_y_V (float, optional): external Y piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_z_V (float, optional): external Z piezo amplifier gain (V/V). Defaults to 24.0.
+
+        Returns:
+            str: monitor HTML.
+        """
         return self.read_fast_live_dashboard_ultra_html(
             gain_x_V,
             gain_y_V,
@@ -3017,13 +4030,21 @@ User request: __USER_REQUEST__
         )
 
     def read_fast_live_dashboard_ultra_html(self, gain_x_V=12.0, gain_y_V=12.0, gain_z_V=24.0):
-        """
-        Minimal 5 Hz read-only monitor path.
+        """Minimal 5 Hz read-only monitor path.
 
         This avoids per-tick action history, JSON serialization, instrument-gain
         refresh, GVP monitor reads, disk-backed hazard overlays, and calibration
         fitting.  It only reads the fast mapped SHM monitors that are safe to
         sample frequently.
+
+        Args:
+            gain_x_V (float, optional): external X piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_y_V (float, optional): external Y piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_z_V (float, optional): external Z piezo amplifier gain (V/V). Defaults to 24.0.
+
+        Returns:
+            str: monitor HTML (XYZ in V and A, bias V, current nA, GVP u V, PAC amplitude mV, dFreq Hz) or an
+            HTML error box.
         """
         try:
             gxsm = self.runner.connect()
@@ -3057,6 +4078,23 @@ User request: __USER_REQUEST__
             ).format(html.escape("{}: {}".format(type(exc).__name__, exc)))
 
     def read_fast_live_dashboard(self, gain_x_V=12.0, gain_y_V=12.0, gain_z_V=24.0, include_pyshm=True):
+        """Read XYZ/RPSPMC monitors (optionally GVP position via PySHM) and build the live dashboard.
+
+        With ``include_pyshm`` the call takes the operation gate (non-blocking) and also refreshes instrument
+        gains and the live XY calibration source data.
+
+        Args:
+            gain_x_V (float, optional): external X piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_y_V (float, optional): external Y piezo amplifier gain (V/V). Defaults to 12.0.
+            gain_z_V (float, optional): external Z piezo amplifier gain (V/V). Defaults to 24.0.
+            include_pyshm (bool, optional): also read instrument gains and GVP position monitors. Defaults to True.
+
+        Returns:
+            tuple: (str: monitor HTML, dict: JSON-safe report with "timestamp", "units", "values" (monitor V,
+            min/max V, A conversions, bias V, current nA, gvp_u V, pac_ampl mV, pac_dfreq Hz, GVP X/Y/Z A, effective
+            piezo V), "XYZ_monitor", "GVP_position_monitor", "live_xy_calibration", "instrument_gains", "rpspmc";
+            or the gate-blocked dict / {"error", "traceback"}).
+        """
         operation_locked = False
         if include_pyshm:
             operation_blocked = self.acquire_microscope_operation(
@@ -3187,6 +4225,15 @@ User request: __USER_REQUEST__
             return self.live_monitor_html({}, {}), report
 
     def read_instrument_gains_cached(self, max_age_s=10.0):
+        """Return instrument gains from gxsm, cached for ``max_age_s``.
+
+        Args:
+            max_age_s (float, optional): cache lifetime in s. Defaults to 10.0.
+
+        Returns:
+            dict: cache copy with "values" (dict from parse_instrument_gains or None), "raw", "updated_at"
+            (float, epoch s), "updated_at_text" (str), "error" (str | None), "source" (str).
+        """
         now = time.time()
         updated = self.instrument_gains_cache.get("updated_at")
         if (
@@ -3219,6 +4266,17 @@ User request: __USER_REQUEST__
         return dict(self.instrument_gains_cache)
 
     def parse_instrument_gains(self, values):
+        """Normalize gxsm.get_instrument_gains() output.
+
+        Args:
+            values (dict | Sequence[float]): dict with "Vxyz" (amplifier gains) and "AVxyz" (A per controller
+                monitor V) plus other gains, or a legacy sequence [VX, VY, VZ, AVX, AVY, AVZ].
+
+        Returns:
+            dict: "X/Y/Z_amplifier_gain" (float | None), "X/Y/Z_A_to_V" (float | None, A/V), for dict input also
+            "X/Y/Z_A_per_controller_V", "BiasGain", "IVC-nAmpere2V", "IVC-A/V", "nNewton2V", "dHertz2V", "eV2V";
+            plus "raw_names" (list[str]) and "note" (str).
+        """
         if isinstance(values, dict):
             vxyz = list(values.get("Vxyz") or values.get("Vxyz0") or [])
             avxyz = list(values.get("AVxyz") or values.get("AVxyz0") or [])
@@ -3267,10 +4325,28 @@ User request: __USER_REQUEST__
         return parsed
 
     def controller_volts_to_angstrom(self, axis, raw_V):
+        """Convert a raw controller monitor voltage to A using the cached instrument gains.
+
+        Args:
+            axis (str): "X", "Y" or "Z".
+            raw_V (float | None): monitor voltage in V.
+
+        Returns:
+            float | None: position in A, or None if not convertible.
+        """
         gains = InstrumentGains.from_parsed(self.instrument_gains_cache.get("values") or {})
         return gains.controller_volts_to_A(axis, raw_V)
 
     def read_dconf_scan_range_cached(self, max_age_s=10.0):
+        """Return the gxsm scan RangeX/RangeY (A) from dconf, falling back to runner scan settings; cached.
+
+        Args:
+            max_age_s (float, optional): cache lifetime in s. Defaults to 10.0.
+
+        Returns:
+            dict: "values" ({"RangeX", "RangeY"} in A, or None), "updated_at" (float, epoch s), "updated_at_text"
+            (str), "error" (str | None), "source" (str).
+        """
         now = time.time()
         updated = self.dconf_scan_range_cache.get("updated_at")
         if (
@@ -3312,6 +4388,12 @@ User request: __USER_REQUEST__
         return dict(self.dconf_scan_range_cache)
 
     def live_xy_range_A(self):
+        """Return the largest current scan range for the live XY display.
+
+        Returns:
+            tuple: (float: range in A, > 0; falls back to gui "live_readouts.xy_range_A", dict: dconf range cache
+            record).
+        """
         rec = self.read_dconf_scan_range_cached()
         values = rec.get("values") or {}
         candidates = []
@@ -3338,6 +4420,12 @@ User request: __USER_REQUEST__
         return max(float(range_A), 1e-9), rec
 
     def live_scan_half_ranges_A(self):
+        """Return half the current scan ranges (A) for the live XY gauges.
+
+        Returns:
+            dict: "x_half_A" (float, A), "y_half_A" (float, A), "max_half_A" (float, A), "source" (dict, dconf
+            range cache record).
+        """
         rec = self.read_dconf_scan_range_cached()
         values = rec.get("values") or {}
         fallback = None
@@ -3347,6 +4435,15 @@ User request: __USER_REQUEST__
             fallback = {}
 
         def one_axis(name, default):
+            """Return half of a scan range from dconf values, then runner settings, else the default.
+
+            Args:
+                name (str): "RangeX" or "RangeY".
+                default (float): half range in A used when no positive finite range is available.
+
+            Returns:
+                float: half range in A.
+            """
             for source in (values,):
                 try:
                     val = abs(float(source.get(name)))
@@ -3374,6 +4471,16 @@ User request: __USER_REQUEST__
         }
 
     def read_dconf_xyz_limits_cached(self, max_age_s=10.0):
+        """Return XYZ display limits (A) from scan half-ranges and the dconf Z position adjustment; cached.
+
+        Args:
+            max_age_s (float, optional): cache lifetime in s. Defaults to 10.0.
+
+        Returns:
+            dict: "values" (dict with "x_abs_limit_A", "y_abs_limit_A", "xy_source", "z_abs_limit_A",
+            "z_adjustment_range_A" [min, max], "z_source"; or None), "updated_at" (float), "updated_at_text" (str),
+            "error" (str | None), "source" (str).
+        """
         now = time.time()
         updated = self.dconf_xyz_limit_cache.get("updated_at")
         if (
@@ -3417,6 +4524,14 @@ User request: __USER_REQUEST__
         return dict(self.dconf_xyz_limit_cache)
 
     def axis_A_per_controller_V(self, axis):
+        """Return the absolute A-per-controller-volt scale for an axis from the cached instrument gains.
+
+        Args:
+            axis (str): "X", "Y" or "Z".
+
+        Returns:
+            float | None: scale in A/V, or None if unknown or ~0.
+        """
         gains = InstrumentGains.from_parsed(self.instrument_gains_cache.get("values") or {})
         scale = gains.axis_scale_A_per_V(axis)
         try:
@@ -3427,12 +4542,41 @@ User request: __USER_REQUEST__
         return None
 
     def axis_A_per_configured_controller_V(self, axis):
+        """Alias of axis_A_per_controller_V.
+
+        Args:
+            axis (str): "X", "Y" or "Z".
+
+        Returns:
+            float | None: scale in A/V, or None.
+        """
         return self.axis_A_per_controller_V(axis)
 
     def z_local_gauge_limit_A(self, values, gauge_limits):
+        """Return the Z gauge full-scale limit in A.
+
+        Args:
+            values (dict): live monitor values (passed through, unused).
+            gauge_limits (dict): gauge limits; "z_monitor_A" (A) is the fallback (default 1000 A).
+
+        Returns:
+            float: Z gauge limit in A (> 0).
+        """
         return self.live_monitor_axis_limit_A(values, "z", gauge_limits.get("z_monitor_A", 1000.0))
 
     def live_monitor_axis_limit_A(self, values, axis, fallback):
+        """Return a gauge full-scale limit in A from configured raw-volt limits and the instrument gains.
+
+        Uses gui "live_readouts.gauge_limits.<axis>_raw_V" (or "xy_raw_V") times the A/V scale.
+
+        Args:
+            values (dict): live monitor values (unused).
+            axis (str): "x", "y" or "z".
+            fallback (float): limit in A when no raw limit or scale is available.
+
+        Returns:
+            float: limit in A (> 0).
+        """
         axis = str(axis).lower()
         gauge_limits = self.gui_default("live_readouts.gauge_limits", {})
         raw_limit = self.float_or_none(gauge_limits.get("{}_raw_V".format(axis)))
@@ -3444,6 +4588,15 @@ User request: __USER_REQUEST__
         return max(abs(float(fallback)), 1e-9)
 
     def mul_or_none(self, value, factor):
+        """Multiply two values as floats, returning None on None/invalid input.
+
+        Args:
+            value (Any): first factor (None -> None).
+            factor (Any): second factor.
+
+        Returns:
+            float | None: product or None.
+        """
         try:
             if value is None:
                 return None
@@ -3452,6 +4605,14 @@ User request: __USER_REQUEST__
             return None
 
     def float_or_none(self, value):
+        """Convert to a finite float or None.
+
+        Args:
+            value (Any): value to convert.
+
+        Returns:
+            float | None: finite float, or None for None, non-numeric or non-finite input.
+        """
         try:
             if value is None:
                 return None
@@ -3461,6 +4622,14 @@ User request: __USER_REQUEST__
             return None
 
     def first_float(self, *values):
+        """Return the first argument convertible to a finite float.
+
+        Args:
+            *values (Any): candidate values in priority order.
+
+        Returns:
+            float | None: first finite float, or None.
+        """
         for value in values:
             val = self.float_or_none(value)
             if val is not None:
@@ -3468,6 +4637,14 @@ User request: __USER_REQUEST__
         return None
 
     def fmt6(self, value):
+        """Format a number with 6 significant digits.
+
+        Args:
+            value (Any): number to format.
+
+        Returns:
+            str: "{:.6g}" formatted value, or "n/a" for None/non-finite/non-numeric input.
+        """
         if value is None:
             return "n/a"
         try:
@@ -3478,13 +4655,21 @@ User request: __USER_REQUEST__
             return "n/a"
 
     def update_live_xy_calibration(self, values):
-        """
-        Fit local ScanX/Y Angstrom as an affine function of raw controller Volts.
+        """Fit local ScanX/Y Angstrom as an affine function of raw controller Volts.
 
         A simple local_A/raw_V ratio causes a 1/x artifact while scanning.  Use
         recent live samples and fit `local_A = slope * raw_V + intercept`
         instead.  The fitted inverse then maps known hazard local-A positions
         back into the fixed raw-voltage panel.
+
+        Keeps the last 240 distinct samples per axis; fits only with >= 12 samples spanning >= 0.25 V and
+        >= 25 A. Updates ``self.live_xy_calibration`` in place.
+
+        Args:
+            values (dict): live values with "x_monitor_V"/"y_monitor_V" (V) and "gvp_x_A"/"gvp_y_A" (A).
+
+        Returns:
+            None.
         """
         updated = False
         for axis, v_key, a_key in (
@@ -3534,6 +4719,15 @@ User request: __USER_REQUEST__
             self.live_xy_calibration["source"] = "linear fit: GVP local ScanX/ScanY A = slope * raw rt_query_xyz V + intercept"
 
     def local_scan_A_to_raw_V(self, axis, local_A):
+        """Map a local scan coordinate (A) to the raw monitor voltage via the inverse live XY fit.
+
+        Args:
+            axis (str): "x" or "y".
+            local_A (float): local scan position in A.
+
+        Returns:
+            float | None: raw controller voltage in V, or None if the axis is not calibrated.
+        """
         slope = self.live_xy_calibration.get("{}_slope_A_per_V".format(axis))
         intercept = self.live_xy_calibration.get("{}_intercept_A".format(axis))
         if slope is None or intercept is None:
@@ -3544,6 +4738,21 @@ User request: __USER_REQUEST__
         return (float(local_A) - float(intercept)) / slope
 
     def gauge_row(self, label, value, unit, limit, bipolar=True, danger_note=""):
+        """Render one horizontal bar gauge row as HTML.
+
+        The bar turns red at >= 90 % of the limit.
+
+        Args:
+            label (str): row label.
+            value (float | None): value to display (non-finite shows "n/a" and a grey bar).
+            unit (str): unit text, e.g. "A", "V", "nA".
+            limit (float | None): full-scale magnitude (None -> 1.0).
+            bipolar (bool, optional): centered +/-limit scale (True) or 0..limit (False). Defaults to True.
+            danger_note (str, optional): optional red note under the row (HTML). Defaults to "".
+
+        Returns:
+            str: HTML snippet.
+        """
         try:
             v = float(value)
             finite = np.isfinite(v)
@@ -3594,6 +4803,20 @@ User request: __USER_REQUEST__
         )
 
     def known_large_hazards_for_live_xy(self, max_items=80, include_memory_file=True):
+        """Collect known large hazards (world A) from the latest planner analysis and landscape memory.
+
+        Only hazards flagged "count_for_offset_stop" or "avoid_for_clean_area" are kept; pixel positions are
+        converted to world coordinates when needed; duplicates within ~10 A are dropped. Sorted: offset-stop
+        hazards first, then by descending |dz_peak_A|.
+
+        Args:
+            max_items (int, optional): maximum number of hazards returned. Defaults to 80.
+            include_memory_file (bool, optional): also read <output_dir>/landscape_memory.json. Defaults to True.
+
+        Returns:
+            list[dict]: hazard dicts (original keys plus "world_x_A"/"world_y_A" (float, A), "memory_timestamp",
+            "scan_settings" (dict), "source" (str)).
+        """
         entries = []
         latest = self.tip_planner_state.get("last_analysis") if hasattr(self, "tip_planner_state") else None
         if isinstance(latest, dict) and latest.get("hazards") is not None:
@@ -3675,6 +4898,12 @@ User request: __USER_REQUEST__
         return hazards[:int(max_items)]
 
     def live_xy_scan_settings(self):
+        """Return current scan settings for the live XY display, falling back to the last planner analysis.
+
+        Returns:
+            dict: scan settings with keys such as "RangeX"/"RangeY" (A), "OffsetX"/"OffsetY" (A), "Rotation" (deg);
+            may be empty.
+        """
         settings = {}
         try:
             settings = dict(self.runner._scan_settings(0))
@@ -3699,10 +4928,30 @@ User request: __USER_REQUEST__
         return settings
 
     def world_to_current_local_scan_A(self, world_x_A, world_y_A, settings):
+        """Convert world coordinates to local scan-frame coordinates for the given scan settings.
+
+        Args:
+            world_x_A (float): world X in A.
+            world_y_A (float): world Y in A.
+            settings (dict): scan settings (OffsetX/Y in A, Rotation in deg, ...), see ScanGeometry.from_settings.
+
+        Returns:
+            tuple[float, float]: (local x in A, local y in A).
+        """
         local = ScanGeometry.from_settings(settings).world_to_local(world_x_A, world_y_A)
         return float(local.x_A), float(local.y_A)
 
     def cluster_live_xy_hazard_points(self, points, panel_px=180.0, threshold_px=18.0):
+        """Greedily cluster hazard markers in panel pixel space and draw outlines around clusters of >= 2.
+
+        Args:
+            points (list[dict]): markers with "left_pct" and "top_pct" (float, % of panel) and "hazard" (dict).
+            panel_px (float, optional): panel size in px. Defaults to 180.0.
+            threshold_px (float, optional): cluster join distance in px. Defaults to 18.0.
+
+        Returns:
+            tuple: (str: HTML outline divs joined by newlines, int: number of outlines).
+        """
         clusters = []
         for point in points:
             px = float(point["left_pct"]) * panel_px / 100.0
@@ -3752,6 +5001,17 @@ User request: __USER_REQUEST__
         return "\n".join(outlines), len(outlines)
 
     def fallback_scan_frame_hazard_voltage(self, local_x, local_y, settings, limit):
+        """Map a local scan position to a nominal +/-limit display scale using the scan half-ranges.
+
+        Args:
+            local_x (float): local scan X in A.
+            local_y (float): local scan Y in A.
+            settings (dict): scan settings with "RangeX"/"RangeY" in A.
+            limit (float): display limit (e.g. controller V) corresponding to the half range.
+
+        Returns:
+            tuple: (float | None, float | None) scaled X and Y; (None, None) if ranges are missing.
+        """
         try:
             range_x = max(abs(float(settings.get("RangeX"))), 1e-9)
             range_y = max(abs(float(settings.get("RangeY"))), 1e-9)
@@ -3763,6 +5023,18 @@ User request: __USER_REQUEST__
         )
 
     def live_xy_hazard_overlay(self, values, half_range_A, include_memory_file=True):
+        """Build HTML hazard markers (red x) and cluster outlines for the live XY panel.
+
+        Hazards are plotted in world/controller A; those outside +/-half_range_A are not drawn.
+
+        Args:
+            values (dict): live monitor values (unused, kept for signature compatibility).
+            half_range_A (float): panel half range in A.
+            include_memory_file (bool, optional): include landscape_memory.json hazards. Defaults to True.
+
+        Returns:
+            tuple: (str: overlay HTML, str: note text with visible/total/outline counts or an error note).
+        """
         try:
             half_range_A = max(abs(float(half_range_A)), 1e-9)
             hazards = self.known_large_hazards_for_live_xy(
@@ -3848,6 +5120,16 @@ User request: __USER_REQUEST__
             return "", "Hazard overlay unavailable: {}: {}".format(type(exc).__name__, exc)
 
     def xy_position_html(self, values, raw_limit_V=10.0):
+        """Render the live XY controller/world position panel (crosshair plus hazard overlay) as HTML.
+
+        Args:
+            values (dict): live values with "x_monitor_A"/"y_monitor_A" (A), "x_monitor_V"/"y_monitor_V" (V) and
+                "xy_monitor_A_source" (str).
+            raw_limit_V (float, optional): unused; the scale comes from configured gauge limits. Defaults to 10.0.
+
+        Returns:
+            str: HTML snippet.
+        """
         half_ranges = self.live_scan_half_ranges_A()
         x_limit = self.live_monitor_axis_limit_A(values, "x", half_ranges["x_half_A"])
         y_limit = self.live_monitor_axis_limit_A(values, "y", half_ranges["y_half_A"])
@@ -3929,6 +5211,16 @@ User request: __USER_REQUEST__
         )
 
     def live_monitor_html(self, values, gains):
+        """Render the full live monitor (gauges for X/Y/Z A, bias V, current nA, GVP U V, PAC ampl mV,
+        PAC dFreq Hz plus the XY panel) as HTML.
+
+        Args:
+            values (dict): live values as produced by read_fast_live_dashboard ({} renders empty gauges).
+            gains (dict): external amplifier gains {"x", "y", "z"} (unused in the rendering).
+
+        Returns:
+            str: HTML snippet.
+        """
         x_label = "X local"
         y_label = "Y local"
         z_label = "Z local"
@@ -3968,6 +5260,18 @@ User request: __USER_REQUEST__
 """.format(rows="\n".join(rows), xy_panel=xy_panel)
 
     def live_monitor_fast_html(self, values, gains):
+        """Render the lightweight 5 Hz live monitor HTML (gauges plus 240 px XY panel, in-memory hazards only).
+
+        X/Y/Z gauge limits are max(A/V scale * live_readouts.max_controller_voltage_V, configured A limit).
+
+        Args:
+            values (dict): values with "x/y/z_monitor_A" (A), "bias_V" (V), "current_nA" (nA), "gvp_u_V" (V),
+                "pac_ampl_mV" (mV), "pac_dfreq_Hz" (Hz).
+            gains (dict): external amplifier gains {"x", "y", "z"} (unused in the rendering).
+
+        Returns:
+            str: HTML snippet.
+        """
         gauge_limits = self.gui_default("live_readouts.gauge_limits", {})
         controller_limit_V = abs(float(self.gui_default("live_readouts.max_controller_voltage_V", 5.0)))
         x_limit_A = max(
@@ -4054,6 +5358,15 @@ User request: __USER_REQUEST__
         )
 
     def xyz_monitor_position_context(self, monitor):
+        """Estimate world position context for raw XYZ monitor volts from gxsm Offset + Scan settings.
+
+        Args:
+            monitor (Sequence[float] | None): [X, Y, Z] monitor values in controller V.
+
+        Returns:
+            dict: "note" (str), "gxsm_position_A" (dict: world_x/y_A_approx, offset_x/y_A, scan_x/y_A in A,
+            rotation_deg), "instant_scale_estimate_A_per_V" (dict x/y in A/V, rough), or "position_context_error".
+        """
         context = {
             "note": (
                 "XYZ monitor values are controller Volts. X/Y Angstrom context "
@@ -4089,12 +5402,27 @@ User request: __USER_REQUEST__
         return context
 
     def read_rpspmc_monitor(self):
+        """Gradio handler: read the RPSPMC monitor (bias, current, GVP, PAC).
+
+        Returns:
+            dict: JSON-safe monitor dict (e.g. "bias" V, "current" nA, "gvp", "pac", "time"), or
+            {"error", "traceback"}.
+        """
         try:
             return self.jsonable(self.runner.read_rpspmc_monitor())
         except Exception as exc:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def sample_dfrequency(self, count, delay_s):
+        """Gradio handler: sample the PAC dFreq (frequency shift) repeatedly via the activity controller.
+
+        Args:
+            count (int | float): number of samples.
+            delay_s (float): delay between samples in s.
+
+        Returns:
+            dict: JSON-safe sampling report (dFreq values in Hz and statistics), or {"error", "traceback"}.
+        """
         try:
             report = self.activity.sample_dfrequency(
                 count=int(count),
@@ -4105,6 +5433,17 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def require_level3_confirmation(self, confirm_text, arm, action_name):
+        """Gate for Level-3 actions: control level 3, arm checkbox and the exact "level3_extra_confirmation" phrase.
+
+        Args:
+            confirm_text (str): text typed by the operator.
+            arm (bool): Level-3 arm checkbox value.
+            action_name (str): action description for the messages.
+
+        Returns:
+            dict | None: None if allowed, otherwise a blocked/cancelled dict (see require_control_level,
+            require_arm) or {"cancelled": "Type '<phrase>' to <action_name>."}.
+        """
         blocked = self.require_control_level(3, action_name)
         if blocked:
             return blocked
@@ -4117,6 +5456,16 @@ User request: __USER_REQUEST__
         return None
 
     def require_level3_large_motion_confirmation(self, confirm_text, arm, action_name):
+        """Gate for large Level-3 coarse motion: level 3, arm and the "level3_large_motion_confirmation" phrase.
+
+        Args:
+            confirm_text (str): text typed by the operator.
+            arm (bool): Level-3 arm checkbox value.
+            action_name (str): action description for the messages.
+
+        Returns:
+            dict | None: None if allowed, otherwise a blocked/cancelled dict.
+        """
         blocked = self.require_control_level(3, action_name)
         if blocked:
             return blocked
@@ -4129,12 +5478,22 @@ User request: __USER_REQUEST__
         return None
 
     def level3_telemetry(self):
+        """Gradio handler: read Level-3 (THV coarse controller) telemetry, read-only.
+
+        Returns:
+            dict: JSON-safe telemetry, or {"error", "traceback"}.
+        """
         try:
             return self.jsonable(self.level3.telemetry())
         except Exception as exc:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def level3_emergency_stop_coarse_motion(self):
+        """Gradio handler: emergency stop of all coarse motion (no gate, always allowed).
+
+        Returns:
+            dict: JSON-safe action record, or {"error", "traceback"}.
+        """
         try:
             rec = self.level3.emergency_stop_coarse_motion()
             return self.jsonable(rec.__dict__)
@@ -4142,6 +5501,16 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def level3_set_script_control(self, enabled, confirm_text, arm):
+        """Gradio handler: enable/disable THV script control (Level-3 gated).
+
+        Args:
+            enabled (bool): True to enable script control.
+            confirm_text (str): Level-3 confirmation phrase typed by the operator.
+            arm (bool): Level-3 arm checkbox.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error", "traceback"}.
+        """
         blocked = self.require_level3_confirmation(
             confirm_text,
             arm,
@@ -4156,6 +5525,19 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def level3_coarse_z_down(self, burstcount, confirm_text, arm):
+        """Gradio handler: coarse Z move towards the sample (direction -1) with configured period/voltage limits.
+
+        Uses safety limits level3_z_down_period_s (s), level3_z_down_voltage_V (V), level3_z_down_max_burstcount and
+        level3_z_down_max_voltage_V (V).
+
+        Args:
+            burstcount (int | float): number of coarse step bursts.
+            confirm_text (str): Level-3 confirmation phrase typed by the operator.
+            arm (bool): Level-3 arm checkbox.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error", "traceback"}.
+        """
         blocked = self.require_level3_confirmation(
             confirm_text,
             arm,
@@ -4187,6 +5569,21 @@ User request: __USER_REQUEST__
         confirm_text,
         arm,
     ):
+        """Gradio handler: THV coarse move on one axis (Level-3 gated, limits enforced).
+
+        Args:
+            channel (str): axis "X", "Y" or "Z" (case-insensitive).
+            direction (str): "+..." or "-..." (only a leading "-" matters).
+            burstcount (int | float): number of bursts, limited by level3_max_coarse_burstcount.
+            period_s (float): step period in s, must be inside level3_coarse_period_s_range.
+            voltage_V (float): step voltage in V, limited by level3_max_coarse_voltage_V.
+            confirm_text (str): Level-3 confirmation phrase typed by the operator.
+            arm (bool): Level-3 arm checkbox.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error", "traceback"} (also for
+            validation errors).
+        """
         blocked = self.require_level3_confirmation(
             confirm_text,
             arm,
@@ -4231,6 +5628,19 @@ User request: __USER_REQUEST__
         confirm_text,
         arm,
     ):
+        """Gradio handler: large THV coarse move (fixed 0.5 s period), gated by the large-motion confirmation.
+
+        Args:
+            channel (str): axis "X", "Y" or "Z" (case-insensitive).
+            direction (str): "+..." or "-..." (only a leading "-" matters).
+            burstcount (int | float): number of bursts, limited by level3_max_large_coarse_burstcount.
+            voltage_V (float): step voltage in V, limited by level3_max_coarse_voltage_V.
+            confirm_text (str): large-motion confirmation phrase typed by the operator.
+            arm (bool): Level-3 arm checkbox.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error", "traceback"}.
+        """
         blocked = self.require_level3_large_motion_confirmation(
             confirm_text,
             arm,
@@ -4268,6 +5678,23 @@ User request: __USER_REQUEST__
         confirm_text,
         arm,
     ):
+        """Gradio handler: protected auto approach (coarse steps + feedback checks), Level-3 gated.
+
+        Output files use the prefix <output_dir>/gui_level3_auto_approach.
+
+        Args:
+            current_nA (float): approach current setpoint in nA.
+            coarse_steps_per_cycle (int | float): coarse steps per approach cycle.
+            max_total_steps (int | float): total step budget, <= level3_max_auto_approach_steps.
+            max_abs_dFreq_Hz (float): abort threshold for |dFreq| in Hz, <= level3_max_abs_dFreq_Hz.
+            check_timeout_s (float): per-cycle check timeout in s.
+            confirm_text (str): Level-3 confirmation phrase typed by the operator.
+            arm (bool): Level-3 arm checkbox.
+
+        Returns:
+            dict: JSON-safe approach record, a blocked/cancelled dict, or {"error", "traceback"} (also for limit
+            violations).
+        """
         blocked = self.require_level3_confirmation(
             confirm_text,
             arm,
@@ -4304,6 +5731,14 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def start_scan(self, arm):
+        """Start the gxsm scan (Level 1 + arm, under the operation gate).
+
+        Args:
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled/busy dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "start scan")
         if blocked:
             return blocked
@@ -4316,6 +5751,11 @@ User request: __USER_REQUEST__
         )
 
     def _start_scan_unlocked(self):
+        """Send gxsm "startscan" without gates (caller holds the operation gate).
+
+        Returns:
+            dict: JSON-safe action record, or {"error", "traceback"}.
+        """
         try:
             rec = self.runner.call_gxsm("startscan", name="start_scan")
             return self.jsonable(rec.__dict__)
@@ -4323,6 +5763,14 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def stop_scan(self, arm):
+        """Stop the gxsm scan (Level 1 + arm, under the operation gate).
+
+        Args:
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled/busy dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "stop scan")
         if blocked:
             return blocked
@@ -4335,6 +5783,11 @@ User request: __USER_REQUEST__
         )
 
     def _stop_scan_unlocked(self):
+        """Send gxsm "stopscan" without gates (caller holds the operation gate).
+
+        Returns:
+            dict: JSON-safe action record, or {"error", "traceback"}.
+        """
         try:
             rec = self.runner.call_gxsm("stopscan", name="stop_scan")
             return self.jsonable(rec.__dict__)
@@ -4342,6 +5795,14 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def restart_scan(self, arm):
+        """Restart the scan: stop, wait, AutoSave check, start (Level 1 + arm, under the operation gate).
+
+        Args:
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: result of _restart_scan_unlocked, or a blocked/cancelled/busy dict.
+        """
         blocked = self.require_control_level(1, "restart scan")
         if blocked:
             return blocked
@@ -4354,6 +5815,12 @@ User request: __USER_REQUEST__
         )
 
     def read_autosave_check_status_unlocked(self):
+        """Query the gxsm AutoSave check-button state, trying the configured GETCHECK actions in order.
+
+        Returns:
+            dict: "status" (Any, gxsm reply or None), "action" (str | None, action that worked), "tried_actions"
+            (list), optional "note" (str); {"dry_run": True, ...} in dry-run mode.
+        """
         actions = self.controller_default(
             "scan_restart.autosave_check_actions",
             ["GETCHECK-AutoSave", "GETCHECK-autosave", "GETCHECK-AUTOSAVE"],
@@ -4388,6 +5855,12 @@ User request: __USER_REQUEST__
         }
 
     def _restart_scan_unlocked(self):
+        """Run stopscan -> wait (scan_restart.autosave_wait_s) -> AutoSave check -> startscan without gates.
+
+        Returns:
+            dict: JSON-safe "sequence" (str), "wait_s" (float, s), "stop_scan" (dict), "autosave_check" (dict),
+            "start_scan" (dict) and "error" ("stop_scan_failed" | "start_scan_failed") on failure.
+        """
         wait_s = float(self.controller_default("scan_restart.autosave_wait_s", 2.0))
         result = {
             "sequence": "stopscan -> wait -> autosave CHECK status -> startscan",
@@ -4410,6 +5883,15 @@ User request: __USER_REQUEST__
         return self.jsonable(result)
 
     def set_bias(self, bias_V, arm):
+        """Set the sample bias (Level 1 + arm, under the operation gate).
+
+        Args:
+            bias_V (float): bias in V; |bias| is limited by level1_max_abs_bias_V.
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled/busy dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set bias")
         if blocked:
             return blocked
@@ -4422,6 +5904,14 @@ User request: __USER_REQUEST__
         )
 
     def _set_bias_unlocked(self, bias_V):
+        """Write the bias without gates (caller holds the operation gate).
+
+        Args:
+            bias_V (float): bias in V.
+
+        Returns:
+            dict: JSON-safe action record, or {"error", "traceback"}.
+        """
         try:
             rec = self.runner.set_live_bias(
                 float(bias_V),
@@ -4432,6 +5922,16 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_current(self, current, unit, arm):
+        """Set the tunneling current setpoint (Level 1 + arm, under the operation gate).
+
+        Args:
+            current (float): setpoint value in ``unit``; limited by level1_max_current_nA.
+            unit (str): "nA" or "pA".
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled/busy dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set current setpoint")
         if blocked:
             return blocked
@@ -4444,6 +5944,15 @@ User request: __USER_REQUEST__
         )
 
     def _set_current_unlocked(self, current, unit):
+        """Write the current setpoint without gates (caller holds the operation gate).
+
+        Args:
+            current (float): setpoint value in ``unit``.
+            unit (str): "nA" or "pA".
+
+        Returns:
+            dict: JSON-safe action record, or {"error", "traceback"}.
+        """
         try:
             rec = self.runner.set_live_current_setpoint(
                 float(current),
@@ -4455,6 +5964,16 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_scan_speed(self, speed_A_s, range_A, arm):
+        """Set the scan speed (Level 1 + arm, under the operation gate).
+
+        Args:
+            speed_A_s (float): scan speed in A/s.
+            range_A (float): current scan range in A (used by the runner to derive line timing).
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled/busy dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set scan speed")
         if blocked:
             return blocked
@@ -4467,6 +5986,15 @@ User request: __USER_REQUEST__
         )
 
     def _set_scan_speed_unlocked(self, speed_A_s, range_A):
+        """Write the scan speed without gates (caller holds the operation gate).
+
+        Args:
+            speed_A_s (float): scan speed in A/s.
+            range_A (float): scan range in A.
+
+        Returns:
+            dict: JSON-safe action record, or {"error", "traceback"}.
+        """
         try:
             rec = self.runner.set_live_scan_speed(
                 speed_A_per_s=float(speed_A_s),
@@ -4477,6 +6005,17 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_feedback_cp_ci(self, cp_dB, ci_dB, arm):
+        """Set the Z feedback CP and CI gains (Level 1 + arm; both within level1_feedback_cp_ci_range_dB).
+
+        Args:
+            cp_dB (float): proportional gain in dB (dsp-fbs-cp).
+            ci_dB (float): integral gain in dB (dsp-fbs-ci).
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: {"cp": dict, "ci": dict} JSON-safe action records, a blocked/cancelled dict, or
+            {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set feedback CP/CI")
         if blocked:
             return blocked
@@ -4504,6 +6043,17 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_scan_geometry(self, range_A, points, arm):
+        """Set a square scan range and point count (Level 1 + arm, within level1_scan_range_A/level1_scan_points).
+
+        Args:
+            range_A (float): scan range in A (X and Y).
+            points (int | float): points per line (X and Y).
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record plus "informative_steps_A" ({"StepsX", "StepsY"} in A = range/(points-1),
+            "note"), a blocked/cancelled dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set scan geometry")
         if blocked:
             return blocked
@@ -4542,6 +6092,15 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_rotation(self, rotation_deg, arm):
+        """Set the scan rotation (Level 1 + arm, within level1_rotation_deg).
+
+        Args:
+            rotation_deg (float): rotation in deg.
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set scan rotation")
         if blocked:
             return blocked
@@ -4559,6 +6118,16 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_offset_axis(self, axis, offset_A, arm):
+        """Set OffsetX or OffsetY (Level 1 + arm).
+
+        Args:
+            axis (str): "x" or "y".
+            offset_A (float): offset in A (world coordinates).
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error": str[, "traceback": str]}.
+        """
         axis = str(axis).lower()
         if axis not in ("x", "y"):
             return {"error": "Offset axis must be `x` or `y`."}
@@ -4577,6 +6146,17 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_offset_xy(self, offset_x_A, offset_y_A, arm):
+        """Set OffsetX and OffsetY (Level 1 + arm).
+
+        Args:
+            offset_x_A (float): OffsetX in A.
+            offset_y_A (float): OffsetY in A.
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: {"OffsetX": dict, "OffsetY": dict} JSON-safe action records, a blocked/cancelled dict, or
+            {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set OffsetX/Y")
         if blocked:
             return blocked
@@ -4594,6 +6174,17 @@ User request: __USER_REQUEST__
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def set_scan_geometry_and_rotation(self, range_A, points, rotation_deg, arm):
+        """Set scan range/points and then rotation (Level 1 + arm); rotation is skipped if geometry fails.
+
+        Args:
+            range_A (float): scan range in A.
+            points (int | float): points per line.
+            rotation_deg (float): rotation in deg.
+            arm (bool): arm checkbox value.
+
+        Returns:
+            dict: {"geometry": dict, "rotation": dict | None}, or a blocked/cancelled dict.
+        """
         blocked = self.require_control_level(1, "set scan geometry and rotation")
         if blocked:
             return blocked
@@ -4607,6 +6198,16 @@ User request: __USER_REQUEST__
         return {"geometry": geometry, "rotation": rotation}
 
     def set_scan_slope(self, slope_x=None, slope_y=None, arm=False):
+        """Set the scan slope (plane leveling) compensation (Level 1 + arm, |slope| <= level1_max_abs_scan_slope).
+
+        Args:
+            slope_x (float | None, optional): X slope in A/A; None leaves it unchanged. Defaults to None.
+            slope_y (float | None, optional): Y slope in A/A; None leaves it unchanged. Defaults to None.
+            arm (bool, optional): arm checkbox value. Defaults to False.
+
+        Returns:
+            dict: JSON-safe action record, a blocked/cancelled dict, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "set scan slope")
         if blocked:
             return blocked
@@ -4625,7 +6226,19 @@ User request: __USER_REQUEST__
 
     # ---------- Scan Leveling tab: robust level check (same code as the agent's level-check step) ----------
     def level_figure(self, report=None):
-        """recent-line mean profile with the robust slope and the plain line fit, plus the slope histogram"""
+        """recent-line mean profile with the robust slope and the plain line fit, plus the slope histogram
+
+        Uses ``self._ag_level_last`` (set by _ag_robust_fast_x_slope: "xa" (np.ndarray, shape (nx,), A), "prof"
+        (np.ndarray, shape (nx,), height in A), "slope"/"fit" (float, A/A), "flat" (float, 0..1), "y0"/"yn" (int,
+        line range), "d" (np.ndarray, pixel slopes in A/A), "keep_lo"/"keep_hi" (float, A/A)). Without a
+        measurement the report is printed as text instead.
+
+        Args:
+            report (dict | None, optional): report shown as text when there is no measurement. Defaults to None.
+
+        Returns:
+            matplotlib.figure.Figure: two-panel figure (profile, slope histogram).
+        """
         import numpy as np
         L = getattr(self, "_ag_level_last", None)
         fig, (a1, a2) = plt.subplots(1, 2, figsize=(10, 3.8), constrained_layout=True,
@@ -4662,7 +6275,17 @@ User request: __USER_REQUEST__
         return fig
 
     def level_robust_measure(self, line_count):
-        """read only: robust fast-axis slope of the recent lines of the running scan (CH0 topography)"""
+        """read only: robust fast-axis slope of the recent lines of the running scan (CH0 topography)
+
+        Args:
+            line_count (int | float): number of recent scan lines to use.
+
+        Returns:
+            tuple: (matplotlib.figure.Figure: level_figure, dict: report with "slope_A_per_A" (float, A/A),
+            "plain_fit_slope_A_per_A" (float | None), "flat_fraction" (float 0..1), "mostly_flat" (bool), "level_ok"
+            (bool), "limit_A_per_A" (float), "rotation_deg" (float), "corrects" (str, slope key corrected),
+            "current_slope_x"/"current_slope_y"; or {"dry_run": True} / {"error", "traceback"}).
+        """
         if self.runner.dry_run:
             return self.level_figure({"dry_run": True}), {"dry_run": True}
         try:
@@ -4682,7 +6305,24 @@ User request: __USER_REQUEST__
 
     def level_robust_correct(self, line_count, sign, gain, max_abs_delta, verify_delay_s, verify_lines, max_slope, arm):
         """level check + correction (agent's level-check step): only on a mostly flat surface, |delta| limited,
-        verified after the delay; if worse the previous value is restored"""
+        verified after the delay; if worse the previous value is restored
+
+        Level 1 + arm required; runs under the (non-blocking) operation gate.
+
+        Args:
+            line_count (int | float): recent scan lines to evaluate (waits up to 15 s for them).
+            sign (float): sign factor of the correction (dsp-adv-scan-slope += sign * gain * slope).
+            gain (float): correction gain (fraction of the measured slope applied).
+            max_abs_delta (float): maximum |slope change| per correction in A/A.
+            verify_delay_s (float): wait before verification in s.
+            verify_lines (int | float): scan lines used for verification.
+            max_slope (float): |slope| in A/A considered level.
+            arm (bool): arm checkbox value.
+
+        Returns:
+            tuple: (matplotlib.figure.Figure: level_figure, dict: JSON-safe level-check result, or a
+            blocked/cancelled/busy dict or {"error", "traceback"}).
+        """
         blocked = self.require_control_level(1, "scan leveling correction") or self.require_arm(arm, "apply the leveling correction")
         if blocked:
             return self.level_figure(blocked), blocked
@@ -4703,6 +6343,21 @@ User request: __USER_REQUEST__
 
 
 def build_ui(backend):
+    """Build the Gradio Blocks UI and wire all tabs to the backend handlers.
+
+    Tabs: Control Level, Chat, Live Microscope State Monitor, Scan Image, Tip / Landscape Analysis, Tip Tune
+    Planner, Scan Leveling, GVP, Level 3 Protected, Armed Actions, plus the approach/agent tabs and lifecycle
+    controls from the mixin modules.
+
+    Args:
+        backend (MicroscopeGradioBackend): backend providing all event handlers and config defaults.
+
+    Returns:
+        gradio.Blocks: the UI (not launched).
+
+    Raises:
+        SystemExit: if gradio is not installed.
+    """
     try:
         import gradio as gr
     except ModuleNotFoundError as exc:
@@ -4903,6 +6558,14 @@ def build_ui(backend):
             )
             if hasattr(ana_plot, "select"):
                 def _analysis_plot_select(evt):
+                    """Analysis plot click handler: select the nearest flat candidate.
+
+                    Args:
+                        evt (gradio.SelectData): plot select event.
+
+                    Returns:
+                        tuple: (int: candidate index, matplotlib Figure: re-plotted analysis, dict: selection report).
+                    """
                     return backend.tip_planner_select_candidate_from_plot(evt)
 
                 ana_plot.select(
@@ -5068,6 +6731,14 @@ def build_ui(backend):
             )
             if hasattr(planner_plot, "select"):
                 def _planner_plot_select(evt):
+                    """Planner plot click handler: select the nearest flat candidate.
+
+                    Args:
+                        evt (gradio.SelectData): plot select event.
+
+                    Returns:
+                        tuple: (int: candidate index, matplotlib Figure: re-plotted analysis, dict: selection report).
+                    """
                     return backend.tip_planner_select_candidate_from_plot(evt)
 
                 planner_plot.select(
@@ -5426,11 +7097,26 @@ def build_ui(backend):
 
 def _start_memory_log(period_s=600):
     """one line every period_s to stderr (logs/gradio.log): RSS, swap, threads, child processes, pyplot figures,
-    gc objects -- the copilot was killed by systemd-oomd on 2026-12-13 after days of growth (cause unknown)"""
+    gc objects -- the copilot was killed by systemd-oomd on 2026-12-13 after days of growth (cause unknown)
+
+    Starts a daemon thread "mem-log".
+
+    Args:
+        period_s (float, optional): logging period in s. Defaults to 600.
+
+    Returns:
+        None.
+    """
     import gc
     import threading
 
     def _go():
+        """Thread loop: log one MEM line (VmRSS, VmSwap, Threads, children, pyplot figures, gc objects) to stderr
+        every ``period_s`` seconds, forever.
+
+        Returns:
+            None. (Never returns.)
+        """
         while True:
             try:
                 kv = {}
@@ -5457,6 +7143,21 @@ def _start_memory_log(period_s=600):
 
 
 def main(argv=None):
+    """Command-line entry point: parse arguments, load config, build the backend and UI, and launch Gradio.
+
+    Options: --config, --controller-config, --gui-config, --model, --live, --host, --port, --share, --https,
+    --ssl-certfile, --ssl-keyfile, --auth-user, --auth-password-env, --auth-password-file, --require-auth.
+    Also starts the periodic memory log.
+
+    Args:
+        argv (list[str] | None, optional): argument list; None uses sys.argv. Defaults to None.
+
+    Returns:
+        None. (Blocks in demo.launch.)
+
+    Raises:
+        SystemExit: on incomplete/unreadable HTTPS cert/key files, missing gradio, or required auth missing.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--config",

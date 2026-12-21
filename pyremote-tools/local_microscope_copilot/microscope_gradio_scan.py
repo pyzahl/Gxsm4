@@ -20,12 +20,32 @@ class ScanGuiMixin:
     def active_sls_window(self, nx=None):
         """Sub Line Scan window {xs, xn, ys, yn} (pixels) if the CURRENT scan runs in SLS mode, else None.
         SLS values come from the scan-control settings (dconf, read-only); SLS mode is confirmed from the latest scan
-        vector program in the gxsm event log: SET vector + line length == Xn + line repeats == Yn (and Xn < nx)."""
+        vector program in the gxsm event log: SET vector + line length == Xn + line repeats == Yn (and Xn < nx).
+
+        Args:
+            nx (int | None, optional): full image width in pixels; if given, SLS is only reported when
+                the SLS line length xn < nx. Defaults to None.
+
+        Returns:
+            dict | None: {"xs", "xn", "ys", "yn"} (int, pixels: x start, x count, y start, y count) when the
+            current scan is an SLS scan, else None (also on any read error).
+        """
         import glob as _glob
         try:
             def rd(k):
                 # live value via the PyRemote remote entry id SPMC-sls-xs/xn/ys/yn (read-only get);
                 # fall back to the persisted dconf value (only written when edited / on exit)
+                """Read one SLS scan-control value (live PyRemote get, else dconf).
+
+                Args:
+                    k (str): dconf key, e.g. "spmc-sls-xs" (mapped to remote id "SPMC-sls-xs").
+
+                Returns:
+                    int: the rounded value in pixels.
+
+                Raises:
+                    ValueError: if the dconf value is empty or not numeric.
+                """
                 try:
                     if not getattr(self.runner, "dry_run", True):
                         return int(round(float(self.runner.connect().get("SPMC-" + k[5:]))))   # k "spmc-sls-xs" -> "SPMC-sls-xs"
@@ -55,7 +75,19 @@ class ScanGuiMixin:
         return None
 
     def scan_extent_A(self, image, meta, channel):
-        """Return imshow extent in local scan Angstroms, preserving aspect."""
+        """Return imshow extent in local scan Angstroms, preserving aspect.
+
+        For an SLS-cropped image (meta["sls_window"]) the extent of the window inside the full frame is returned.
+
+        Args:
+            image (np.ndarray, shape (ny, nx), float): fetched scan image (possibly partial lines or SLS crop).
+            meta (dict): fetch metadata; uses "settings", "dimensions" ([nx, ny] of the full frame),
+                "fetched_y_count", "sls_window" and "y_start".
+            channel (int): GXSM channel index, used to read scan settings if meta has none.
+
+        Returns:
+            tuple: (x_left, x_right, y_bottom, y_top) as floats in local scan A (+Y up).
+        """
         sls = (meta or {}).get("sls_window")
         if sls:                                   # cropped SLS image: extent of the window inside the full frame
             dims = (meta or {}).get("dimensions") or [image.shape[1], image.shape[0]]
@@ -89,7 +121,19 @@ class ScanGuiMixin:
         return geometry.scan_extent_for_fetched_lines(fetched_y)
 
     def scan_settings_from_meta_or_cache(self, meta, channel):
-        """Return scan geometry, preferring current instrument readback."""
+        """Return scan geometry, preferring current instrument readback.
+
+        Order: meta["settings"], current GXSM scan settings, cached runner.data["last_scan_settings"],
+        finally a 1 A/pixel geometry from the image dimensions.
+
+        Args:
+            meta (dict | None): fetch metadata ("settings", "dimensions", "shape").
+            channel (int): GXSM channel index.
+
+        Returns:
+            dict: GXSM scan settings ("RangeX", "RangeY", "PointsX", "PointsY", "OffsetX", "OffsetY", "ScanX",
+            "ScanY" in A/points, "Rotation" deg) plus "dimensions" ([nx, ny]) and "settings_source" (str).
+        """
         meta = dict(meta or {})
         settings = meta.get("settings")
         source = "fetch_meta"
@@ -130,6 +174,16 @@ class ScanGuiMixin:
         return settings
 
     def pixel_size_from_settings(self, settings, image=None):
+        """Return the X pixel size of a scan.
+
+        Args:
+            settings (dict | None): GXSM scan settings ("RangeX", "PointsX", ...).
+            image (np.ndarray | None, optional): image of shape (ny, nx) used when PointsX is missing.
+                Defaults to None.
+
+        Returns:
+            float: pixel pitch along X in A per pixel.
+        """
         points_x = None
         if settings:
             points_x = settings.get("PointsX")
@@ -142,7 +196,16 @@ class ScanGuiMixin:
         return geometry.step_x_A
 
     def downsample_for_fast_analysis(self, image, max_dim=384):
-        """Return a strided image small enough for prompt GUI analysis."""
+        """Return a strided image small enough for prompt GUI analysis.
+
+        Args:
+            image (array-like, shape (ny, nx)): scan image.
+            max_dim (int, optional): target maximum size along the larger axis in pixels. Defaults to 384.
+
+        Returns:
+            tuple: (small, stride) -- small (np.ndarray, float, shape (ceil(ny/stride), ceil(nx/stride))):
+            strided image (input unchanged if not 2D); stride (int): the stride applied (>= 1).
+        """
         arr = np.asarray(image, dtype=float)
         if arr.ndim != 2:
             return arr, 1
@@ -151,6 +214,17 @@ class ScanGuiMixin:
         return arr[::stride, ::stride], stride
 
     def pixel_to_local_A(self, px, py, image, extent):
+        """Convert a pixel index to local scan coordinates using an imshow extent (pixel centers).
+
+        Args:
+            px (float): pixel column.
+            py (float): pixel row (0 = top line).
+            image (np.ndarray, shape (ny, nx)): image the extent belongs to.
+            extent (tuple): (x_left, x_right, y_bottom, y_top) in A.
+
+        Returns:
+            tuple: (x_A, y_A) floats, local scan position in A.
+        """
         ny, nx = image.shape
         x_left, x_right, y_bottom, y_top = extent
         x_A = x_left + (float(px) + 0.5) * (x_right - x_left) / max(nx, 1)
@@ -167,6 +241,20 @@ class ScanGuiMixin:
         quality=None,
         landscape=None,
     ):
+        """Plot a scan image in local Angstrom coordinates, optionally with analysis overlays.
+
+        Args:
+            image (np.ndarray, shape (ny, nx), float): scan image.
+            meta (dict): fetch metadata (see scan_extent_A()).
+            channel (int): GXSM channel index.
+            title (str): axes title.
+            colorbar_label (str): colorbar label.
+            quality (dict | None, optional): tip quality report for annotate_analysis_plot(). Defaults to None.
+            landscape (dict | None, optional): landscape/hazard analysis for annotate_analysis_plot(). Defaults to None.
+
+        Returns:
+            tuple: (fig, extent) -- fig (matplotlib.figure.Figure); extent (tuple of 4 floats, A).
+        """
         fig, ax = plt.subplots(figsize=(6, 5), constrained_layout=True)
         extent = self.scan_extent_A(image, meta, channel)
         im = ax.imshow(
@@ -185,6 +273,22 @@ class ScanGuiMixin:
         return fig, extent
 
     def annotate_analysis_plot(self, ax, image, extent, quality=None, landscape=None):
+        """Overlay hazards, line artifacts, flat candidates, current tip and a summary box on scan axes.
+
+        Args:
+            ax (matplotlib.axes.Axes): axes showing the image with the given extent.
+            image (np.ndarray, shape (ny, nx)): the plotted image.
+            extent (tuple): (x_left, x_right, y_bottom, y_top) in A.
+            quality (dict | None, optional): tip quality report; uses "verdict", "confidence",
+                "flattened_stats"["roughness_std"] (A) and "autocorrelation_secondary_peaks". Defaults to None.
+            landscape (dict | None, optional): analysis with "hazards"/"major_bumps" (dicts with "px", "py",
+                "feature_class", "count_for_offset_stop"), "abnormal_contrast_lines" ("y0_px", "y1_px"),
+                "candidates"/"flat_candidates", "best_candidate", "selected_candidate_index" (1-based) and
+                "current_tip_position" ("scan_x_A", "scan_y_A"). Defaults to None.
+
+        Returns:
+            None.
+        """
         quality = quality or {}
         landscape = landscape or {}
 
@@ -372,6 +476,21 @@ class ScanGuiMixin:
         landscape=None,
         live_dfreq=None,
     ):
+        """Plot topography (Ch 0) with analysis overlays next to the dFreq image (Ch 2).
+
+        Args:
+            topo_image (np.ndarray, shape (ny, nx), float): topography Z in A.
+            topo_meta (dict): fetch metadata of the topography.
+            dfreq_image (np.ndarray | None, shape (ny, nx), float): dFreq image in Hz, or None.
+            dfreq_meta (dict | None): fetch metadata of the dFreq image (falls back to topo_meta).
+            quality (dict | None, optional): tip quality report (also "topo_feature_sharpness" with "category"
+                and "characteristic_edge_width_A_approx"). Defaults to None.
+            landscape (dict | None, optional): landscape analysis for the overlays. Defaults to None.
+            live_dfreq (dict | None, optional): live dFreq record with "stats"["mean_Hz"]. Defaults to None.
+
+        Returns:
+            tuple: (fig, topo_extent) -- fig (matplotlib.figure.Figure); topo_extent (tuple of 4 floats, A).
+        """
         fig, axes = plt.subplots(1, 2, figsize=(12, 5), constrained_layout=True)
         topo_extent = self.scan_extent_A(topo_image, topo_meta, 0)
         topo_im = axes[0].imshow(
@@ -453,6 +572,16 @@ class ScanGuiMixin:
         return fig, topo_extent
 
     def fetch_scan_plot(self, channel, chunk_lines):
+        """Gradio handler: fetch the scan image up to the current line and plot it.
+
+        Args:
+            channel (int | float): GXSM channel index.
+            chunk_lines (int | float): lines per get_slice chunk.
+
+        Returns:
+            tuple: (fig, report) -- fig (matplotlib.figure.Figure); report (dict) as in
+            fetch_scan_plot_with_profile().
+        """
         fig, _profile_fig, report = self.fetch_scan_plot_with_profile(
             channel,
             chunk_lines,
@@ -460,6 +589,22 @@ class ScanGuiMixin:
         return fig, report
 
     def _fetch_scan_plot_with_profile_locked(self, channel, chunk_lines):
+        """Fetch, plot and record the scan view state (no error handling).
+
+        Uses the SLS window if the current scan runs in SLS mode.
+
+        Args:
+            channel (int | float): GXSM channel index.
+            chunk_lines (int | float): lines per get_slice chunk.
+
+        Returns:
+            tuple: (fig, profile_fig, report) -- fig (matplotlib.figure.Figure): image plot; profile_fig
+            (matplotlib.figure.Figure): last-line profile; report (dict): "meta", "extent_A" (list, A),
+            "shape" (list), "min", "max", "mean", "std" (float, signal units).
+
+        Raises:
+            Exception: any fetch or plotting error.
+        """
         sls = self.active_sls_window()
         image, meta = self.runner.fetch_scan_image_to_line(
             channel=int(channel),
@@ -493,6 +638,16 @@ class ScanGuiMixin:
         return fig, profile_fig, report
 
     def fetch_scan_plot_with_profile(self, channel, chunk_lines):
+        """Gradio handler: fetch and plot the scan image plus the last scan line profile.
+
+        Args:
+            channel (int | float): GXSM channel index.
+            chunk_lines (int | float): lines per get_slice chunk.
+
+        Returns:
+            tuple: (fig, profile_fig, report) as in _fetch_scan_plot_with_profile_locked(); on error two
+            message figures and {"error": str, "traceback": str}.
+        """
         try:
             return self._fetch_scan_plot_with_profile_locked(channel, chunk_lines)
         except Exception as exc:
@@ -505,6 +660,16 @@ class ScanGuiMixin:
             return fig, profile_fig, {"error": str(exc), "traceback": traceback.format_exc()}
 
     def plot_last_scan_line_profile(self, image, meta, extent):
+        """Plot the last fetched scan line versus local X.
+
+        Args:
+            image (array-like, shape (ny, nx)): fetched scan image.
+            meta (dict): fetch metadata ("y_current").
+            extent (tuple): (x_left, x_right, y_bottom, y_top) in A.
+
+        Returns:
+            matplotlib.figure.Figure: the profile figure (message figure if no line is available).
+        """
         fig, ax = plt.subplots(figsize=(7, 2.7), constrained_layout=True)
         arr = np.asarray(image, dtype=float)
         if arr.ndim != 2 or arr.shape[0] < 1:
@@ -530,11 +695,33 @@ class ScanGuiMixin:
         return fig
 
     def current_scan_line_index(self, channel):
+        """Return the current scan line index from GXSM.
+
+        Args:
+            channel (int): GXSM channel index (unused).
+
+        Returns:
+            int: current line y_current, or -1 in dry run.
+        """
         if self.runner.dry_run:
             return -1
         return int(float(self.runner.connect().y_current()))
 
     def auto_refresh_scan_plot(self, enabled, channel, chunk_lines):
+        """Timer handler: refresh the scan plot when a new scan line is available.
+
+        Skipped while the tip planner loop is active or when no new line has arrived.
+
+        Args:
+            enabled (bool): auto-refresh checkbox state.
+            channel (int | float): GXSM channel index.
+            chunk_lines (int | float): lines per get_slice chunk.
+
+        Returns:
+            tuple: (fig, profile_fig, report, status_html) -- fig/profile_fig (matplotlib.figure.Figure |
+            gr.update()): new plots or no-op updates; report (dict | gr.update()): fetch report; status_html
+            (str): status pill HTML.
+        """
         try:
             import gradio as gr
         except Exception:
@@ -580,6 +767,15 @@ class ScanGuiMixin:
             return update, update, update, status
 
     def scan_auto_refresh_status_html(self, state, text):
+        """Render the auto-refresh status pill.
+
+        Args:
+            state (str): "ok" (green), "busy" (red) or "idle" (grey; also for unknown values).
+            text (str): status text (HTML-escaped).
+
+        Returns:
+            str: HTML snippet.
+        """
         colors = {
             "ok": ("#1b7f3a", "#e9f6ee"),
             "busy": ("#c62828", "#fff0f0"),
@@ -596,6 +792,24 @@ class ScanGuiMixin:
         ).format(bg=bg, color=color, text=html.escape(str(text)))
 
     def analyze_current_scan(self, channel, chunk_lines, output_prefix):
+        """Gradio handler: fast analysis of the current scan (tip quality, hazards, flat patch).
+
+        Fetches the topography once, computes tip quality on a downsampled image, detects major bumps
+        (world-mapped), finds a clean flat patch, stores results in tip_planner_state, plots and writes a
+        JSON report to output_dir.
+
+        Args:
+            channel (int | float): GXSM channel index.
+            chunk_lines (int | float): lines per get_slice chunk.
+            output_prefix (str): file name prefix for "<prefix>_gui_report.json".
+
+        Returns:
+            tuple: (fig, report, report_path) -- fig (matplotlib.figure.Figure): topo/dFreq analysis plot;
+            report (dict): "timestamp", "fetch_meta", "scan_recorded_dFrequency_ch2", "live_average_dFrequency",
+            "current_tip_position", "extent_A", "pixel_size_A" (A), "tip_quality", "analysis_runtime_s" (s),
+            "metal_tip_note", "landscape" (hazards, flat candidates, ...); report_path (str): written file path.
+            On error: (message figure, {"error", "traceback"}, "").
+        """
         try:
             image, meta = self.runner.fetch_scan_image_to_line(
                 channel=int(channel),
@@ -762,6 +976,14 @@ class ScanGuiMixin:
             return fig, {"error": str(exc), "traceback": traceback.format_exc()}, ""
 
     def blank_scan_figure(self, message):
+        """Return a figure that only shows a message.
+
+        Args:
+            message (str): text to show.
+
+        Returns:
+            matplotlib.figure.Figure: the figure.
+        """
         fig, ax = plt.subplots(figsize=(6, 4), constrained_layout=True)
         ax.text(0.5, 0.5, str(message), ha="center", va="center", wrap=True)
         ax.set_axis_off()

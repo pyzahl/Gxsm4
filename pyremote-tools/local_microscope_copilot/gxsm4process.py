@@ -63,6 +63,20 @@ class gxsm_process():
         # verbose = 2: all messages
         def __init__(self, verbose=0, use_asyncio=False):
 
+                """Attach to a running gxsm4 process (PySHM) and the RPSPMC monitor SHM block.
+
+                Reads timeouts, lock file path and minimum call interval from the
+                environment (GXSM_PYSHM_TIMEOUT_S, GXSM_PYSHM_LOCK_FILE,
+                GXSM_PYSHM_LOCK_TIMEOUT_S, GXSM_PYSHM_MIN_INTERVAL_S), creates the
+                process-local RLock, finds the gxsm4 PID, maps both SHM segments (never
+                closes them: gxsm4 owns them) and does one initial ``read_status()``.
+                Mapping the PySHM block performs one PySHM call ('help').
+
+                Args:
+                    verbose (int, optional): 0 startup messages only, 1 basic messages and timing, 2 all
+                        messages. Defaults to 0.
+                    use_asyncio (bool, optional): Unused (asyncio lock is disabled). Defaults to False.
+                """
                 self.verbose  = verbose
                 self.pyshm_timeout_s = float(os.environ.get("GXSM_PYSHM_TIMEOUT_S", "90.0"))
                 self.pyshm_file_lock_path = os.environ.get(
@@ -120,14 +134,40 @@ class gxsm_process():
                 self.read_status()
 
         def version(self):
+                """Return the PySHM bridge version string.
+
+                Returns:
+                    str: ``PYSHM_GXSM_PROCESS_VERSION``, e.g. "1.0.1".
+                """
                 return PYSHM_GXSM_PROCESS_VERSION
 
         def debug_print (self, vlevel, *message):
+                """Print a message if the verbosity level is high enough.
+
+                Args:
+                    vlevel (int): Minimum ``self.verbose`` needed to print.
+                    *message (object): Values passed to ``print``.
+
+                Returns:
+                    None.
+                """
                 if self.verbose >= vlevel:
                         print (*message)
 
         @contextmanager
         def pyshm_transaction_lock(self):
+                """Context manager holding the cross-process PySHM file lock.
+
+                Opens the lock file (once) and polls ``fcntl.flock(LOCK_EX | LOCK_NB)``
+                every 50 ms; the lock is released on exit. Serializes PySHM transactions
+                between separate Python processes.
+
+                Yields:
+                    None: While the exclusive lock is held.
+
+                Raises:
+                    TimeoutError: If the lock is not obtained within ``pyshm_file_lock_timeout_s``.
+                """
                 if self.pyshm_file_lock_fd is None:
                         self.pyshm_file_lock_fd = open(self.pyshm_file_lock_path, "a+")
                 start_time = time.monotonic()
@@ -150,6 +190,14 @@ class gxsm_process():
                         fcntl.flock(self.pyshm_file_lock_fd.fileno(), fcntl.LOCK_UN)
 
         def wait_for_pyshm_cadence_locked(self):
+                """Sleep so consecutive PySHM calls are at least ``pyshm_min_interval_s`` apart.
+
+                Must be called with the file lock held. Reads the last completion time
+                (monotonic s) stored in the lock file by any process and the local value.
+
+                Returns:
+                    None.
+                """
                 if self.pyshm_min_interval_s <= 0:
                         return
                 last_completion = self._last_pyshm_completion_s
@@ -165,6 +213,14 @@ class gxsm_process():
                         time.sleep(remaining)
 
         def mark_pyshm_completion_locked(self):
+                """Record the completion time of a PySHM transaction.
+
+                Must be called with the file lock held. Stores ``time.monotonic()`` locally
+                and overwrites the lock file content with it for other processes.
+
+                Returns:
+                    None.
+                """
                 now = time.monotonic()
                 self._last_pyshm_completion_s = now
                 try:
@@ -179,6 +235,19 @@ class gxsm_process():
         # several gxsm4 instances (e.g. a test instance "gxsm4 -s", which skips PySHM): use the one that has the
         # PySHM block mapped -- signaling an instance without PySHM hangs the caller (2026-12-16)
         def set_gxsm4_PID(self, pid=0):
+                """Find (or set) the gxsm4 process ID and map its PySHM block.
+
+                With pid=0 the process list is scanned for "gxsm4"; an instance that has
+                "gxsm4_py_shm_data_block" in /proc/<pid>/maps is preferred (signaling an
+                instance without PySHM would hang the caller), else the last one found.
+                Sets ``self.gxsm4pid`` and, if > 0, calls ``get_gxsm4pyshm_shm_block()``.
+
+                Args:
+                    pid (int, optional): Explicit gxsm4 PID, or 0 to search. Defaults to 0.
+
+                Returns:
+                    None.
+                """
                 self.gxsm4pid = pid
 
                 if self.gxsm4pid == 0:
@@ -214,6 +283,15 @@ class gxsm_process():
                 
         # Open SHM block from Gxsm4
         def get_gxsm4rpspmc_shm_block(self):
+                """Map the existing "gxsm4rpspmc_monitors" shared memory block (read access only).
+
+                Sets ``self.gxsm_shm`` and unregisters it from the resource tracker so this
+                process never unlinks or closes it (gxsm4 owns it). Prints a hint if the
+                block does not exist yet (gxsm4 not running or RPSPMC not connected).
+
+                Returns:
+                    None.
+                """
                 try:
                         self.gxsm_shm = shared_memory.SharedMemory(name='gxsm4rpspmc_monitors')
                         unregister(self.gxsm_shm._name, 'shared_memory')
@@ -223,6 +301,15 @@ class gxsm_process():
                         self.debug_print (1, "SharedMemory(name='gxsm4rpspmc_monitors') is not available. Please start gxsm4 and connect RPSPMC.")
 
         def get_gxsm4pyshm_shm_block(self):
+                """Map the existing "gxsm4_py_shm_data_block" PySHM segment and init the mappings.
+
+                Sets ``self.gxsm_pyshm`` (unregistered from the resource tracker; never
+                closed here) and calls ``init_pyshm_mappings()``, which performs one PySHM
+                'help' call. Prints a hint if the block does not exist.
+
+                Returns:
+                    None.
+                """
                 try:
                         self.gxsm_pyshm = shared_memory.SharedMemory(name='gxsm4_py_shm_data_block')
                         unregister(self.gxsm_pyshm._name, 'shared_memory')
@@ -234,6 +321,14 @@ class gxsm_process():
                         self.debug_print (1, "SharedMemory(name='gxsm4_py_shm_data_block') is not available. Please start gxsm4.")
                         
         def init_pyshm_mappings(self):
+                """Reset the PySHM status word and list the available remote methods.
+
+                Writes 0 (not busy) to the int64 status at byte offset 100, then calls
+                gxsm 'help' (and with verbose >= 2 a test 'get' of dsp-fbs-bias).
+
+                Returns:
+                    list[str] | None: Method help strings from gxsm4, or None on a PySHM error code.
+                """
                 pyshm_status = np.frombuffer(self.gxsm_pyshm.buf, dtype=np.int64, count=1, offset=100)
                 pyshm_status[0] = 0 # clear BUSY
                 methods = self.exec_pyshm_method('help', ())
@@ -249,6 +344,29 @@ class gxsm_process():
                 return methods
                 
         def exec_pyshm_method(self, method, args):
+                """Execute one gxsm pyremote method in the gxsm4 process via PySHM.
+
+                Holds ``self.mutex`` and the cross-process file lock, respects the minimum
+                call interval, then writes the request into the PySHM block: method name
+                (UTF-8, NUL-terminated) at offset 0, pickled args length (uint64) at offset
+                128, pickled args at offset 136, status int64 at offset 100 set to 1 (busy).
+                Sends SIGUSR1 to gxsm4 and polls the status every 0.5 ms until gxsm4 resets
+                it (0 = OK, < 0 = error code, see ``METH_ERR_CODE``), then unpickles the
+                result from offset 136. Whether the call changes instrument state depends
+                only on the method invoked.
+
+                Args:
+                    method (str): gxsm pyremote method name, e.g. "get", "set", "rtquery", "get_slice".
+                    args (tuple): Positional arguments; must be picklable and fit the SHM payload.
+
+                Returns:
+                    object: Unpickled return value of the gxsm method, or None if gxsm4 reported an error code.
+
+                Raises:
+                    RuntimeError: If PySHM is not mapped, or the returned pickle length is invalid.
+                    ValueError: If the pickled arguments exceed the SHM payload size.
+                    TimeoutError: If gxsm4 does not acknowledge within ``pyshm_timeout_s`` (or the file lock times out).
+                """
                 self.debug_print (1, 'exec_pyshm_method: {} ({}) '.format(method, args))
                 #async with self.mutex:
                 with self.mutex, self.pyshm_transaction_lock():
@@ -361,10 +479,30 @@ class gxsm_process():
         
         #  print gxsm.help ()
         def help(self):
+                """List the gxsm pyremote methods (gxsm.help()).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    list[str] | None: One help/signature string per method.
+                """
                 return self.exec_pyshm_method ('help', ())
 
         #  gxsm.set ('refname','value as string')
         def set(self, refname, value):
+                """Set a gxsm4 entry by remote ref-name (gxsm.set).
+
+                Writes the GUI/hardware parameter: changes instrument state (e.g. bias, setpoint).
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    refname (str): Entry ref-name, e.g. "dsp-fbs-bias".
+                    value (str | float | int): New value; non-strings are converted with ``str()``.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 if isinstance(value, str):
                         return self.exec_pyshm_method ('set', (refname, value,))
                 else:
@@ -372,298 +510,1116 @@ class gxsm_process():
 
         #  Get Gxsm entry as value, see list_refnames. gxsm.get ('refname')
         def get(self, refname):
+                """Get a gxsm4 entry value by ref-name (gxsm.get).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    refname (str): Entry ref-name, e.g. "dsp-fbs-bias"; see ``list_refnames()``.
+
+                Returns:
+                    float | None: Entry value in the entry's display unit.
+                """
                 return self.exec_pyshm_method ('get', (refname,))
 
         #  Get Gxsm entry as string. gxsm.gets ('refname')
         def gets(self, refname):
+                """Get a gxsm4 entry as formatted string (gxsm.gets).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    refname (str): Entry ref-name.
+
+                Returns:
+                    str | None: Entry text as shown in the GUI.
+                """
                 return self.exec_pyshm_method ('gets', (refname,))
 
         #  pointer hover over Gxsm-Entry to see tooltip with ref-name). print gxsm.list_refnames ()
         def list_refnames(self):
+                """List all remote-controllable entry ref-names.
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    list[str] | None: Ref-names usable with get/set/gets.
+                """
                 return self.exec_pyshm_method ('list_refnames', ())
 
         #  gxsm.action('action')
         def action(self, action):
+                """Trigger a gxsm4 GUI action/button by id (gxsm.action).
+
+                Live action: may start probes, GVPs or other instrument operations.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    action (str): Action id, e.g. "DSP_VP_VP_EXECUTE"; see ``list_actions()``.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('action', (action,))
 
         #  print gxsm.list_actions ()
         def list_actions(self):
+                """List all remote-triggerable action ids.
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    list[str] | None: Action ids usable with ``action()``.
+                """
                 return self.exec_pyshm_method ('list_actions', ())
 
         #  svec[3] = gxsm.rtquery(what as string, one of 'X|Y|Z|xy|zxy|o|f|s|i|U') 
         def rtquery(self, what):
+                """Real-time query of hardware monitors (gxsm.rtquery).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    what (str): One of 'X', 'Y', 'Z', 'xy', 'zxy', 'o', 'f', 's', 'i', 'U'; e.g. 'f' dFreq (Hz),
+                        'z' Z (HV V), 's' status (Sall, Sspm, Sgvp).
+
+                Returns:
+                    list[float] | tuple | None: Three-element vector (svec[3]) for the requested quantity.
+                """
                 return self.exec_pyshm_method ('rtquery', (what,))
 
         #  RTQuery Current Scanline.
         def y_current(self):
+                """Return the current scan line index (RTQuery current scanline).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    int | float | None: Current scan line y index.
+                """
                 return self.exec_pyshm_method ('y_current', ())
 
         #  gxsm.moveto_scan_xy (x,y)
         def moveto_scan_xy(self, x,y):
+                """Move the tip to local scan coordinates (gxsm.moveto_scan_xy).
+
+                Live action: moves the tip in ScanX/ScanY; only allowed when not scanning.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    x (float): Local scan X in A.
+                    y (float): Local scan Y in A.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('moveto_scan_xy', (x,y,))
 
         #  gxsm.createscan (ch,nx,ny,nv pixels, rx,ry in A, array.array('l', [...]), append)
         def createscan(self, ch, nx,ny,nv, rx,ry, np_array1d, append=False):
+                """Create (or append to) a scan in a channel from integer data (gxsm.createscan).
+
+                Changes GUI data: creates/overwrites the scan in channel ch.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Target channel index.
+                    nx (int): Pixels in X.
+                    ny (int): Pixels in Y.
+                    nv (int): Number of layers (values).
+                    rx (float): Range X in A.
+                    ry (float): Range Y in A.
+                    np_array1d (array.array | np.ndarray, shape (nx*ny*nv,), int): Flattened data ('l' array).
+                    append (bool, optional): Append as new time frame. Defaults to False.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('createscan', (ch, nx,ny,nv, rx,ry, np_array1d, append,))
 
         #  gxsm.createscan (ch,nx,ny,nv pixels, rx,ry in A, array.array('f', [...]), append)
         def createscanf(self, ch, nx,ny,nv, rx,ry, array1d, append):
+                """Create (or append to) a scan in a channel from float data (gxsm.createscanf).
+
+                Changes GUI data: creates/overwrites the scan in channel ch.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Target channel index.
+                    nx (int): Pixels in X.
+                    ny (int): Pixels in Y.
+                    nv (int): Number of layers.
+                    rx (float): Range X in A.
+                    ry (float): Range Y in A.
+                    array1d (array.array | np.ndarray, shape (nx*ny*nv,), float): Flattened data ('f' array).
+                    append (bool): Append as new time frame.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('createscanf', (ch, nx,ny,nv, rx,ry, array1d, append,))
 
         #  UnitId string','Label string')
         def get_scan_unit(self):
+                """Get scan unit information (gxsm.get_scan_unit).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: Unit id / label information as returned by gxsm4.
+                """
                 return self.exec_pyshm_method ('get_scan_unit', ())
 
         #  gxsm.set_scan_unit (ch,axis='X|Y|Z|L|T','UnitId string','Label string')
         def set_scan_unit(self, ch, axis, UnitId, label):
+                """Set the unit of a scan axis (gxsm.set_scan_unit).
+
+                Changes scan metadata in the GUI.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    axis (str): 'X', 'Y', 'Z', 'L' or 'T'.
+                    UnitId (str): gxsm unit id string.
+                    label (str): Axis label.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_scan_unit', (ch, axis, UnitId, label,))
 
         #  gxsm.set_scan_lookup (ch,'X|Y|L',start,end)
         def set_scan_lookup(self, ch, axis, start,end):
+                """Set a linear coordinate lookup for a scan axis (gxsm.set_scan_lookup).
+
+                Changes scan metadata in the GUI.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    axis (str): 'X', 'Y' or 'L'.
+                    start (float): Value at the first index.
+                    end (float): Value at the last index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_scan_lookup', (ch, axis, start,end,))
 
         #  [rx,ry,x0,y0,alpha]=gxsm.get_geometry (ch)
         def get_geometry(self, ch):
+                """Get the scan geometry of a channel (gxsm.get_geometry).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    list[float] | None: [rx, ry, x0, y0, alpha]: ranges and offsets in A, rotation in deg.
+                """
                 return self.exec_pyshm_method ('get_geometry', (ch,))
 
         #  [dx,dy,dz,dl]=gxsm.get_differentials (ch)
         def get_differentials(self, ch):
+                """Get the pixel differentials of a channel (gxsm.get_differentials).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    list[float] | None: [dx, dy, dz, dl]: step sizes per pixel / per data unit (A).
+                """
                 return self.exec_pyshm_method ('get_differentials', (ch,))
 
         #  [nx,ny,nv,nt]=gxsm.get_dimensions (ch)
         def get_dimensions(self, ch):
+                """Get the data dimensions of a channel (gxsm.get_dimensions).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    list[int] | None: [nx, ny, nv, nt]: pixels X, lines Y, layers, time frames.
+                """
                 return self.exec_pyshm_method ('get_dimensions', (ch,))
 
         #  [VX,VY,VZ, V2XAV,V2YAV,V2ZAV]=gxsm.get_instrument_gains ()
         def get_instrument_gains(self):
+                """Get piezo sensitivities and HV amplifier gains (gxsm.get_instrument_gains).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    list[float] | None: [VX, VY, VZ, V2XAV, V2YAV, V2ZAV]: HV gains and A/V conversion factors.
+                """
                 return self.exec_pyshm_method ('get_instrument_gains', ())
 
         #  value=gxsm.get_data_pkt (ch, x, y, v, t)
         def get_data_pkt(self, ch, x, y, v, t):
+                """Read one data value of a scan (gxsm.get_data_pkt).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    x (int): Pixel X index.
+                    y (int): Line index.
+                    v (int): Layer index.
+                    t (int): Time frame index.
+
+                Returns:
+                    float | None: Data value in the channel's Z unit.
+                """
                 return self.exec_pyshm_method ('get_data_pkt', (ch, x, y, v, t,))
 
         #  gxsm.put_data_pkt (value, ch, x, y, v, t)
         def put_data_pkt(self, value, ch, x, y, v, t):
+                """Write one data value into a scan (gxsm.put_data_pkt).
+
+                Changes GUI scan data.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    value (float): Value to write.
+                    ch (int): Channel index.
+                    x (int): Pixel X index.
+                    y (int): Line index.
+                    v (int): Layer index.
+                    t (int): Time frame index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('put_data_pkt', (value, ch, x, y, v, t,))
 
         #  [nx,ny,array]=gxsm.get_slice (ch, v, t, yi, yn)
         def get_slice(self, ch, v, t, yi, yn):
+                """Read a block of scan lines (gxsm.get_slice).
+
+                Read-only: does not change instrument or GUI state. Large payload; use moderate
+                chunks and avoid during running actions.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    v (int): Layer index.
+                    t (int): Time frame index.
+                    yi (int): First line index.
+                    yn (int): Number of lines.
+
+                Returns:
+                    np.ndarray | list | None: Array of shape (yn, nx), float, as unpickled from gxsm4
+                    (callers copy it into a local float64 array).
+                """
                 return self.exec_pyshm_method ('get_slice', (ch, v, t, yi, yn,))
 
         #  [nv,ny,array]=gxsm.get_slice_v (ch, x, t, yi, yn)
         def get_slice_v(self, ch, x, t, yi, yn):
+                """Read a v-layer slice at fixed x (gxsm.get_slice_v).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    x (int): Pixel X index.
+                    t (int): Time frame index.
+                    yi (int): First line index.
+                    yn (int): Number of lines.
+
+                Returns:
+                    np.ndarray | list | None: Array of shape (yn, nv), float.
+                """
                 return self.exec_pyshm_method ('get_slice_v', (ch, x, t, yi, yn,))
 
         #  Get Probe Event Data from Scan in channel ch, nth: [sets, labels, units, position[x,y,ix,iy]]=gxsm.get_probe_event (ch, nth)  ** if nth>existing, returns #probe events, nth=-99: removes all events
         def get_probe_event(self, ch, nth):
+                """Get probe event data attached to a scan (gxsm.get_probe_event).
+
+                Read-only, except nth=-99 which removes all probe events from the scan.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    nth (int): Event index; -1 = last; larger than existing returns the event count; -99 removes all.
+
+                Returns:
+                    list | int | None: [sets, labels, units, position[x, y, ix, iy]] with sets as
+                    np.ndarray (n_signals, n_points); or the number of events.
+                """
                 return self.exec_pyshm_method ('get_probe_event', (ch, nth,))
         
         #  gxsm.set_global_share_parameter (key, x)
         def set_global_share_parameter(self, key, x):
+                """Set a global shared parameter in gxsm4 (gxsm.set_global_share_parameter).
+
+                Changes gxsm4 internal state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    key (str): Parameter key.
+                    x (float): Value.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_global_share_parameter', (key, x,))
 
         #  x=gxsm.get_x_lookup (ch, i)
         def get_x_lookup(self, ch, i):
+                """Get the X coordinate of pixel index i (gxsm.get_x_lookup).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    i (int): Pixel index.
+
+                Returns:
+                    float | None: X coordinate in A.
+                """
                 return self.exec_pyshm_method ('get_x_lookup', (ch, i,))
 
         #  y=gxsm.get_y_lookup (ch, i)
         def get_y_lookup(self, ch, i):
+                """Get the Y coordinate of line index i (gxsm.get_y_lookup).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    i (int): Line index.
+
+                Returns:
+                    float | None: Y coordinate in A.
+                """
                 return self.exec_pyshm_method ('get_y_lookup', (ch, i,))
 
         #  v=gxsm.get_v_lookup (ch, i)
         def get_v_lookup(self, ch, i):
+                """Get the layer coordinate of index i (gxsm.get_v_lookup).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    i (int): Layer index.
+
+                Returns:
+                    float | None: Layer value (e.g. V).
+                """
                 return self.exec_pyshm_method ('get_v_lookup', (ch, i,))
 
         #  x=gxsm.get_x_lookup (ch, i, v)
         def set_x_lookup(self, ch, i, v):
+                """Set the X coordinate of pixel index i (gxsm.set_x_lookup).
+
+                Changes scan metadata.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    i (int): Pixel index.
+                    v (float): New X value.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_x_lookup', (ch, i, v,))
 
         #  y=gxsm.get_y_lookup (ch, i, v)
         def set_y_lookup(self, ch, i, v):
+                """Set the Y coordinate of line index i (gxsm.set_y_lookup).
+
+                Changes scan metadata.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    i (int): Line index.
+                    v (float): New Y value.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_y_lookup', (ch, i, v,))
 
         #  v=gxsm.get_v_lookup (ch, i, v)
         def set_v_lookup(self, ch, i, v):
+                """Set the layer coordinate of index i (gxsm.set_v_lookup).
+
+                Changes scan metadata.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    i (int): Layer index.
+                    v (float): New layer value.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_v_lookup', (ch, i, v,))
 
         #  [type, x,y,..]=gxsm.get_object (ch, n)
         def get_object(self, ch, n):
+                """Get the n-th view object (marker, rectangle, ...) of a channel (gxsm.get_object).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    n (int): Object index.
+
+                Returns:
+                    list | None: [type, x, y, ...] object description (coordinates in pixels/A as gxsm4 reports).
+                """
                 return self.exec_pyshm_method ('get_object', (ch, n,))
 
         #  gxsm.add_marker_object (ch, label=str|'xy'|'Rectangle-id', mgrp=0..5|-1, x=ix,y=iy, size)
         def add_marker_object(self, ch, label, mgrp, ix,iy, size):
+                """Add a marker object to a channel view (gxsm.add_marker_object).
+
+                Changes the GUI view objects.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    label (str): Label, 'xy' or 'Rectangle-id'.
+                    mgrp (int): Marker group 0..5, or -1.
+                    ix (int): Pixel X.
+                    iy (int): Pixel Y.
+                    size (float): Marker size.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('add_marker_object', (ch, label, mgrp, ix,iy, size,))
 
         #  gxsm.marker_getobject_action (ch, objnameid, action='REMOVE'|'REMOVE-ALL'|'GET_COORDS'|'SET-OFFSET')
         def marker_getobject_action(self, ch, objnameid, action):
+                """Apply an action to a view object (gxsm.marker_getobject_action).
+
+                'GET_COORDS' only reads; 'REMOVE', 'REMOVE-ALL', 'SET-OFFSET' change the view or the scan offset.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    objnameid (str): Object name/id.
+                    action (str): 'REMOVE', 'REMOVE-ALL', 'GET_COORDS' or 'SET-OFFSET'.
+
+                Returns:
+                    object: Action result (e.g. coordinates for GET_COORDS), None on error.
+                """
                 return self.exec_pyshm_method ('marker_getobject_action', (ch, objnameid, action,))
 
         #  Start Scan.
         def startscan(self):
+                """Start a scan (gxsm.startscan).
+
+                Live action: starts scanning.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('startscan', ())
 
         #  Stop Scan.
         def stopscan(self):
+                """Stop the running scan (gxsm.stopscan).
+
+                Live action: stops scanning.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('stopscan', ())
 
         #  no scan in progress, else current line index.
         def waitscan(self):
+                """Query scan progress (gxsm.waitscan).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    int | None: Current line index while scanning, else a value indicating no scan in progress.
+                """
                 return self.exec_pyshm_method ('waitscan', ())
 
         #  Scaninit.
         def scaninit(self):
+                """Initialize a scan (gxsm.scaninit).
+
+                Changes scan state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('scaninit', ())
 
         #  Scanupdate.
         def scanupdate(self):
+                """Update scan parameters/hardware (gxsm.scanupdate).
+
+                Writes scan settings to hardware.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('scanupdate', ())
 
         #  Scanylookup.
         def scanylookup(self):
+                """Compute the scan Y lookup (gxsm.scanylookup).
+
+                Changes scan state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('scanylookup', ())
 
         #  Scan line.
         def scanline(self):
+                """Execute a single scan line (gxsm.scanline).
+
+                Live action.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('scanline', ())
 
         #  Auto Save Scans. gxsm.autosave (). Returns current scanline y index and file name(s) if scanning.
         def autosave(self):
+                """Auto-save scans (gxsm.autosave).
+
+                Writes scan files to disk.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: Current scan line y index and file name(s) if scanning.
+                """
                 return self.exec_pyshm_method ('autosave', ())
 
         #  Auto Update Scans. gxsm.autoupdate (). Returns current scanline y index and file name(s) if scanning.
         def autoupdate(self):
+                """Auto-update scans (gxsm.autoupdate).
+
+                Updates the GUI scan files/views.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: Current scan line y index and file name(s) if scanning.
+                """
                 return self.exec_pyshm_method ('autoupdate', ())
 
         #  gxsm.save ()
         def save(self):
+                """Save all scans (gxsm.save).
+
+                Writes scan files to disk.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('save', ())
 
         #  gxsm.saveas (ch, 'path/fname.nc')
         def saveas(self, ch, fname):
+                """Save a channel to a file (gxsm.saveas).
+
+                Writes a file to disk.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    fname (str): Output path, e.g. 'path/fname.nc'.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('saveas', (ch, fname,))
 
         #  gxsm.load (ch, 'path/fname.nc')
         def load(self, ch, fnamec):
+                """Load a file into a channel (gxsm.load).
+
+                Changes GUI data: replaces the channel's scan.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+                Note: the body passes the undefined name ``fname``, so this wrapper currently
+                raises NameError.
+
+                Args:
+                    ch (int): Channel index.
+                    fnamec (str): Path of the .nc file to load.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('load', (ch, fname,))
 
         #  gxsm.export (ch, 'fname')
         def export(self, ch, fname):
+                """Export a channel to a foreign file format (gxsm.export).
+
+                Writes a file to disk.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    fname (str): Output path; the extension selects the format.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('export', (ch, fname,))
 
         #  gxsm.import (ch, 'fname') ### NOTE: CAN NOT USE reserved name 'import' for function def
         def data_import(self, ch, fname):
+                """Import a foreign file into a channel (gxsm.import).
+
+                Changes GUI data. Named data_import because 'import' is reserved.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    fname (str): Input path.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('import', (ch, fname,))
 
         #  gxsm.save_drawing (ch, time, layer, 'path/fname.png|pdf|svg')
         def save_drawing(self, ch, time, layer, fname):
+                """Save the channel view drawing as image (gxsm.save_drawing).
+
+                Writes a file to disk.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    time (int): Time frame index.
+                    layer (int): Layer index.
+                    fname (str): Output path, '.png', '.pdf' or '.svg'.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('save_drawing', (ch, time, layer, fname,))
 
         #  gxsm.set_view_indices (ch, time, layer)
         def set_view_indices(self, ch, time, layer):
+                """Set the displayed time frame and layer of a channel (gxsm.set_view_indices).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    time (int): Time frame index.
+                    layer (int): Layer index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_view_indices', (ch, time, layer,))
 
         #  gxsm.autodisplay ()
         def autodisplay(self):
+                """Auto-scale the display of the active channel (gxsm.autodisplay).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('autodisplay', ())
 
         #  filename = gxsm.chfname (ch)
         def chfname(self, ch):
+                """Get the file name of a channel (gxsm.chfname).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    str | None: File name of the channel's scan.
+                """
                 return self.exec_pyshm_method ('chfname', (ch,))
 
         #  gxsm.chmodea (ch)
         def chmodea(self, ch):
+                """Set channel mode to Active (gxsm.chmodea).
+
+                Changes channel configuration.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chmodea', (ch,))
 
         #  gxsm.chmodex (ch)
         def chmodex(self, ch):
+                """Set channel mode to X (gxsm.chmodex).
+
+                Changes channel configuration.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chmodex', (ch,))
 
         #  gxsm.chmodem (ch)
         def chmodem(self, ch):
+                """Set channel mode to Math (gxsm.chmodem).
+
+                Changes channel configuration.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chmodem', (ch,))
 
         #  gxsm.chmoden (ch,n)
         def chmoden(self, ch,n):
+                """Set channel mode to data source n (gxsm.chmoden).
+
+                Changes channel configuration.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+                    n (int): Mode/source number.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chmoden', (ch,n,))
 
         #  gxsm.chmodeno (ch)
         def chmodeno(self, ch):
+                """Set channel mode to No/off (gxsm.chmodeno).
+
+                Changes channel configuration.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chmodeno', (ch,))
 
         #  gxsm.chmode1d (ch)
         def chview1d(self, ch):
+                """Set channel view to 1D profile (gxsm.chview1d).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chview1d', (ch,))
 
         #  gxsm.chmode2d (ch)
         def chview2d(self, ch):
+                """Set channel view to 2D image (gxsm.chview2d).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chview2d', (ch,))
 
         #  gxsm.chmode3d (ch)
         def chview3d(self, ch):
+                """Set channel view to 3D surface (gxsm.chview3d).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('chview3d', (ch,))
 
         #  Quick.
         def quick(self):
+                """Set view scaling to Quick (gxsm.quick).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('quick', ())
 
         #  Direct.
         def direct(self):
+                """Set view scaling to Direct (gxsm.direct).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('direct', ())
 
         #  Log.
         def log(self):
+                """Set view scaling to Log (gxsm.log).
+
+                Changes the GUI view.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('log', ())
 
         #  Crop (ch-src, ch-dst)
         def crop(self, src, dst):
+                """Crop the source channel into the destination channel (gxsm.crop).
+
+                Changes GUI data.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    src (int): Source channel index.
+                    dst (int): Destination channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('crop', (src, dst,))
 
         #  UnitBZ.
         def unitbz(self):
+                """Set display unit to BZ (gxsm.unitbz).
+
+                Changes the GUI unit setting.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('unitbz', ())
 
         #  UnitVolt.
         def unitvolt(self):
+                """Set display unit to Volt (gxsm.unitvolt).
+
+                Changes the GUI unit setting.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('unitvolt', ())
 
         #  UniteV.
         def unitev(self):
+                """Set display unit to eV (gxsm.unitev).
+
+                Changes the GUI unit setting.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('unitev', ())
 
         #  UnitS.
         def units(self):
+                """Set display unit to S (gxsm.units).
+
+                Changes the GUI unit setting.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('units', ())
 
         #  Echo string to terminal. gxsm.echo('hello gxsm to terminal') 
         def echo(self, text):
+                """Echo a string to the gxsm4 terminal (gxsm.echo).
+
+                No instrument change.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    text (str): Text to print.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('echo', (text,))
 
         #  gxsm.logev ('hello gxsm to logfile/monitor') 
         def logev(self, text):
+                """Write a string to the gxsm4 log file/monitor (gxsm.logev).
+
+                Appends to the gxsm4 log.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    text (str): Log text.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('logev', (text,))
 
         #  gxsm.progress ('Calculating...', fraction) 
         def progress(self):
+                """Call gxsm.progress without arguments.
+
+                The gxsm4 signature is progress('text', fraction), but this wrapper passes no arguments.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('progress', ())
 
         #  Add Layerinformation to active scan. gxsm.add_layerinformation('Text',ch)
         def add_layerinformation(self, text,ch):
+                """Add a layer information text to a channel's scan (gxsm.add_layerinformation).
+
+                Changes scan metadata.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    text (str): Information text.
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('add_layerinformation', (text,ch,))
 
         #  Da0. -- N/A for SRanger -- obsoleted
         def da0(self, ch):
+                """Obsolete DA0 call (gxsm.da0); not available for SRanger/RPSPMC.
+
+                Legacy.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int): Channel index.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('da0', (ch,))
 
         #  Generic Action Signal-Emit to GUI: Action-String. 
         def signal_emit(self, action):
+                """Emit a generic GUI action signal by action string (gxsm.signal_emit).
+
+                May trigger live actions, like ``action()``.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    action (str): Action string.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('signal_emit', (action,))
 
         #  gxsm.sleep (N/10 s) -- obsoleted, use python time.sleep(sec)!
         def sleep(self, tenths):
+                """Obsolete gxsm-side sleep (gxsm.sleep); use time.sleep instead.
+
+                Blocks the gxsm4 PySHM handler for the given time.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    tenths (int): Sleep time in 0.1 s units.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('sleep', (tenths,))
 
         #  gxsm.set_sc_label (id [1..8],'value as string') Manage Scan Control Entry Labels
         def set_sc_label(self, id, text):
+                """Set a scan control entry label (gxsm.set_sc_label).
+
+                Changes a GUI label.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    id (int): Label id 1..8.
+                    text (str): Label text.
+
+                Returns:
+                    object: gxsm4 return value (usually None or a status), None on a PySHM error code.
+                """
                 return self.exec_pyshm_method ('set_sc_label', (id, text,))
 
 
@@ -671,9 +1627,24 @@ class gxsm_process():
         
         # convenience functions
         def set_current_level_zcontrol (self):
+                """Set the Z-servo current level to the current setpoint.
+
+                Reads 'dsp-fbs-mx0-current-set' and writes it to 'dsp-fbs-mx0-current-level'
+                (two PySHM calls; changes the feedback configuration).
+
+                Returns:
+                    object: Return value of ``set()``.
+                """
                 return self.set('dsp-fbs-mx0-current-level', self.get('dsp-fbs-mx0-current-set'))
                     
         def set_current_level_0 (self):
+                """Set the Z-servo current level 'dsp-fbs-mx0-current-level' to 0.
+
+                One PySHM ``set`` call; changes the feedback configuration.
+
+                Returns:
+                    object: Return value of ``set()``.
+                """
                 return self.set('dsp-fbs-mx0-current-level', 0)
 
         
@@ -681,6 +1652,17 @@ class gxsm_process():
         ########### RPSPMC ONLY
         # Read complete RPSPMC HwI Monitoring Block
         def read_status(self):
+                """Read the complete RPSPMC monitor SHM block into ``XYZ_monitor`` and ``rpspmc``.
+
+                Read-only access to the "gxsm4rpspmc_monitors" SHM (101 float64 values),
+                no PySHM call and no signal to gxsm4. Fills XYZ monitor/max/min (V), bias
+                [10] (V), current [19] (nA), GVP U [13], PAC ampl [44] and dfreq [43] (Hz),
+                Z-servo [50..61], scan geometry [70..80] (RPSPMC units, V) and FPGA time
+                [100] (s). If the block is not mapped, it tries to map it again.
+
+                Returns:
+                    None.
+                """
                 with self.mutex:
                  try:
 
@@ -781,6 +1763,15 @@ class gxsm_process():
                         self.get_gxsm4rpspmc_shm_block()
 
         def rt_query_xyz(self):
+                """Read the fast XYZ monitors from the RPSPMC monitor SHM block.
+
+                Read-only SHM access under ``self.mutex``; no PySHM call. Re-maps the block if
+                it is not mapped (then the previous values are returned).
+
+                Returns:
+                    dict: Keys monitor, monitor_max, monitor_min, each list[float] of length 3 = [X, Y, Z] in V
+                    (HV monitor voltages).
+                """
                 with self.mutex:
                  try:
                         gxsm_shares=np.ndarray((101), dtype=np.double, buffer=self.gxsm_shm.buf) # flat array all shares 
@@ -801,6 +1792,18 @@ class gxsm_process():
                  }
 
         def rt_query_rpspmc(self):
+                """Read the fast RPSPMC controller monitors from the monitor SHM block.
+
+                Read-only SHM access under ``self.mutex``; no PySHM call. Updates bias,
+                current, GVP U, PAC ampl/dfreq, time, Z-servo and scan entries of
+                ``self.rpspmc``. Re-maps the block if it is not mapped.
+
+                Returns:
+                    dict: Deep copy of ``self.rpspmc``: bias (float, V), current (float, nA), time (float, FPGA s),
+                    gvp (dict x, y, z, u, a, b, am, fm), pac (dict incl. ampl, dfreq in Hz), zservo (dict mode,
+                    setpoint, cp, ci, cp_db, ci_db, upper, lower, setpoint_cz, level, in_offcomp, src_mux) and
+                    scan (dict alpha, slope{dzx, dzy, slew}, x, y, slew, opts, offset{x, y, z}; RPSPMC units, V).
+                """
                 with self.mutex:
                  try:
                         gxsm_shares=np.ndarray((101), dtype=np.double, buffer=self.gxsm_shm.buf) # flat array all shares 

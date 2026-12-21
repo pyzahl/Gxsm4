@@ -52,6 +52,17 @@ USERS_CFG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "spm_review
 
 
 def load_users_cfg():
+    """Load the per-user review configuration spm_review_users.json (next to this script).
+
+    Args:
+        None.
+
+    Returns:
+        dict: parsed configuration. Main keys: 'bnlbox_root_name' (str), 'review_dir_name' (str),
+        'user_roots' (list[str], allow-listed user folder names); optional 'extra_sessions'
+        (dict[str, list[str]], user root name -> undated folders to treat as sessions), 'extra_log_dirs'
+        (list[str]) and 'influx' (dict, InfluxDB overrides). On any read/parse error a minimal default dict
+        with an empty 'user_roots' list is returned."""
     try:
         return json.load(open(USERS_CFG))
     except Exception:
@@ -65,6 +76,14 @@ SESSION_RE = re.compile(r"^(\d{4})-?(\d{2})-?(\d{2})(?:[A-Za-z]{1,3})?(?:[-_](.+
 
 
 def _session_match(name):
+    """Match a folder name against the session naming convention (leading valid date stamp).
+
+    Args:
+        name (str): folder base name, e.g. '20261103-Au111-MolA' or '2026-08-21-Au111-NiPc'.
+
+    Returns:
+        re.Match | None: SESSION_RE match (groups: year, month, day, info) if the name starts with a valid
+        calendar date in 1990..2100, else None."""
     m = SESSION_RE.match(name)
     if not m:
         return None
@@ -80,7 +99,17 @@ SURFACE_RE = re.compile(r"^([A-Z][a-z]?\d{3}|[A-Z][a-z]?[A-Z]?[a-z]?\(?\d{3}\)?)
 
 
 def session_info(name):
-    """'20261103-Au111-MolA' -> {'date': '2026-11-03', 'surface': 'Au111', 'details': 'MolA'}"""
+    """Split a session folder name into date, surface and details.
+
+    '20261103-Au111-MolA' -> {'date': '2026-11-03', 'surface': 'Au111', 'details': 'MolA'}
+
+    Args:
+        name (str): session folder base name.
+
+    Returns:
+        dict: {} if the name is not a session name, else keys 'date' (str, 'YYYY-MM-DD'),
+        'surface' (str | None, first info token if it looks like a crystal surface, e.g. 'Au111'),
+        'details' (str | None, remaining info tokens joined with '-')."""
     m = _session_match(name)
     if not m:
         return {}
@@ -92,8 +121,17 @@ def session_info(name):
 
 
 def find_sessions(user_root):
-    """data session folders of a user root: direct subfolders named with a leading date stamp that contain
-    scan (.nc) or GVP (.vpdata) files. Other (project/non-data) content is ignored."""
+    """List the data session folders of a user root.
+
+    Data session folders of a user root: direct subfolders named with a leading date stamp that contain
+    scan (.nc) or GVP (.vpdata) files. Other (project/non-data) content is ignored.
+    Folders listed under 'extra_sessions' in the users config are accepted without date stamp.
+
+    Args:
+        user_root (str): path of the user folder (e.g. BNLBox2T/<User-Pnnnn>).
+
+    Returns:
+        list[str]: full paths of the session folders, sorted by name."""
     out = []
     extra = set(load_users_cfg().get("extra_sessions", {}).get(os.path.basename(os.path.realpath(user_root)), []))
     for d in sorted(os.listdir(user_root)):
@@ -110,7 +148,16 @@ def find_sessions(user_root):
 
 
 def undated_data_folders(user_root):
-    """sub folders WITHOUT date stamp that nevertheless contain data -- listed for operator decision"""
+    """List sub folders WITHOUT date stamp that nevertheless contain data.
+
+    Listed for operator decision (they are not processed; add them to 'extra_sessions' to include them).
+    The review output folder itself is skipped.
+
+    Args:
+        user_root (str): path of the user folder.
+
+    Returns:
+        list[tuple[str, int]]: (folder name, number of .nc + .vpdata files) per undated data folder."""
     cfg = load_users_cfg()
     extra = set(cfg.get("extra_sessions", {}).get(os.path.basename(os.path.realpath(user_root)), []))
     out = []
@@ -127,7 +174,16 @@ def undated_data_folders(user_root):
 
 
 def session_needs_update(folder):
-    """incremental batch: action log missing or older than the newest data file / covering event log"""
+    """Tell whether a session must be (re)processed in an incremental batch run.
+
+    Incremental batch: action log missing or older than the newest data file / covering event log.
+    (The implementation compares action-log.md with the newest .nc / .vpdata modification time only.)
+
+    Args:
+        folder (str): session data folder.
+
+    Returns:
+        bool: True if action-log.md is missing or older than the newest data file."""
     al = os.path.join(folder, "action-log.md")
     if not os.path.exists(al):
         return True
@@ -140,9 +196,17 @@ def session_needs_update(folder):
 
 
 def locate_user_root(folder):
-    """data folder -> (user_root, session path relative to it) if inside an allow-listed BNLBox2T user folder
+    """Find the allow-listed user root containing a data folder.
+
+    Data folder -> (user_root, session path relative to it) if inside an allow-listed BNLBox2T user folder
     (BNLBox2T/<User-Pnnnn>/...), else (None, None). Per-user review data must stay inside that user's folder
-    (Nextcloud read-only share per user)."""
+    (Nextcloud read-only share per user).
+
+    Args:
+        folder (str): data folder path (symlinks are resolved).
+
+    Returns:
+        tuple[str | None, str | None]: (user root path, folder path relative to the user root), or (None, None)."""
     cfg = load_users_cfg()
     real = os.path.realpath(folder)
     parts = real.split(os.sep)
@@ -154,6 +218,13 @@ def locate_user_root(folder):
     return None, None
 
 def robust_sigma(a):
+    """Robust standard deviation estimate (1.4826 * median absolute deviation).
+
+    Args:
+        a (array_like): values of any shape; non-finite entries are ignored.
+
+    Returns:
+        float: robust sigma in the units of a; NaN if no finite values."""
     a = np.asarray(a, dtype=float)
     a = a[np.isfinite(a)]
     if a.size == 0:
@@ -162,6 +233,14 @@ def robust_sigma(a):
 
 
 def nc_str(f, name):
+    """Read a NetCDF character variable as a stripped string.
+
+    Args:
+        f (netCDF4.Dataset): open NetCDF file.
+        name (str): variable name (e.g. 'comment', 'spm_scancontrol').
+
+    Returns:
+        str: decoded string, '' if the variable is missing or cannot be decoded."""
     if name not in f.variables:
         return ""
     try:
@@ -171,6 +250,15 @@ def nc_str(f, name):
 
 
 def nc_num(f, name, default=float("nan")):
+    """Read the first element of a NetCDF variable as float.
+
+    Args:
+        f (netCDF4.Dataset): open NetCDF file.
+        name (str): variable name (e.g. 'rangex', 'dx', 'rpspmc_hwi_Bias').
+        default (float, optional): value returned if the variable is missing or unreadable. Defaults to NaN.
+
+    Returns:
+        float: value in the variable's native unit (e.g. A, V, nA, s)."""
     if name not in f.variables:
         return default
     try:
@@ -180,7 +268,17 @@ def nc_num(f, name, default=float("nan")):
 
 
 def nc_num_any(f, names, default=float("nan")):
-    """first finite value of several candidate variables (RPSPMC names first, then SR-MK2/MK3 'sranger_mk2_hwi_*')"""
+    """Return the first finite value of several candidate NetCDF variables.
+
+    First finite value of several candidate variables (RPSPMC names first, then SR-MK2/MK3 'sranger_mk2_hwi_*').
+
+    Args:
+        f (netCDF4.Dataset): open NetCDF file.
+        names (Sequence[str]): candidate variable names, tried in order.
+        default (float, optional): value returned if none is finite. Defaults to NaN.
+
+    Returns:
+        float: first finite value found, else default."""
     for n in names:
         v = nc_num(f, n)
         if math.isfinite(v):
@@ -189,6 +287,13 @@ def nc_num_any(f, names, default=float("nan")):
 
 
 def fmt_time(t):
+    """Format an epoch time stamp as local time string.
+
+    Args:
+        t (float | int | None): Unix time in s.
+
+    Returns:
+        str: 'YYYY-MM-DD HH:MM:SS' (local time), or '?' if t is falsy or out of range."""
     try:
         return dt.datetime.fromtimestamp(t).strftime("%Y-%m-%d %H:%M:%S") if t else "?"
     except (OverflowError, ValueError, OSError):
@@ -196,6 +301,16 @@ def fmt_time(t):
 
 
 def to_jsonable(o):
+    """Recursively convert a result structure into JSON-serialisable Python types.
+
+    Dict keys starting with '_' (private arrays, caches) are dropped, tuples become lists, numpy floats become
+    floats rounded to 6 digits (non-finite -> None) and numpy integers become int. Other objects pass unchanged.
+
+    Args:
+        o (Any): dict / list / tuple / scalar structure (e.g. scan records, intervention groups).
+
+    Returns:
+        Any: converted copy of o."""
     if isinstance(o, dict):
         return {k: to_jsonable(v) for k, v in o.items() if not k.startswith("_")}
     if isinstance(o, (list, tuple)):
@@ -213,7 +328,15 @@ SCAN_RE = re.compile(r"^(?P<stem>.*)(?P<num>\d{3})-(?P<chan>[^-].*)\.nc$")   # g
 
 
 def group_scan_files(folder):
-    """{stem+num: {channel: path}} -- channel e.g. 'M-Xp-ZSmTopo', 'Xp-Current', 'Xp-dFrequency'."""
+    """Group the scan NetCDF files of a folder by scan (stem + 3-digit number) and channel.
+
+    {stem+num: {channel: path}} -- channel e.g. 'M-Xp-ZSmTopo', 'Xp-Current', 'Xp-dFrequency'.
+
+    Args:
+        folder (str): data folder.
+
+    Returns:
+        dict[str, dict[str, str]]: scan key (file base name up to the scan number) -> {channel name: full path}."""
     groups = {}
     for p in glob.glob(os.path.join(folder, "*.nc")):
         m = SCAN_RE.match(os.path.basename(p))
@@ -224,14 +347,29 @@ def group_scan_files(folder):
 
 
 def pick_channel(chans, *keys):
-    """first channel containing all keys, preferring forward (Xp) direction"""
+    """Pick a channel name containing all keys, preferring the forward (Xp) direction.
+
+    First channel containing all keys, preferring forward (Xp) direction.
+
+    Args:
+        chans (Iterable[str]): channel names (e.g. keys of a {channel: path} dict).
+        *keys (str): case-insensitive substrings that must all occur, e.g. 'Topo', 'Current', 'dFreq'.
+
+    Returns:
+        str | None: best matching channel name (Xp first, then alphabetical), or None."""
     cands = [c for c in chans if all(k.lower() in c.lower() for k in keys)]
     cands.sort(key=lambda c: (0 if "Xp" in c else 1, c))
     return cands[0] if cands else None
 
 
 def valid_rows(z):
-    """boolean mask of scanned rows (unscanned rows are exactly zero)"""
+    """Boolean mask of scanned rows (unscanned rows are exactly zero).
+
+    Args:
+        z (np.ndarray, shape (ny, nx)): image data.
+
+    Returns:
+        np.ndarray, shape (ny,), bool: True for rows that contain any non-zero value."""
     return ~np.all(z == 0, axis=1)
 
 
@@ -239,7 +377,21 @@ RAW_LIMIT_V = 10.0   # raw values are controller Volts (before *dz): anything be
 
 
 def read_field(path):
-    """returns (dataset, scaled field, unit, valid pixel mask). Invalid: exactly 0 (unscanned) or |raw| > RAW_LIMIT_V"""
+    """Read the first layer/frame of a GXSM NetCDF scan channel.
+
+    Returns (dataset, scaled field, unit, valid pixel mask). Invalid: exactly 0 (unscanned) or |raw| > RAW_LIMIT_V
+    (the Volt limit applies to RPSPMC files only; SR-MK2/MK3 raw values are DAC counts).
+
+    Args:
+        path (str): .nc file path.
+
+    Returns:
+        tuple: (f, z, unit, valid)
+            f (netCDF4.Dataset): the still OPEN dataset -- the caller must close it.
+            z (np.ndarray, shape (ny, nx), float): FloatField[0, 0] * dz, e.g. A for topography, nA for current,
+                Hz for dFrequency.
+            unit (str): 'var_unit' attribute of FloatField ('' if missing).
+            valid (np.ndarray, shape (ny, nx), bool): valid pixel mask."""
     f = netCDF4.Dataset(path)
     raw = np.asarray(f["FloatField"][0, 0].filled(0), dtype=float)
     unit = f["FloatField"].getncattr("var_unit") if "var_unit" in f["FloatField"].ncattrs() else ""
@@ -251,7 +403,16 @@ def read_field(path):
 
 
 def plane_and_line_flatten(z):
-    """z: 2D array of valid rows. Returns (plane subtracted, plane+per-line median subtracted)"""
+    """Subtract a least-squares plane, then per-line offsets (robust row-to-row median).
+
+    z: 2D array of valid rows. Returns (plane subtracted, plane+per-line median subtracted).
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): image (any unit, e.g. A or Hz), valid rows only.
+
+    Returns:
+        tuple[np.ndarray, np.ndarray]: (zp, zl), both shape (ny, nx), float, same unit as z:
+        zp = plane subtracted, zl = plane and line offsets subtracted, median-centred to 0."""
     # least-squares plane via closed-form normal equations on the regular grid: no N x 3 design matrix
     # (a 4k x 4k scan made lstsq allocate >1 GB of temporaries)
     ny, nx = z.shape
@@ -274,7 +435,18 @@ def plane_and_line_flatten(z):
 
 
 def topo_quality(z):
-    """simple, content-tolerant quality metrics of a topography image (valid rows only), units Angstrom"""
+    """Compute simple image-quality metrics of a topography image.
+
+    Simple, content-tolerant quality metrics of a topography image (valid rows only), units Angstrom.
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): topography in A, valid rows only.
+
+    Returns:
+        dict: {} if smaller than 8 x 8, else keys 'noise_x_A' (float, in-line white noise), 'noise_interline_A'
+        (float, line-to-line noise), 'rms_rough_A' (float, rms after flattening), 'line_jumps' (int, abrupt
+        line offsets = tip changes / streaks), 'line_jump_rows' (list[int], first 20 jump rows),
+        'line_jump_thr_A' (float, jump threshold)."""
     q = {}
     if z.shape[0] < 8 or z.shape[1] < 8:
         return q
@@ -296,10 +468,24 @@ def topo_quality(z):
 
 
 def double_tip_metric(z, dx, dy, max_px=512, hp_sigma_A=6.0):
-    """Double/multiple tip indicator: a multi-apex tip images every feature twice at a fixed offset d
+    """Detect a double/multiple tip from the autocorrelation of the high-passed image.
+
+    Double/multiple tip indicator: a multi-apex tip images every feature twice at a fixed offset d
     -> strong isolated secondary peak in the autocorrelation of the high-passed image.
     Lattice/superstructure periodicity (e.g. Au(111) herringbone) gives peaks at d, 2d, 3d ... -> 'periodic'.
-    Heuristic: returns peak height (rel. to zero-shift), offset vector (A), periodic flag."""
+    Heuristic: returns peak height (rel. to zero-shift), offset vector (A), periodic flag.
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): image (topography in A or dF in Hz), at least 64 x 64.
+        dx (float): pixel size in x in A.
+        dy (float): pixel size in y in A.
+        max_px (int, optional): image is subsampled to at most this many pixels per axis. Defaults to 512.
+        hp_sigma_A (float, optional): Gaussian high-pass width in A. Defaults to 6.0.
+
+    Returns:
+        dict: {} if scipy is missing, the image is too small or flat; else 'dt_peak' (float, secondary
+        autocorrelation peak relative to zero shift), 'dt_dx_A', 'dt_dy_A', 'dt_dist_A' (float, offset vector
+        and length in A), 'dt_peak2' (float, value at twice the offset), 'dt_periodic' (bool, peak repeats at 2d)."""
     try:
         from scipy.ndimage import gaussian_filter
     except ImportError:
@@ -346,8 +532,22 @@ def double_tip_metric(z, dx, dy, max_px=512, hp_sigma_A=6.0):
 
 
 def feature_psf(z, dx, half_A=25.0):
-    """'tip portrait': average of the image around bright isolated features, aligned on their peaks and normalised.
-    Random neighbours average out; a copy shared by all features (shadow / double tip) adds up. Returns (P, n)."""
+    """Average the image around bright isolated features ('tip portrait').
+
+    'tip portrait': average of the image around bright isolated features, aligned on their peaks and normalised.
+    Random neighbours average out; a copy shared by all features (shadow / double tip) adds up. Returns (P, n).
+    Uses up to the 60 strongest features (> 6 sigma) of the high-passed image.
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): topography in A, valid rows only.
+        dx (float): pixel size in A (square pixels assumed).
+        half_A (float, optional): half width of the averaged patch in A. Defaults to 25.0.
+
+    Returns:
+        tuple: (P, n)
+            P (np.ndarray, shape (2H+1, 2H+1), float | None): normalised feature average (peak = 1),
+                H = round(half_A / dx); None if fewer than 6 features or the image is too small.
+            n (int): number of features found / used."""
     from scipy.ndimage import gaussian_filter, maximum_filter
     if z.shape[0] < 16 or z.shape[1] < 16 or not dx > 0:
         return None, 0
@@ -368,9 +568,23 @@ def feature_psf(z, dx, half_A=25.0):
 
 
 def psf_quality(z, dx):
-    """tip-shape metrics from the feature average: aspect (elongated/asymmetric tip) and one-sided tail (shadow).
+    """Tip-shape metrics from the feature average (tip portrait).
+
+    Tip-shape metrics from the feature average: aspect (elongated/asymmetric tip) and one-sided tail (shadow).
     Calibration 2026-11-19 (operator labels): good scans tail_asym 0.3..1.3, aspect ~1.0-1.2; shadow example (207)
-    tail_asym 6.4; elongated (114) aspect 2.6."""
+    tail_asym 6.4; elongated (114) aspect 2.6.
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): topography in A, valid rows only.
+        dx (float): pixel size in A.
+
+    Returns:
+        tuple: (q, P)
+            q (dict): 'psf_n' (int, features used); if a portrait exists also 'psf_aspect' (float, core aspect
+                ratio), 'psf_core_diam_A' (float), 'psf_tail_mass' (float, tail weight / core weight),
+                'psf_tail_dir_A' (list[float], tail centroid [x, y] in A) and 'psf_tail_asym' (float,
+                tail mass * tail distance; > 3 = shadow suspect).
+            P (np.ndarray | None): the feature average from feature_psf()."""
     P, n = feature_psf(z, dx)
     q = {"psf_n": n}
     if P is None:
@@ -394,7 +608,16 @@ def psf_quality(z, dx):
 
 
 def afm_quality(F):
-    """constant-height AFM: the image is in dF (Hz). noise, contrast, line jumps (tip changes) on the dF image."""
+    """Quality metrics of a constant-height AFM dF image.
+
+    Constant-height AFM: the image is in dF (Hz). noise, contrast, line jumps (tip changes) on the dF image.
+
+    Args:
+        F (np.ndarray, shape (ny, nx), float): frequency shift dF in Hz, valid rows only.
+
+    Returns:
+        dict: {} if smaller than 8 x 8, else 'afm_noise_x_Hz', 'afm_noise_interline_Hz', 'afm_contrast_Hz'
+        (float, 0.5..99.5 percentile span), 'afm_line_jumps' (int), 'afm_jump_rows' (list[int], first 10)."""
     q = {}
     if F.shape[0] < 8 or F.shape[1] < 8:
         return q
@@ -411,11 +634,29 @@ def afm_quality(F):
 
 
 def is_constant_height(q):
-    """Z held (constant height): topography essentially flat in the fresh data"""
+    """Tell whether a scan was taken at constant height (Z held).
+
+    Z held (constant height): topography essentially flat in the fresh data.
+
+    Args:
+        q (dict): quality dict of topo_quality() (uses 'noise_x_A', 'noise_interline_A').
+
+    Returns:
+        bool: True if both topography noise values are tiny (< 0.003 A / < 0.005 A)."""
     return q.get("noise_x_A", 1) < 0.003 and q.get("noise_interline_A", 1) < 0.005
 
 
 def current_quality(I, setpoint):
+    """Feedback tracking metrics of the tunnelling current image.
+
+    Args:
+        I (np.ndarray, float): current values of the scanned pixels in nA (any shape, usually flattened).
+        setpoint (float): current setpoint in nA (NaN / <= 0 -> only the median is computed).
+
+    Returns:
+        dict: {} for empty input, else 'I_median_nA' (float) and with a valid setpoint 'I_rel_median'
+        (float, median / setpoint, ~1 when tracking), 'I_track_err_rel' (float, robust sigma / setpoint),
+        'I_out_of_band_frac' (float, fraction of pixels < 0.2x or > 3x setpoint)."""
     q = {}
     if I.size == 0:
         return q
@@ -428,6 +669,14 @@ def current_quality(I, setpoint):
 
 
 def dfreq_quality(F):
+    """Statistics of the frequency shift (dF) image of an STM/AFM scan.
+
+    Args:
+        F (np.ndarray, shape (ny, nx), float): dF in Hz of the valid rows (may be empty).
+
+    Returns:
+        dict: {} for empty input, else 'dF_median_Hz', 'dF_p1_Hz', 'dF_p99_Hz' (float) and, with more than
+        8 rows, 'dF_row_jumps' (int, abrupt changes of the row median)."""
     q = {}
     if F.size == 0:
         return q
@@ -442,7 +691,16 @@ def dfreq_quality(F):
 
 
 def read_user_events(f):
-    """Event_User_<param>_adjust: rows [Z, X, Y, iL, it, values...] -- parameter changes during scan (world XY)"""
+    """Read the user parameter-change events stored in a scan file.
+
+    Event_User_<param>_adjust: rows [Z, X, Y, iL, it, values...] -- parameter changes during scan (world XY).
+
+    Args:
+        f (netCDF4.Dataset): open scan file.
+
+    Returns:
+        dict[str, dict]: parameter name -> {'n': int (number of events), 'first': list[float],
+        'last': list[float]} (columns 5:7 of the first / last event row = the adjusted values)."""
     ev = {}
     for v in f.variables:
         m = re.match(r"Event_User_(.+)_adjust$", v)
@@ -459,6 +717,13 @@ TOPO_CACHE_BYTES = 512 * 1024 ** 2    # LRU budget for lazily (re)loaded topo im
 
 
 def _load_topo(path):
+    """Load a topography image with invalid pixels set to 0.
+
+    Args:
+        path (str): topography .nc file.
+
+    Returns:
+        np.ndarray, shape (ny, nx), float32: topography in A, invalid pixels 0."""
     f, z, _, zvalid = read_field(path)
     f.close()
     return np.where(zvalid, z, 0.0).astype(np.float32)
@@ -468,6 +733,13 @@ _topo_cache = {}      # path -> float32 image, insertion order = LRU order
 
 
 def _topo_cached(path):
+    """Return a topography image through the module LRU cache (budget TOPO_CACHE_BYTES).
+
+    Args:
+        path (str): topography .nc file.
+
+    Returns:
+        np.ndarray, shape (ny, nx), float32: topography in A (see _load_topo)."""
     im = _topo_cache.pop(path, None)
     if im is None:
         im = _load_topo(path)
@@ -481,6 +753,16 @@ class ScanRec(dict):
     """scan record; s["_topo"] is loaded on demand from s["_topo_src"] through a small LRU cache instead of
     keeping every image in RAM (900-scan sessions with 5k x 5k images exceeded several GB)"""
     def __getitem__(self, k):
+        """Dict item access with lazy loading of '_topo'.
+
+        Args:
+            k (str): key. '_topo' (if not stored) is loaded from s['_topo_src'] via the LRU cache.
+
+        Returns:
+            Any: stored value; for '_topo' an np.ndarray (ny, nx) float32 in A, or zeros if the reload fails.
+
+        Raises:
+            KeyError: for any other missing key."""
         if k == "_topo" and not dict.__contains__(self, k):
             try:
                 return _topo_cached(dict.__getitem__(self, "_topo_src"))
@@ -491,7 +773,15 @@ class ScanRec(dict):
 
 
 def _scan_pixels(chans):
-    """nx*ny from the NetCDF header only (no data read)"""
+    """Number of pixels of a scan from the NetCDF header only (no data read).
+
+    nx*ny from the NetCDF header only (no data read).
+
+    Args:
+        chans (dict[str, str]): {channel name: .nc path} of one scan.
+
+    Returns:
+        int: nx * ny of the topography (or first) channel."""
     p = chans.get(pick_channel(chans, "Topo") or sorted(chans)[0])
     with netCDF4.Dataset(p) as f:
         sh = f["FloatField"].shape
@@ -499,6 +789,26 @@ def _scan_pixels(chans):
 
 
 def load_scan(key, chans):
+    """Load one scan (all channels) and compute its quality metrics and flags.
+
+    The topography image itself is not kept (reloaded on demand, see ScanRec); current and dF channels are read
+    for metrics only. Constant-height scans with a dF channel are marked mode 'CH-AFM'.
+
+    Args:
+        key (str): scan key from group_scan_files() (base name up to the scan number).
+        chans (dict[str, str]): {channel name: .nc path} of this scan.
+
+    Returns:
+        ScanRec: scan record. Main keys: 'type' ('scan'), 'name', 'files' (dict channel -> file name),
+        't_start', 't_end' (int, Unix s), 'nx', 'ny', 'rows_done' (int), 'complete_frac' (float),
+        'direction' (str), 'rangex', 'rangey', 'dx', 'dy', 'offsetx', 'offsety' (float, A), 'alpha' (deg),
+        'bias_V', 'setpoint_nA', 'cz_ref_A', 'servo_mode', 'cp_dB', 'ci_dB', 'speed_A_s' (A/s),
+        'pac_f_ref_Hz', 'pac_ampl_set_mV', 'comment' (str), 'user_events' (dict), 'topo_channel', 'topo_unit',
+        'zav_A_per_V' (A/V), 'glitch_pixels' (int), 'quality' (dict of metrics), 'flags' (list[str]),
+        optional 'mode' ('CH-AFM'); private '_topo_src' (str), '_chans' (dict), '_rows' (np.ndarray (ny,), bool).
+
+    Raises:
+        Exception: NetCDF read errors propagate (the caller skips the scan with a warning)."""
     topo_c = pick_channel(chans, "Topo") or sorted(chans)[0]
     f, z, unit, zvalid = read_field(chans[topo_c])
     ny, nx = z.shape
@@ -566,7 +876,17 @@ def load_scan(key, chans):
 
 
 def scan_flags(s):
-    """sanity flags -- evidence for situations the operator had to deal with"""
+    """Derive sanity flags of a scan from its quality metrics.
+
+    Sanity flags -- evidence for situations the operator had to deal with (Z out of range, CH-AFM, tip change,
+    double tip, shadow, asymmetric tip, contact, current not tracking, incomplete, dF high/ideal, streaks).
+
+    Args:
+        s (dict): scan record from load_scan() (uses 'quality', 'rows_done', 'nx', 'ny', 'glitch_pixels',
+            'complete_frac', 'mode').
+
+    Returns:
+        list[str]: flag strings, e.g. 'double-tip?(0.45@12A)', 'incomplete(120/512)'."""
     q, fl = s["quality"], []
     scanned_px = s["rows_done"] * s["nx"]
     if scanned_px and s["glitch_pixels"] > 0.01 * scanned_px:
@@ -608,7 +928,17 @@ def scan_flags(s):
 
 
 def world_to_pixel(scan, xw, yw):
-    """world (Offset frame) Angstrom -> (col,row) in scan image (TopDown row 0 = top). None if outside."""
+    """Convert world (offset frame) coordinates into scan image pixel coordinates.
+
+    World (Offset frame) Angstrom -> (col,row) in scan image (TopDown row 0 = top). None if outside.
+
+    Args:
+        scan (dict): scan record (uses 'alpha', 'offsetx', 'offsety', 'rangex', 'rangey', 'dx', 'dy', 'nx', 'ny').
+        xw (float): world X in A.
+        yw (float): world Y in A.
+
+    Returns:
+        tuple[float, float] | None: (col, row) as fractional pixel indices, or None if outside the image."""
     a = math.radians(scan.get("alpha") or 0.0)
     dxw, dyw = xw - scan["offsetx"], yw - scan["offsety"]
     xs = math.cos(a) * dxw + math.sin(a) * dyw      # inverse rotation into scan frame
@@ -623,6 +953,13 @@ def world_to_pixel(scan, xw, yw):
 # --------------------------------------------------------------------------------------------- GVP
 
 def parse_vp_date(s):
+    """Parse a ctime style date string as used in .vpdata headers and gxsm event logs.
+
+    Args:
+        s (str): date, e.g. 'Mon Nov 30 12:34:56 2026' (multiple blanks allowed).
+
+    Returns:
+        float | None: Unix time in s (local time), None if not parseable."""
     try:
         return dt.datetime.strptime(" ".join(s.split()), "%a %b %d %H:%M:%S %Y").timestamp()
     except ValueError:
@@ -630,6 +967,25 @@ def parse_vp_date(s):
 
 
 def load_vp(path):
+    """Load a GVP vector-probe file (.vpdata) and derive action metrics.
+
+    Parses the header (position, feedback bias/current), the data table, the vector header list appendix
+    (sections) and the feedback-on Z before/after the action; finally classifies the action (classify_vp).
+
+    Args:
+        path (str): .vpdata file path.
+
+    Returns:
+        dict: GVP record. Main keys: 'type' ('gvp'), 'name', 'file', 't' (float | None, save time, Unix s),
+        'X0', 'Y0', 'XS', 'YS', 'ZS' (float | None, A), 'iXS', 'iYS' (int | None, pixel), 'fb_bias_V',
+        'fb_current_nA', 'N', 'current_unit' (str), 'channels' (list[str]), 'duration_s' (float),
+        'sections' (list[dict]: 'k', 'dt_ms', 'dZ_A', 'z_start', 'z_end', 't0_ms', 't1_ms', 'dX_A', 'dY_A',
+        optional 'U_V', 'U0_V', 'U1_V', 'Imax_nA'), 'dZ_min_A', 'dZ_max_A', 'dZ_end_A', 'U_min_V', 'U_max_V',
+        'Imax_nA', 'dF_min_Hz', 'dF_max_Hz', 'Z_fb_before_A', 'Z_fb_after_A', 'dZ_fb_A', 'Z_noise_before_A',
+        'Z_noise_after_A', 'I_before', 'I_after', 'dF_before', 'dF_after', 'kind' (str, see classify_vp) plus
+        the classify_vp side keys ('sts', 'z_action', ...). Private: '_t' (ms), '_Z' (A), '_U' (V),
+        '_I' (current unit), '_F' (Hz) as np.ndarray (n,) or None, '_lock' (dict of lock-in arrays),
+        '_fbwin' (tuple of 4 floats, ms)."""
     txt = open(path, encoding="utf-8", errors="replace").read()
     hdr, _, rest = txt.partition("#C Data Table")
     rest = rest.split("\n", 1)[1] if "\n" in rest else ""   # skip "  :: data=" remainder
@@ -710,6 +1066,15 @@ def load_vp(path):
     # dZ_fb < 0: apex lost material / sharper-shorter or a well remains. Also compare noise/current/dF in both windows.
     if Z is not None and Z.size and hl.shape[0] >= 3:
         def win(t0, t1, frac=1.0):
+            """Select the trailing fraction of a time window of the GVP trace.
+
+            Args:
+                t0 (float): window start in ms (Time-Mon).
+                t1 (float): window end in ms.
+                frac (float, optional): fraction of the window (from its end) to use. Defaults to 1.0.
+
+            Returns:
+                np.ndarray, shape (n,), bool | None: sample mask, None if fewer than 5 samples."""
             sel = (t >= t1 - frac * (t1 - t0)) & (t <= t1)
             return sel if sel.sum() >= 5 else None
         a = win(hl[0, 1], hl[1, 1])                  # first vector (FB on)
@@ -739,11 +1104,29 @@ NUMERIC_LINE = re.compile(r"^\s*[-+]?(\d|\.\d)")
 
 
 def vp_numeric_rows(lines):
-    """data rows only (older headers contain multi-line comments like 'Session Date: ...' and lone quotes)"""
+    """Keep only the numeric data rows of a .vpdata file.
+
+    Data rows only (older headers contain multi-line comments like 'Session Date: ...' and lone quotes).
+
+    Args:
+        lines (Iterable[str]): file lines.
+
+    Returns:
+        list[str]: lines starting with a number."""
     return [l for l in lines if NUMERIC_LINE.match(l)]
 
 
 def vp_apply_aliases(ch, units=None):
+    """Map old (SR-MK2 era) .vpdata column names onto the current names (VP_ALIASES), in place.
+
+    Only applied if the current name is missing. An absolute PLL frequency is converted to a shift vs. the start.
+
+    Args:
+        ch (dict[str, np.ndarray]): column label -> data (modified in place).
+        units (dict[str, str] | None, optional): column label -> unit (modified in place). Defaults to None.
+
+    Returns:
+        dict[str, np.ndarray]: ch."""
     for old, new in VP_ALIASES:
         if old in ch and new not in ch:
             ch[new] = np.asarray(ch[old], dtype=float)
@@ -756,8 +1139,17 @@ def vp_apply_aliases(ch, units=None):
 
 
 def read_vpdata_dict(path):
-    """.vpdata -> ({label: column}, {label: unit}) -- same convention as Percy-P0/KPT/plot_vp.py:
-    labels/units from the quoted '#C Index' header ("  ZS-Topo (A)" -> label 'ZS-Topo', unit '(A)'), first column 'i'."""
+    """Read all columns of a .vpdata file into dicts.
+
+    .vpdata -> ({label: column}, {label: unit}) -- same convention as Percy-P0/KPT/plot_vp.py:
+    labels/units from the quoted '#C Index' header ("  ZS-Topo (A)" -> label 'ZS-Topo', unit '(A)'), first column 'i'.
+
+    Args:
+        path (str): .vpdata file path.
+
+    Returns:
+        tuple[dict[str, np.ndarray], dict[str, str]]: (data, unit): label -> column array shape (n,), float;
+        label -> unit string (stored without the parentheses, e.g. 'A'). Old column names are aliased."""
     labels, units = ["i"], ["1"]
     with open(path, encoding="utf-8", errors="replace") as fh:
         for line in fh:
@@ -778,7 +1170,16 @@ def read_vpdata_dict(path):
 
 
 def is_tip_tune(vp):
-    """controlled tip tune: Z driven down and up only (no bias pulse, no lateral move)"""
+    """Tell whether a GVP action is a controlled tip tune (Z dip).
+
+    Controlled tip tune: Z driven down and up only (no bias pulse, no lateral move).
+
+    Args:
+        vp (dict): GVP record from load_vp() / attach_log().
+
+    Returns:
+        bool: True if Z went down by more than 0.5 A, it is no dF(z)/I(z) spectroscopy, no bias pulse and no
+        section moved laterally by 0.5 A or more."""
     if vp.get("dZ_min_A") is None or vp["dZ_min_A"] >= -0.5:
         return False
     if (vp.get("z_action") or {}).get("type") in ("dFz", "Iz"):
@@ -789,8 +1190,19 @@ def is_tip_tune(vp):
 
 
 def fresh_image(scan, maxpix=320):
-    """flattened image of the FRESH region only (scanned rows, SLS window): dF for constant-height AFM, else topo.
-    returns (img, row0, col0, step) or None"""
+    """Flattened image of the freshly scanned region of a scan.
+
+    Flattened image of the FRESH region only (scanned rows, SLS window): dF for constant-height AFM, else topo.
+    returns (img, row0, col0, step) or None
+
+    Args:
+        scan (dict): scan record (uses '_rows', '_cols', '_chans', '_topo', 'mode', 'nx').
+        maxpix (int, optional): maximum image size per axis after subsampling. Defaults to 320.
+
+    Returns:
+        tuple | None: (img, row0, col0, step): img (np.ndarray, 2D, float, A or Hz, subsampled by step),
+        row0 / col0 (int, pixel origin of the crop in the full scan), step (int, subsampling factor);
+        None if fewer than 8 fresh rows."""
     rows = scan["_rows"]
     if rows.sum() < 8:
         return None
@@ -809,8 +1221,21 @@ def fresh_image(scan, maxpix=320):
 
 
 def assess_outcome(v, before, after, covers_after):
-    """Suggested outcome of a tip action from before/after scans (operator criteria: double tip = feature doubling /
-    shadows; dF toward 1..2 Hz; noise/streaks secondary). A SUGGESTION for the operator to confirm/correct."""
+    """Suggest the outcome of a tip action by comparing the scans before and after.
+
+    Suggested outcome of a tip action from before/after scans (operator criteria: double tip = feature doubling /
+    shadows; dF toward 1..2 Hz; noise/streaks secondary). A SUGGESTION for the operator to confirm/correct.
+
+    Args:
+        v (dict): GVP record of the (last) action.
+        before (dict | None): scan record before the action.
+        after (dict | None): scan record after the action.
+        covers_after (bool): True if the after scan images the action site.
+
+    Returns:
+        dict: 'label' (str: 'improved', 'worse', 'mixed', 'improved?', 'worse?', 'unchanged' or 'unknown'),
+        'reasons' (list[str]); if the after scan is elsewhere also 'moved_away' (bool) and 'distance_A'
+        (float | None, distance of the site from the after-scan centre)."""
     res = {"label": "unknown", "reasons": []}
     if before is None or after is None:
         res["reasons"].append("no before/after scan")
@@ -869,7 +1294,18 @@ def assess_outcome(v, before, after, covers_after):
 
 
 def plot_before_after(g, before, after, path):
-    """before | after thumbnails of an intervention (one or more GVP actions), GVP sites marked"""
+    """Plot before | after thumbnails of an intervention, GVP sites marked.
+
+    Before | after thumbnails of an intervention (one or more GVP actions), GVP sites marked.
+
+    Args:
+        g (dict): intervention group (uses 'gvps', list of GVP records).
+        before (dict | None): scan record before.
+        after (dict | None): scan record after.
+        path (str): output PNG path.
+
+    Returns:
+        str: path."""
     import matplotlib.pyplot as plt
     fig, axs = plt.subplots(1, 2, figsize=(6.4, 3.4))
     for ax, sc, lab in ((axs[0], before, "before"), (axs[1], after, "after")):
@@ -904,7 +1340,18 @@ def plot_before_after(g, before, after, path):
 
 
 def plot_tip_tune(vp, folder, path):
-    """small ZS-Topo(Time-Mon) plot as in the GXSM GVP view, with FB-on windows and dZ_fb"""
+    """Plot ZS-Topo(Time-Mon) of a tip-tune GVP run.
+
+    Small ZS-Topo(Time-Mon) plot as in the GXSM GVP view, with FB-on windows and dZ_fb.
+
+    Args:
+        vp (dict): GVP record (uses 'file', 'name', 't', '_fbwin', 'dZ_fb_A', 'Z_fb_before_A', 'Z_fb_after_A',
+            'recipe', 'kind').
+        folder (str): data folder containing vp['file'].
+        path (str): output PNG path.
+
+    Returns:
+        str | None: path, or None if the file has no ZS-Topo / Time-Mon columns."""
     import matplotlib.pyplot as plt
     d, u = read_vpdata_dict(os.path.join(folder, vp["file"]))
     if "ZS-Topo" not in d or "Time-Mon" not in d:
@@ -928,7 +1375,16 @@ def plot_tip_tune(vp, folder, path):
 
 
 def sts_sweeps(vp):
-    """STS: bias ramps (|dU| >= 0.1 V over >= 0.5 s) at FIXED Z (|dZ| < 0.2 A in the section)"""
+    """Find the STS bias sweeps of a GVP run.
+
+    STS: bias ramps (|dU| >= 0.1 V over >= 0.5 s) at FIXED Z (|dZ| < 0.2 A in the section).
+    Note: the code requires a section duration >= 1000 ms. Programs with a Z dip (tip actions) yield no sweeps.
+
+    Args:
+        vp (dict): GVP record (uses 'sections', 'dZ_min_A').
+
+    Returns:
+        list[dict]: the qualifying section dicts (see load_vp 'sections')."""
     out = []
     if (vp.get("dZ_min_A") or 0) < -0.5:        # programs with a Z dip are tip actions, their bias steps are no STS
         return out
@@ -939,8 +1395,18 @@ def sts_sweeps(vp):
 
 
 def sts_step(vp, sw):
-    """strongest dI/dV step (e.g. Ag(111)/Au(111)/Cu(111) surface-state onset) from the lock-in channel(s):
-    sweep-averaged signal binned in bias, position of max |slope|, step height vs. noise. None if not significant."""
+    """Find the strongest dI/dV step in the lock-in channels of STS sweeps.
+
+    Strongest dI/dV step (e.g. Ag(111)/Au(111)/Cu(111) surface-state onset) from the lock-in channel(s):
+    sweep-averaged signal binned in bias, position of max |slope|, step height vs. noise. None if not significant.
+
+    Args:
+        vp (dict): GVP record (uses '_t' (ms), '_U' (V), '_lock' (dict channel -> np.ndarray)).
+        sw (list[dict]): sweep sections from sts_sweeps().
+
+    Returns:
+        dict | None: 'U_V' (float, bias of the step in V), 'channel' (str), 'snr' (float, step / noise > 8),
+        'step' (float, step height in lock-in units); None if no significant step."""
     t, U, L = vp.get("_t"), vp.get("_U"), vp.get("_lock") or {}
     if U is None or not L:
         return None
@@ -972,7 +1438,18 @@ def sts_step(vp, sw):
 
 
 def plot_sts(vp, folder, path):
-    """STS: I(V) and dI/dV (lock-in channel if recorded, else smoothed numerical derivative) per sweep"""
+    """Plot STS sweeps: I(V) and dI/dV per sweep.
+
+    STS: I(V) and dI/dV (lock-in channel if recorded, else smoothed numerical derivative) per sweep.
+    Adds 'sts_warnings' (list[str]) to vp if a lock-in channel rails (> 20 % of samples at the extremes).
+
+    Args:
+        vp (dict): GVP record (uses 'file', 'name', 't', 'sts').
+        folder (str): data folder containing vp['file'].
+        path (str): output PNG path.
+
+    Returns:
+        str | None: path, or None if no bias or current column."""
     import matplotlib.pyplot as plt
     d, u = read_vpdata_dict(os.path.join(folder, vp["file"]))
     ub = "Bias" if "Bias" in d else ("Bias-Mon" if "Bias-Mon" in d else None)   # commanded bias, no modulation
@@ -988,6 +1465,13 @@ def plot_sts(vp, folder, path):
     except ImportError:
         savgol_filter = None
     def smooth(y):
+        """Light Savitzky-Golay smoothing (unchanged if scipy is missing or y is short).
+
+        Args:
+            y (np.ndarray, shape (n,), float): signal.
+
+        Returns:
+            np.ndarray, shape (n,), float: smoothed signal."""
         if savgol_filter is None or len(y) < 31:
             return y
         return savgol_filter(y, max(11, (len(y) // 60) | 1), 3)
@@ -995,7 +1479,13 @@ def plot_sts(vp, folder, path):
     fig, axs = plt.subplots(1, 1 + max(1, len(lks)), figsize=(3.6 * (1 + max(1, len(lks))), 2.9))
     a1, lax = axs[0], list(axs[1:])
     def railing(y):
-        """fraction of samples at the extremes (lock-in overload / railing)"""
+        """Fraction of samples at the extremes (lock-in overload / railing).
+
+        Args:
+            y (np.ndarray, shape (n,), float): lock-in signal.
+
+        Returns:
+            float: fraction (0..1) of samples within 2 % of min or max; 0.0 for short or constant signals."""
         if len(y) < 50 or np.ptp(y) <= 0:
             return 0.0
         lo, hi = np.min(y), np.max(y); e = 0.02 * (hi - lo)
@@ -1036,9 +1526,21 @@ def plot_sts(vp, folder, path):
 
 
 def z_action_type(vp):
-    """Distinguish Z actions: controlled tip crash (dip BELOW the feedback height, current saturates) vs
+    """Classify the Z action of a GVP run: tip crash, dF(z) or I(z) spectroscopy.
+
+    Distinguish Z actions: controlled tip crash (dip BELOW the feedback height, current saturates) vs
     dF(z) force-distance spectroscopy (retract first = 'start high up', slow approach down to ~FB height, pA current).
-    z_ref = Z at end of the first (feedback on) vector."""
+    z_ref = Z at end of the first (feedback on) vector.
+
+    Args:
+        vp (dict): GVP record (uses 'sections', 'Imax_nA', '_F', '_t', '_Z', '_I').
+
+    Returns:
+        dict | None: None without at least 2 sections or a downward ramp (dZ < -1 A); else 'type' (str:
+        'crash', 'dFz' or 'Iz'), 'z_ref_A', 'bottom_rel_A', 'start_above_A', 'ramp_dZ_A' (float, A),
+        'ramp_s' (float, s), 'ramp_Imax_nA' (float), 'ramp_k' (int, section index of the main ramp); for 'dFz'
+        also 'dF_min_Hz', 'dF_max_Hz' and optional 'hysteresis_Hz' (float, rms approach/retract difference)
+        and 'end_event' (str, unintended Z drop / current at the end)."""
     secs = vp.get("sections") or []
     if len(secs) < 2 or "z_end" not in secs[0]:
         return None
@@ -1092,7 +1594,17 @@ def z_action_type(vp):
 
 
 def plot_dfz(vp, folder, path):
-    """dF(z) force-distance curve: approach (main ramp) and following retract, Z relative to FB height"""
+    """Plot a dF(z) force-distance curve.
+
+    dF(z) force-distance curve: approach (main ramp) and following retract, Z relative to FB height.
+
+    Args:
+        vp (dict): GVP record (uses 'file', 'name', 't', 'sections', 'z_action').
+        folder (str): data folder containing vp['file'].
+        path (str): output PNG path.
+
+    Returns:
+        str | None: path, or None if the file has no dFrequency / ZS-Topo columns."""
     import matplotlib.pyplot as plt
     zt = vp.get("z_action") or {}
     d, u = read_vpdata_dict(os.path.join(folder, vp["file"]))
@@ -1117,7 +1629,18 @@ def plot_dfz(vp, folder, path):
 
 
 def classify_vp(vp):
-    """heuristic label of a GVP action -- to be refined with operator feedback"""
+    """Heuristic label of a GVP action.
+
+    Heuristic label of a GVP action -- to be refined with operator feedback.
+    Recognises STS sweeps (with hysteresis and dI/dV step), bias pulses / holds, I(z) and dF(z) spectroscopy,
+    Z dips (controlled tip crash), bias sweeps, Z moves and time spectroscopy.
+    Side effects: sets vp['sts'], vp['z_action'] and, if found, vp['sts_hysteresis'] and vp['sts_step'].
+
+    Args:
+        vp (dict): GVP record from load_vp() (before 'kind' is set).
+
+    Returns:
+        str: comma separated description, e.g. 'Z-dip (controlled tip crash) -3.0A @+0.10V ramp 2.0s, ...'."""
     u0 = vp.get("fb_bias_V") or 0.0
     parts = []
     dzmin, dzmax = vp.get("dZ_min_A"), vp.get("dZ_max_A")
@@ -1198,6 +1721,15 @@ def classify_vp(vp):
 
 
 def vp_world_xy(vp):
+    """World position of a GVP action (offset + scan coordinates).
+
+    Assumes scan frame rotation 0 (the .vpdata header has no alpha).
+
+    Args:
+        vp (dict): GVP record (uses 'X0', 'Y0', 'XS', 'YS', A).
+
+    Returns:
+        tuple[float, float] | None: (x, y) in A, or None if the header position is missing."""
     if vp.get("X0") is None or vp.get("XS") is None:
         return None
     return vp["X0"] + vp["XS"], vp["Y0"] + vp["YS"]   # assumes scan frame rotation 0 (header has no alpha)
@@ -1219,6 +1751,20 @@ VEC_LEGACY_RE = re.compile(r"n:(\d+), dnx:(\d+), (0x[0-9a-fA-F]+), (0x[0-9a-fA-F
 
 
 def parse_vector(key, val):
+    """Parse one logged GVP vector row ([pcNN] line) of the gxsm event log.
+
+    Supports the RPSPMC format (VEC_RE) and the legacy SR-MK2 DSP format (VEC_LEGACY_RE, values in mV,
+    durations unknown until the execute time T is seen).
+
+    Args:
+        key (str): log key, e.g. 'ProbeVector[pc02] REP' (pc index and trailing flag are used).
+        val (str): log value with the vector parameters.
+
+    Returns:
+        dict | None: None if not parseable, else 'pc' (int), 'flag' (str, e.g. '', 'SET', 'REP', 'END'),
+        'n' (int, points), 'slew' (float, pts/s), 'S', 'O' (str, hex source / option masks), 'rep' (int),
+        'jr' (int, jump-relative), 'dU', 'dx', 'dy', 'dz', 'da', 'db', 'dAMC', 'dFMC' (float, V / Veq),
+        'vx' (str), 'dur_s' (float, s); legacy rows also 'legacy' (True) and 'w' (int, sample weight)."""
     m = VEC_RE.search(val)
     if not m:
         ml = VEC_LEGACY_RE.search(val)
@@ -1242,15 +1788,37 @@ def parse_vector(key, val):
 
 
 def parse_logs(paths, t_min, t_max):
-    """GXSM monitor log (~/Ev_MonYYYY.log): '<ctime> <key> : <value> :' lines.
+    """Parse gxsm monitor event logs into time sorted events.
+
+    GXSM monitor log (~/Ev_MonYYYY.log): '<ctime> <key> : <value> :' lines.
     Every 'ProbeVector Write' block is an action -- the vector program [pcNN] defines what the FPGA does:
       gvp          : block followed by 'VectorProbe Execute' (T= duration)
-      scan_start   : block right after *StartScan (pc00 SET = move to start, pc01 fwd line, pc02 return, pc03 REP line step)
+      scan_start   : block right after *StartScan (pc00 SET = move to start, pc01 fwd line, pc02 return,
+                     pc03 REP line step)
       scan_update  : block rewritten while scanning (no StartScan) -- e.g. scan speed change
-    Returns time sorted events: start, end(reason), save/update(file), gvp, program(kind, vectors)"""
+    Returns time sorted events: start, end(reason), save/update(file), gvp, program(kind, vectors)
+
+    Args:
+        paths (Iterable[str]): event log files (unreadable files are skipped).
+        t_min (float): earliest time to keep, Unix s.
+        t_max (float): latest time to keep, Unix s.
+
+    Returns:
+        list[dict]: events sorted by 't' (float, Unix s), each with 'ev' (str) in 'startup', 'shutdown',
+        'coarse' (plus spm_coarse.parse_coarse fields), 'start', 'end' ('reason'), 'save' / 'update' ('file',
+        'dir'), 'gvp' ('program' list[dict], 'T_ms' float | None, 'mode' str) and 'program' ('kind' str in
+        'gvp', 'scan_start', 'scan_update', 'program_only'; 'program' list[dict] from parse_vector())."""
     ev, prog, prog_t = [], [], None
 
     def flush(kind):
+        """Close the pending vector program block and append it as a 'program' event.
+
+        Args:
+            kind (str | None): program kind; None = infer ('scan_start' within 3 s after a scan start,
+                'scan_update' if it has SET/REP vectors, else 'program_only').
+
+        Returns:
+            None."""
         nonlocal prog, prog_t
         if prog:
             if kind is None:
@@ -1317,8 +1885,17 @@ def parse_logs(paths, t_min, t_max):
 
 
 def program_summary(prog, zav):
-    """compact human readable GVP program + stable id to recognise recurring recipes.
-    dz (V, 3rd dxzy component) > 0 moves the tip DOWN: dZ_A = -dz * zav (verified vs. vpdata header list)."""
+    """Summarise a GVP vector program and derive a stable recipe id.
+
+    Compact human readable GVP program + stable id to recognise recurring recipes.
+    dz (V, 3rd dxzy component) > 0 moves the tip DOWN: dZ_A = -dz * zav (verified vs. vpdata header list).
+
+    Args:
+        prog (list[dict]): vectors from parse_vector().
+        zav (float): Z gain in A per V.
+
+    Returns:
+        tuple[str, str]: (summary text with ' | ' between vectors, 6-hex-digit md5 id, '-' if empty)."""
     vec = [v for v in prog if v["flag"] != "END" and v["n"] > 0]
     parts, key = [], []
     for v in vec:
@@ -1347,11 +1924,22 @@ def program_summary(prog, zav):
 
 
 def dip_recipe_params(prog, zav):
-    """Map a logged program onto the copilot recipe parameters of
+    """Recover the copilot tip-dip recipe parameters from a logged program.
+
+    Map a logged program onto the copilot recipe parameters of
     MicroscopeController.build_gvp_tip_dip_program (microscope_actions.py):
       row01 du=-scan_bias | row02 dz=dip_depth_A dt=ramp_time_s | row03 du=contact_bias_V | row04 dz=-dip_depth_A
       row05 dz=recovery_depth_A | row06 du=-contact_bias_V | row07 du=+scan_bias | row08 dz=-recovery_depth_A
-    Rows are taken by pc index; returns None if the program does not look like a tip dip."""
+    Rows are taken by pc index; returns None if the program does not look like a tip dip.
+
+    Args:
+        prog (list[dict]): vectors from parse_vector().
+        zav (float): Z gain in A per V.
+
+    Returns:
+        dict | None: 'scan_bias_V', 'dip_depth_A', 'ramp_time_s', 'contact_bias_V', 'recovery_depth_A' (float),
+        'recovery_return_row' (int | None, 8 or 7), 'fb_hold_rows' (list[int], rows with Z feedback hold);
+        None for legacy programs or programs that are no tip dip."""
     if any(v.get("legacy") for v in prog):
         return None                                   # legacy DSP programs: Z gain unknown -> no A recipe
     r = {v["pc"]: v for v in prog if v["flag"] != "END"}
@@ -1367,6 +1955,15 @@ def dip_recipe_params(prog, zav):
 
 
 def classify_program(prog, zav):
+    """Heuristic label of a logged (possibly unsaved) GVP program.
+
+    Args:
+        prog (list[dict]): vectors from parse_vector().
+        zav (float): Z gain in A per V.
+
+    Returns:
+        str: 'empty', 'scan-like program', or a comma separated description (bias pulse, Z dip,
+        time spectroscopy, Z move)."""
     vec = [v for v in prog if v["flag"] != "END" and v["n"] > 0]
     if not vec:
         return "empty"
@@ -1388,7 +1985,18 @@ def classify_program(prog, zav):
 
 
 def scan_program_info(prog, scan):
-    """decode a raster scan vector program: line time, lines, XY extent in V -> speed in A/s using scan range"""
+    """Decode a raster scan vector program.
+
+    Decode a raster scan vector program: line time, lines, XY extent in V -> speed in A/s using scan range.
+
+    Args:
+        prog (list[dict]): vectors from parse_vector() of a 'scan_start' / 'scan_update' program.
+        scan (dict | None): scan record (uses 'dx', 'dy', 'nx', 'ny', 'rangex', 'rangey').
+
+    Returns:
+        dict | None: None without a forward line vector; else 'line_time_s', 'line_period_s' (float, s),
+        'points' (int), 'lines' (int | None); with a scan also 'A_per_V_xy' (float), 'speed_A_s'
+        (float | None) and for sub-line-scan windows 'sls' (dict 'c0', 'c1', 'r0', 'r1', int pixel bounds)."""
     fwd = next((v for v in prog if v["flag"] == "" and v["S"] != "0x00000000" and abs(v["dx"]) > 0), None)
     rep_ = next((v for v in prog if v["flag"] == "REP"), None)
     if not fwd:
@@ -1413,7 +2021,22 @@ def scan_program_info(prog, scan):
 
 
 def attach_log(scans, vps, events):
-    """add scan end reasons, GVP execution times + programs; return unsaved GVP executions as pseudo entries"""
+    """Attach event-log information to scans and GVP records.
+
+    Add scan end reasons, GVP execution times + programs; return unsaved GVP executions as pseudo entries.
+    Scans get 'scan_program', 'program_updates', 'end_reason', SLS window / stale-row masking (metrics and flags
+    recomputed on the fresh region); saved GVP records are matched to their execution ('t' = execution time,
+    'program', 'program_txt', 'program_id', 'recipe', 'vp_mode', 't_saved'). Modifies scans and vps in place.
+
+    Args:
+        scans (list[dict]): scan records from load_scan().
+        vps (list[dict]): GVP records from load_vp().
+        events (list[dict]): events from parse_logs().
+
+    Returns:
+        list[dict]: GVP pseudo records of executions without a saved .vpdata file ('name' '(unsaved GVP)',
+        'saved' False, 'file' None, 't', 'duration_s', 'kind', 'program', 'program_txt', 'program_id',
+        'recipe', empty 'sections', None positions and data arrays)."""
     zav = float(np.nanmedian([s.get("zav_A_per_V", np.nan) for s in scans])) if scans else 189.6
     for s in scans:
         topo = s["files"].get(s["topo_channel"])
@@ -1430,6 +2053,13 @@ def attach_log(scans, vps, events):
         # rows scanned until 'last' save: integrate over speed segments (operator tweaks speed/bias/... mid-scan,
         # the program is rewritten with same geometry and new slew)
         def rows_until(t_last):
+            """Estimate the number of scanned rows until a time, integrating over speed segments.
+
+            Args:
+                t_last (float): time of the last save, Unix s.
+
+            Returns:
+                int: estimated rows scanned since the scan start."""
             segs = [(s["t_start"], sp.get("line_period_s"))] + [(u["t"], u.get("line_period_s")) for u in (s.get("program_updates") or [])]
             n = 0.0
             for i, (ts, per) in enumerate(segs):
@@ -1527,7 +2157,15 @@ LOG_DIRS = [os.path.expanduser("~"), os.path.expanduser("~/GXSM-LOGS")] + \
 
 
 def default_logs(scans):
-    """Ev_<Mon><YYYY>.log files (~ and ~/GXSM-LOGS) covering the scan time span"""
+    """Find the gxsm event logs covering the time span of the scans.
+
+    Ev_<Mon><YYYY>.log files (~ and ~/GXSM-LOGS, plus 'extra_log_dirs') covering the scan time span.
+
+    Args:
+        scans (list[dict]): scan records (uses 't_start', 't_end', Unix s); implausible times are ignored.
+
+    Returns:
+        list[str]: log file paths sorted by month; per month the larger file if found in several places."""
     if not scans:
         return []
     # ignore implausible time stamps (corrupt/unset t_start/t_end in some older files)
@@ -1564,7 +2202,18 @@ EXCERPT_NOISE = ("GXSM-Vm-Status", "HS-UpTime", "Scan Progress")
 
 
 def session_windows(folder, scans=None, pad_s=1800):
-    """active time windows of a session: scans (t_start..t_end) +- pad; from loaded scans or cheaply from nc headers"""
+    """Active time windows of a session.
+
+    Active time windows of a session: scans (t_start..t_end) +- pad; from loaded scans or cheaply from nc headers.
+
+    Args:
+        folder (str): session data folder (used if scans is None).
+        scans (list[dict] | None, optional): scan records; None = read the times from the .nc headers.
+            Defaults to None.
+        pad_s (float, optional): padding before / after each scan in s. Defaults to 1800.
+
+    Returns:
+        list[tuple[float, float]]: merged, sorted (start, end) windows in Unix s."""
     now = dt.datetime.now().timestamp() + 86400
     ok = lambda t: 631152000 < t < now
     ws = []
@@ -1591,9 +2240,19 @@ def session_windows(folder, scans=None, pad_s=1800):
 
 
 def write_event_excerpt(folder, logs, wins):
-    """verbatim gxsm event log lines of THIS session into the data folder (operator request 2026-11-25):
+    """Write the event log lines belonging to this session into the data folder.
+
+    Verbatim gxsm event log lines of THIS session into the data folder (operator request 2026-11-25):
     lines inside the session windows + saves/updates of this folder's files; noise and lines referring to other
-    data folders removed (per-user Nextcloud shares)."""
+    data folders removed (per-user Nextcloud shares).
+
+    Args:
+        folder (str): session data folder (output: gxsm-events-<folder name>.log in it).
+        logs (list[str]): event log files.
+        wins (list[tuple[float, float]]): active windows (Unix s) from session_windows().
+
+    Returns:
+        str | None: path of the written excerpt, None if no line matched."""
     rf = os.path.realpath(folder)
     base = os.path.basename(rf)
     out, n = [], 0
@@ -1633,6 +2292,15 @@ def write_event_excerpt(folder, logs, wins):
 
 
 def events_only(folder, logs=None):
+    """Write only the event log excerpt of a session (fast, no image analysis).
+
+    Args:
+        folder (str): session data folder.
+        logs (list[str] | None, optional): event log files; None = default_logs() of the session windows.
+            Defaults to None.
+
+    Returns:
+        str | None: path of the excerpt, None if the session has no scans with valid times or no log lines."""
     wins = session_windows(folder)
     if not wins:
         return None
@@ -1645,6 +2313,16 @@ def events_only(folder, logs=None):
 # --------------------------------------------------------------------------------------------- timeline
 
 def build_timeline(scans, vps):
+    """Sort scans and group GVP actions into interventions between consecutive scans.
+
+    Args:
+        scans (list[dict]): scan records.
+        vps (list[dict]): GVP records (entries without 't' are ignored).
+
+    Returns:
+        tuple[list[dict], list[dict]]: (scans sorted by 't_start', groups). Each group dict has 'key'
+        (tuple of prev/next scan names), 'prev', 'next' (dict | None, scans around it), 'gvps' (list[dict]),
+        'during_prev_scan' (bool), 'delta' (dict, next - prev numeric quality metrics), 'same_frame' (bool)."""
     scans = sorted(scans, key=lambda s: s["t_start"])
     vps = sorted([v for v in vps if v["t"]], key=lambda v: v["t"])
     # group consecutive GVPs that fall between the same pair of scan starts into one intervention
@@ -1676,18 +2354,41 @@ SERIES_MIN = 4        # >= this many consecutive actions with the same program/t
 
 
 def _series_key(v):
+    """Key to group repeated actions into a series: program id, else first word of the kind.
+
+    Args:
+        v (dict): GVP record.
+
+    Returns:
+        str: series key."""
     return v.get("program_id") or (v.get("kind") or "?").split(" ")[0]
 
 
 def _flagged(v):
+    """Tell whether a GVP run shows something unusual worth a plot.
+
+    Args:
+        v (dict): GVP record (uses 'z_action' end_event / hysteresis_Hz > 0.3 Hz, 'sts_hysteresis' outside 0.5..2).
+
+    Returns:
+        bool: True if flagged."""
     h = v.get("sts_hysteresis")
     return bool((v.get("z_action") or {}).get("end_event") or (h is not None and not (0.5 <= h <= 2.0))
                 or (v.get("z_action") or {}).get("hysteresis_Hz", 0) > 0.3)
 
 
 def mark_series(groups):
-    """group consecutive non-tip actions with the same program/type into series; mark representatives
-    (first, last, flagged -- max 3) that get plots. Tip actions (crashes) always stay individual."""
+    """Group repeated non-tip actions into series and mark representatives.
+
+    Group consecutive non-tip actions with the same program/type into series; mark representatives
+    (first, last, flagged -- max 3) that get plots. Tip actions (crashes) always stay individual.
+    Sets v['in_series'] and v['series_rep'] (bool) on the members.
+
+    Args:
+        groups (list[dict]): intervention groups from build_timeline().
+
+    Returns:
+        list[list[dict]]: series (each >= SERIES_MIN GVP records, time ordered)."""
     allv = sorted([v for g in groups for v in g["gvps"]], key=lambda v: v["t"] or 0)
     series, i = [], 0
     while i < len(allv):
@@ -1709,6 +2410,15 @@ NOTES_MARK = "## Notes (operator remarks + analysis notes -- preserved on regene
 
 
 def _ff(x, f="{:.2f}", d="-"):
+    """Format a number, with a placeholder for None / non-finite / non-numeric values.
+
+    Args:
+        x (Any): value.
+        f (str, optional): format string. Defaults to '{:.2f}'.
+        d (str, optional): placeholder. Defaults to '-'.
+
+    Returns:
+        str: formatted value or d."""
     try:
         return f.format(x) if x is not None and math.isfinite(float(x)) else d
     except (TypeError, ValueError):
@@ -1716,8 +2426,24 @@ def _ff(x, f="{:.2f}", d="-"):
 
 
 def write_action_log(folder, scans, groups, events, extra_notes=None, best_section=None):
-    """Chronological action log in the DATA folder (operator request). Everything above NOTES_MARK is regenerated;
-    the notes section below it is preserved and extra_notes (list of '- ...' lines) are appended if new."""
+    """Write the chronological action log (markdown + HTML) into the data folder.
+
+    Chronological action log in the DATA folder (operator request). Everything above NOTES_MARK is regenerated;
+    the notes section below it is preserved and extra_notes (list of '- ...' lines) are appended if new.
+    Rows: gxsm starts, coarse moves, dF reference changes, scans, GVP actions / series, overwrite warnings,
+    z-map series.
+
+    Args:
+        folder (str): session data folder.
+        scans (list[dict]): scan records.
+        groups (list[dict]): intervention groups from build_timeline().
+        events (list[dict]): events from parse_logs().
+        extra_notes (list[str] | None, optional): note lines to append. Defaults to None.
+        best_section (list[str] | None, optional): markdown lines inserted before the log (prep + best-of).
+            Defaults to None.
+
+    Returns:
+        str: path of action-log.md."""
     path = os.path.join(folder, ACTION_LOG)
     old_notes = []
     if os.path.exists(path):
@@ -1780,7 +2506,15 @@ def write_action_log(folder, scans, groups, events, extra_notes=None, best_secti
     budget = {"n": EMBED_MAX - sum(1 for sc in scans if sc.get("best_plot"))}
 
     def pic(p_, w, alt):
-        """embed while the image budget lasts, otherwise link the PNG file"""
+        """Embed while the image budget lasts, otherwise link the PNG file.
+
+        Args:
+            p_ (str | None): image path.
+            w (int): display width in px.
+            alt (str): alt / link text.
+
+        Returns:
+            str: HTML img tag or markdown link ('' if no path)."""
         if not p_:
             return ""
         if budget["n"] > 0:
@@ -1789,6 +2523,14 @@ def write_action_log(folder, scans, groups, events, extra_notes=None, best_secti
         return f" [{alt}]({rp(p_)})"
 
     def gvp_text(v, nxt):
+        """Action log text of one GVP run (recipe/kind, site, result, assessment, plots).
+
+        Args:
+            v (dict): GVP record.
+            nxt (dict | None): scan after the intervention.
+
+        Returns:
+            str: markdown/HTML table cell text."""
         rc = v.get("recipe") if (v.get("z_action") or {}).get("type") != "dFz" else None
         prm = (f"Z-dip recipe: depth {rc['dip_depth_A']:+.1f} A, ramp {rc['ramp_time_s']:.0f} s, contact bias {rc['contact_bias_V']:+.2f} V, "
                f"recovery {rc['recovery_depth_A']:+.0f} A" if rc else v.get("kind", "?"))
@@ -1911,7 +2653,16 @@ code { background: #eee; }
 
 
 def render_html(md_path, title):
-    """self-contained HTML next to the .md (images embedded) for reading in a browser"""
+    """Render a markdown file to HTML with pandoc.
+
+    Self-contained HTML next to the .md (images embedded) for reading in a browser (auto refresh HTML_REFRESH_S).
+
+    Args:
+        md_path (str): markdown file.
+        title (str): HTML page title.
+
+    Returns:
+        str | None: path of the HTML file, None if pandoc is missing or failed."""
     import shutil, subprocess, tempfile
     if not shutil.which("pandoc"):
         return None
@@ -1943,7 +2694,16 @@ EXPORT_RE = re.compile(r"^(?P<scan>.*\d{3})-(?P<chan>(?:M-)?X[pm]-[^/]+?)\.nc(?P
 
 
 def find_exports(folder):
-    """operator-exported snapshots (GXSM: <scan>-<chan>.nc[_(not_saved)]-VZ...-snap.pdf|png) = 'considered good'"""
+    """Find operator-exported snapshots in a data folder.
+
+    Operator-exported snapshots (GXSM: <scan>-<chan>.nc[_(not_saved)]-VZ...-snap.pdf|png) = 'considered good'.
+
+    Args:
+        folder (str): data folder.
+
+    Returns:
+        dict[str, list[dict]]: scan name -> list of {'file' (str), 'channel' (str), 'flag' (str),
+        'mtime' (float, Unix s)}."""
     out = {}
     for n in os.listdir(folder):
         m = EXPORT_RE.match(n)
@@ -1955,9 +2715,17 @@ def find_exports(folder):
 
 
 def line_consistency(img):
-    """artifact measures between adjacent scan lines (operator-calibrated 2026-11-20 on Udo NiPc picks):
+    """Measure spike artifacts between adjacent scan lines.
+
+    Artifact measures between adjacent scan lines (operator-calibrated 2026-11-20 on Udo NiPc picks):
     spike_frac = pixels deviating strongly from BOTH neighbouring lines (streaks, tip instabilities).
-    good CH-AFM <= 0.001 (bad 314: 0.009, 799: 0.030); good STM <= 0.006 (bad 196: 0.060)."""
+    good CH-AFM <= 0.001 (bad 314: 0.009, 799: 0.030); good STM <= 0.006 (bad 196: 0.060).
+
+    Args:
+        img (np.ndarray, shape (ny, nx), float): fresh image (topography in A or dF in Hz).
+
+    Returns:
+        dict: {} if smaller than 8 x 16, else {'spike_frac': float (0..1)}."""
     from scipy.ndimage import gaussian_filter
     if img.shape[0] < 8 or img.shape[1] < 16:
         return {}
@@ -1974,8 +2742,18 @@ BAD_TIP = ("shadow", "asymmetric-tip", "double-tip", "streaky", "Z_out_of_range"
 
 
 def best_of(scans, n_each=6):
-    """rank clear, undisturbed images: HR-AFM (constant height, dF) and STM (topo); one per frame/area (no duplicates).
-    Returns {'HR-AFM': [scan...], 'STM': [...]} and sets scan['best_score'] / scan['best_excluded'] (reason)."""
+    """Rank clear, undisturbed images (one per area).
+
+    Rank clear, undisturbed images: HR-AFM (constant height, dF) and STM (topo); one per frame/area (no duplicates).
+    Returns {'HR-AFM': [scan...], 'STM': [...]} and sets scan['best_score'] / scan['best_excluded'] (reason).
+    Selected scans also get scan['best_rank'] = (category, rank).
+
+    Args:
+        scans (list[dict]): scan records with quality metrics and flags.
+        n_each (int, optional): maximum images per category. Defaults to 6.
+
+    Returns:
+        dict[str, list[dict]]: 'HR-AFM' and 'STM' -> best scans, highest score first."""
     cand = {"HR-AFM": [], "STM": []}
     for sc in scans:
         q, fl = sc.get("quality", {}), sc.get("flags", [])
@@ -2022,6 +2800,15 @@ def best_of(scans, n_each=6):
 
 
 def best_of_section(folder, scans, best):
+    """Markdown 'Best of' section of the action log, plus operator exports with the automatic verdict.
+
+    Args:
+        folder (str): data folder (image paths are made relative to it).
+        scans (list[dict]): scan records.
+        best (dict[str, list[dict]]): result of best_of().
+
+    Returns:
+        list[str]: markdown lines."""
     rp = lambda p: os.path.relpath(os.path.realpath(p), os.path.realpath(folder))
     L = ["## Best of (automatic, clear and undisturbed; one per area)", "",
          "Ranking: HR-AFM = dF contrast / noise (constant height, no tip change); STM = low line-to-line noise, round tip "
@@ -2068,7 +2855,15 @@ DEP_DUR_RE = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*(s|sec|min|m|\"|'')(?=$|[\
 
 
 def prep_lines(comment):
-    """preparation notes of a NetCDF comment: drop 'user@host' and 'Session Date:' header lines"""
+    """Extract the preparation notes from a NetCDF comment.
+
+    Preparation notes of a NetCDF comment: drop 'user@host' and 'Session Date:' header lines.
+
+    Args:
+        comment (str | None): scan comment.
+
+    Returns:
+        list[str]: stripped non-empty note lines."""
     out = []
     for l in (comment or "").splitlines():
         l = l.strip()
@@ -2079,6 +2874,16 @@ def prep_lines(comment):
 
 
 def parse_prep_line(l):
+    """Parse one sample-preparation note line (deposition, anneal or free note).
+
+    Args:
+        l (str): note line, e.g. '+10s MolA @600mA', '+Mol-A @ 650 ... 800mA (ramp) 20s', 'anneal @ 488K 10min'.
+
+    Returns:
+        dict: 'type' (str) and 'text' (str, the line); for 'deposition' also 'duration_s' (float),
+        'material' (str), 'current_mA' (float, maximum of a range), 'extra' (str), 'pressure_mbar'
+        (float | None); for 'anneal' also 'steps_K_min' (list[tuple[float, float]], (T in K, duration in min)).
+        Type 'note' for anything else."""
     m = DEP_RE.match(l)
     if m:
         dur = float(m.group(1)) * (60.0 if m.group(2).lower() in ("min", "m") else 1.0)
@@ -2113,8 +2918,18 @@ def parse_prep_line(l):
 
 
 def prep_stages(scans):
-    """stages of the sample preparation from the (growing) NetCDF comments, in time order. Scans whose comment has
-    no prep lines (e.g. after a gxsm restart the notes were not re-entered) inherit the previous stage."""
+    """Derive the sample preparation stages from the scan comments.
+
+    Stages of the sample preparation from the (growing) NetCDF comments, in time order. Scans whose comment has
+    no prep lines (e.g. after a gxsm restart the notes were not re-entered) inherit the previous stage.
+    Sets scan['prep_stage'] (int, 1-based).
+
+    Args:
+        scans (list[dict]): scan records (uses 'comment', 't_start', 'rows_done', 'ny', 'flags').
+
+    Returns:
+        list[dict]: stages with 'lines' (list[str], all notes), 'new' (list[dict], parse_prep_line() of the
+        added lines), 'scans' (list[dict]), 'final' (dict | None, last good complete scan of the stage)."""
     stages, cur = [], None
     for sc in sorted(scans, key=lambda x: x["t_start"]):
         pl = prep_lines(sc.get("comment"))
@@ -2133,6 +2948,14 @@ def prep_stages(scans):
 
 
 def prep_section(folder, stages):
+    """Markdown 'Sample preparation' section of the action log (stages, cumulative deposition).
+
+    Args:
+        folder (str): data folder (image paths are made relative to it).
+        stages (list[dict]): result of prep_stages().
+
+    Returns:
+        list[str]: markdown lines; [] if there are no stages."""
     if not stages:
         return []
     rp = lambda p_: os.path.relpath(os.path.realpath(p_), os.path.realpath(folder))
@@ -2168,8 +2991,16 @@ def prep_section(folder, stages):
 # --------------------------------------------------------------------------------------------- per-user index
 
 def write_user_index(uroot):
-    """<user>/_spm-review/index.jsonl (+ index.md/html): one record per session / scan / action / series / note,
-    aggregated from all <user>/_spm-review/**/timeline.json and the sessions' action-log Notes. Relative paths only."""
+    """Write the per-user review index over all reviewed sessions.
+
+    <user>/_spm-review/index.jsonl (+ index.md/html): one record per session / scan / action / series / note,
+    aggregated from all <user>/_spm-review/**/timeline.json and the sessions' action-log Notes. Relative paths only.
+
+    Args:
+        uroot (str): user root folder.
+
+    Returns:
+        str: path of index.jsonl."""
     cfg = load_users_cfg()
     rd = os.path.join(uroot, cfg["review_dir_name"])
     recs, rows = [], []
@@ -2239,6 +3070,19 @@ def write_user_index(uroot):
 # --------------------------------------------------------------------------------------------- impact imprint
 
 def _crop_world(scan, xw, yw, half_A, rows_ok=None):
+    """Flattened square topography crop around a world position.
+
+    Args:
+        scan (dict): scan record.
+        xw (float): world X in A.
+        yw (float): world Y in A.
+        half_A (float): half width of the crop in A.
+        rows_ok (np.ndarray | None, optional): (ny,) bool mask of usable rows; None = scan['_rows'].
+            Defaults to None.
+
+    Returns:
+        np.ndarray | None: crop, shape (2h+1, 2h+1), float, A (h = round(half_A / dx)); None if the site is
+        outside the image or not freshly scanned."""
     px = world_to_pixel(scan, xw, yw)
     if px is None:
         return None
@@ -2255,9 +3099,25 @@ def _crop_world(scan, xw, yw, half_A, rows_ok=None):
 
 
 def impact_imprint(before, after, xw, yw, half_A=80.0, after_rows=None):
-    """Imprint of a tip dip on the surface: after - before around the dip site (drift-registered).
+    """Measure the imprint of a tip dip on the surface (after - before around the site).
+
+    Imprint of a tip dip on the surface: after - before around the dip site (drift-registered).
     The imprint is ~ a negative replica of the contacting apex: compact/round = single symmetric apex;
-    elongated / multi-lobed = asymmetric or multiple contact or lateral motion.  Units A."""
+    elongated / multi-lobed = asymmetric or multiple contact or lateral motion.  Units A.
+
+    Args:
+        before (dict | None): scan record before the dip.
+        after (dict | None): scan record after the dip (same pixel size required).
+        xw (float): dip site world X in A.
+        yw (float): dip site world Y in A.
+        half_A (float, optional): half width of the compared region in A. Defaults to 80.0.
+        after_rows (np.ndarray | None, optional): (ny,) bool mask of usable rows of the after scan. Defaults to None.
+
+    Returns:
+        dict: {'error': str} if not comparable; else 'drift_px' (list[int], [x, y] registration shift),
+        'diff_noise_A', 'thr_A' (float), 'imprint' (str: 'none', 'none near site' or 'found'), '_diff'
+        (np.ndarray, 2D, difference image in A); if found also 'height_A', 'area_A2', 'eq_diam_A', 'aspect',
+        'offset_A', 'volume_A3' (float) and 'lobes' (int)."""
     from scipy import ndimage
     if before is None or after is None or abs(before["dx"] - after["dx"]) > 1e-3 * before["dx"]:
         return {"error": "need before/after with same pixel size"}
@@ -2310,6 +3170,15 @@ def impact_imprint(before, after, xw, yw, half_A=80.0, after_rows=None):
 # --------------------------------------------------------------------------------------------- plots
 
 def display_image(scan, maxpix=900):
+    """Flattened full-frame topography for display (unscanned area NaN), subsampled.
+
+    Args:
+        scan (dict): scan record (uses '_topo', '_rows', '_cols').
+        maxpix (int, optional): maximum size per axis. Defaults to 900.
+
+    Returns:
+        tuple[np.ndarray, int]: (img, step): img 2D float in A with NaN outside the fresh region, step (int)
+        = subsampling factor."""
     z = scan["_topo"].copy()
     rows = scan["_rows"]
     img = np.full(z.shape, np.nan)
@@ -2322,6 +3191,17 @@ def display_image(scan, maxpix=900):
 
 
 def draw_scan(ax, scan, title, markers=()):
+    """Draw a scan image with markers, flags and parameters into a matplotlib axis.
+
+    Args:
+        ax (matplotlib.axes.Axes): target axis.
+        scan (dict): scan record.
+        title (str): axis title (flags are appended).
+        markers (Iterable[tuple[float, float, str]], optional): (col, row, label) in full-image pixels.
+            Defaults to ().
+
+    Returns:
+        None."""
     img, step = display_image(scan)
     finite = img[np.isfinite(img)]
     vmin, vmax = (np.percentile(finite, [1, 99]) if finite.size else (0, 1))
@@ -2340,6 +3220,14 @@ def draw_scan(ax, scan, title, markers=()):
 
 
 def plot_scan(scan, path):
+    """Save a single-scan overview plot.
+
+    Args:
+        scan (dict): scan record.
+        path (str): output PNG path.
+
+    Returns:
+        None."""
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(figsize=(6, 6.6))
     draw_scan(ax, scan, f"{scan['name']}  {fmt_time(scan['t_start'])}")
@@ -2347,6 +3235,15 @@ def plot_scan(scan, path):
 
 
 def plot_intervention(idx, g, path):
+    """Save the intervention figure: before scan | GVP traces (dZ, bias, |I|, dF) | after scan.
+
+    Args:
+        idx (int): intervention index (title).
+        g (dict): intervention group from build_timeline().
+        path (str): output PNG path.
+
+    Returns:
+        None."""
     import matplotlib.pyplot as plt
     fig = plt.figure(figsize=(16, 5.8))
     gs = fig.add_gridspec(4, 3, width_ratios=[1, 1.3, 1])
@@ -2401,6 +3298,14 @@ INFLUX_DEFAULTS = {"url": "http://localhost:8086", "org": "CryoControl", "bucket
 
 
 def _influx_cfg():
+    """InfluxDB settings: INFLUX_DEFAULTS updated by the 'influx' dict of the users config.
+
+    Args:
+        None.
+
+    Returns:
+        dict: keys 'url', 'org', 'bucket', 'measurement', 'field', 'token_env', 'token_source', 'token_var'
+        (str), 'warn_K', 'drift_K' (float, K), 'every_s' (int, s)."""
     c = dict(INFLUX_DEFAULTS)
     try:
         c.update(load_users_cfg().get("influx", {}))
@@ -2410,6 +3315,13 @@ def _influx_cfg():
 
 
 def _influx_token(c):
+    """Get the InfluxDB read token from the environment or the CryoBox logger script.
+
+    Args:
+        c (dict): settings from _influx_cfg().
+
+    Returns:
+        str | None: token, None if not found."""
     tok = os.environ.get(c["token_env"])
     if tok:
         return tok
@@ -2422,7 +3334,18 @@ def _influx_token(c):
 
 
 def _rfc3339_ts(x):
-    """InfluxDB RFC3339 time (nanosecond fraction, 'Z') -> epoch seconds"""
+    """Convert an InfluxDB RFC3339 time stamp to epoch seconds.
+
+    InfluxDB RFC3339 time (nanosecond fraction, 'Z') -> epoch seconds.
+
+    Args:
+        x (str): time stamp, e.g. '2026-12-01T10:00:00.123456789Z' (UTC).
+
+    Returns:
+        float: Unix time in s.
+
+    Raises:
+        ValueError: if x is not in the expected format."""
     m = re.match(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d+))?Z?$", x.strip())
     if not m:
         raise ValueError(x)
@@ -2431,8 +3354,18 @@ def _rfc3339_ts(x):
 
 
 def head_temperature_series(t0, t1):
-    """(times[s], T[K]) of the SPM head/sample sensor, 1-min means, or None (no InfluxDB / token / data).
-    Restricted to the current year (older sessions: no logger data worth querying)."""
+    """Query the SPM head/sample temperature series from InfluxDB.
+
+    (times[s], T[K]) of the SPM head/sample sensor, 1-min means, or None (no InfluxDB / token / data).
+    Restricted to the current year (older sessions: no logger data worth querying).
+
+    Args:
+        t0 (float): start, Unix s.
+        t1 (float): end, Unix s (clamped to now + 1 h).
+
+    Returns:
+        tuple[np.ndarray, np.ndarray] | None: (times in Unix s, temperatures in K), both shape (n,), float,
+        sorted by time; None on missing token, failed query or no data."""
     import urllib.request
     c = _influx_cfg()
     year0 = dt.datetime(dt.datetime.now().year, 1, 1).timestamp()
@@ -2476,8 +3409,18 @@ def head_temperature_series(t0, t1):
 
 
 def annotate_head_temperature(scans, vps):
-    """adds s['T_head_K'] = {mean, min, max} per scan (over the scan time) and v['T_head_K'] per GVP run; flags warm or
-    drifting head temperature; returns a report section (list of lines) or []"""
+    """Annotate scans and GVP runs with the SPM head temperature.
+
+    Adds s['T_head_K'] = {mean, min, max} per scan (over the scan time) and v['T_head_K'] per GVP run; flags warm or
+    drifting head temperature; returns a report section (list of lines) or [].
+    Flags appended to s['flags']: 'T_head(xK)' above warn_K, 'T_drift(dK)' above drift_K.
+
+    Args:
+        scans (list[dict]): scan records (modified in place).
+        vps (list[dict]): GVP records (modified in place; 'T_head_K' float, K).
+
+    Returns:
+        list[str]: markdown lines of the temperature section; [] without scans or temperature data."""
     if not scans:
         return []
     c = _influx_cfg()
@@ -2489,6 +3432,14 @@ def annotate_head_temperature(scans, vps):
     ts, T = ser
 
     def window(a, b):
+        """Temperatures within a time window (+-30 s), else the nearest value within 5 min.
+
+        Args:
+            a (float): window start, Unix s.
+            b (float): window end, Unix s.
+
+        Returns:
+            np.ndarray | None: temperatures in K, shape (n,); None if no sample is close enough."""
         m = (ts >= a - 30) & (ts <= b + 30)
         if m.any():
             return T[m]
@@ -2531,6 +3482,21 @@ def annotate_head_temperature(scans, vps):
 # --------------------------------------------------------------------------------------------- report
 
 def write_report(out, folder, scans, groups, vps_unplaced, t_section=None):
+    """Write the session review report timeline.md (+ HTML) into the output folder.
+
+    Sections: metric legend, optional temperature section, timeline table of scans and GVP runs, GVP
+    interventions before -> after, GVP program catalogue and GVP files without valid date.
+
+    Args:
+        out (str): output folder.
+        folder (str): data folder (title).
+        scans (list[dict]): scan records.
+        groups (list[dict]): intervention groups from build_timeline().
+        vps_unplaced (list[dict]): GVP records without time stamp.
+        t_section (list[str] | None, optional): markdown lines of the temperature section. Defaults to None.
+
+    Returns:
+        None."""
     L = [f"# Session review: {folder}", "",
          f"Generated {fmt_time(dt.datetime.now().timestamp())} by spm_session_review.py (read-only analysis).", "",
          "Metrics (topo after plane + line flatten): noise_x = in-line white noise, interline = line-to-line noise,",
@@ -2597,6 +3563,13 @@ def write_report(out, folder, scans, groups, vps_unplaced, t_section=None):
 
 
 def main():
+    """Command line entry point: parse arguments, then run events-only, batch, watch or a single review.
+
+    Args:
+        None (reads sys.argv; see --help).
+
+    Returns:
+        None."""
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("folder", nargs="?", help="GXSM AutoSave folder (read only)")
     ap.add_argument("--batch", nargs="*", metavar="USER_ROOT",
@@ -2656,6 +3629,13 @@ def main():
 
 
 def _meminfo():
+    """Read /proc/meminfo.
+
+    Args:
+        None.
+
+    Returns:
+        dict[str, int]: field name (e.g. 'MemAvailable', 'SwapTotal', 'SwapFree') -> value in bytes."""
     m = {}
     for l in open("/proc/meminfo"):
         k, v = l.split(":", 1)
@@ -2664,7 +3644,13 @@ def _meminfo():
 
 
 def _oom_first():
-    """make THIS process the preferred OOM-killer victim, protecting gxsm4, loggers, databases, ..."""
+    """Make THIS process the preferred OOM-killer victim, protecting gxsm4, loggers, databases, ...
+
+    Args:
+        None.
+
+    Returns:
+        None."""
     try:
         with open("/proc/self/oom_score_adj", "w") as f:
             f.write("1000")
@@ -2673,8 +3659,16 @@ def _oom_first():
 
 
 def _self_mem_limit(gb):
-    """single/watch run: cap own address space (oversized scans then fail with MemoryError and are skipped with a
-    WARN instead of pushing the machine into OOM) and volunteer as first OOM victim. gb <= 0: no cap"""
+    """Cap the own address space and volunteer as first OOM victim.
+
+    Single/watch run: cap own address space (oversized scans then fail with MemoryError and are skipped with a
+    WARN instead of pushing the machine into OOM) and volunteer as first OOM victim. gb <= 0: no cap.
+
+    Args:
+        gb (float): address-space limit in GB (0 or less: no cap).
+
+    Returns:
+        None."""
     _oom_first()
     if gb and gb > 0:
         import resource
@@ -2686,7 +3680,17 @@ def _self_mem_limit(gb):
 
 
 def _wait_for_memory(min_avail_gb, max_swap_used_gb, check_s=60):
-    """conservative gate: only start a session when the machine has ample free memory and swap is not filling up"""
+    """Block until enough memory is available.
+
+    Conservative gate: only start a session when the machine has ample free memory and swap is not filling up.
+
+    Args:
+        min_avail_gb (float): required MemAvailable in GB.
+        max_swap_used_gb (float): maximum used swap in GB.
+        check_s (float, optional): poll interval in s. Defaults to 60.
+
+    Returns:
+        None."""
     import time as _t
     waited = False
     while True:
@@ -2705,6 +3709,17 @@ def _wait_for_memory(min_avail_gb, max_swap_used_gb, check_s=60):
 
 
 def batch(a):
+    """Process all (changed) session folders of the user roots, one capped subprocess per session.
+
+    Each session runs this script in a subprocess with nice 19, ionice idle, an address-space limit, OOM
+    preference and a timeout; sessions start only when enough memory is available.
+
+    Args:
+        a (argparse.Namespace): parsed arguments (uses batch, force, redo_older_than_ts, batch_exclude, dry_run,
+            mem_limit_gb, min_avail_gb, max_swap_used_gb, session_timeout_h, pause_s).
+
+    Returns:
+        None."""
     cfg = load_users_cfg()
     base = os.path.join(os.path.expanduser("~"), cfg["bnlbox_root_name"])
     roots = [os.path.abspath(r) for r in a.batch] if a.batch else \
@@ -2721,6 +3736,13 @@ def batch(a):
             print(f"SKIP {root}: not in allow-list {USERS_CFG}"); continue
         sess = find_sessions(root)
         def _older(x):
+            """Tell whether the review of a session is missing or older than --redo-older-than.
+
+            Args:
+                x (str): session folder.
+
+            Returns:
+                bool: True if timeline.json is missing or older than a.redo_older_than_ts."""
             tj = os.path.join(os.path.dirname(x.rstrip("/")), load_users_cfg()["review_dir_name"], os.path.basename(x), "timeline.json")
             return not os.path.exists(tj) or os.path.getmtime(tj) < a.redo_older_than_ts
         todo = [x for x in sess if a.force or session_needs_update(x) or (a.redo_older_than_ts and _older(x))]
@@ -2738,6 +3760,13 @@ def batch(a):
             lim = int(a.mem_limit_gb * 1024 ** 3)
             _wait_for_memory(a.min_avail_gb, a.max_swap_used_gb)
             def _pre():
+                """Subprocess preexec hook: lowest CPU priority, hard memory cap, first OOM victim.
+
+                Args:
+                    None.
+
+                Returns:
+                    None."""
                 os.nice(19)                                              # lowest CPU priority
                 resource.setrlimit(resource.RLIMIT_AS, (lim, lim))      # hard memory cap per session
                 _oom_first()                                             # OOM killer takes this first, never others
@@ -2755,7 +3784,16 @@ def batch(a):
 
 
 def _state(a):
-    """cheap change detector: newest mtime + count of data files, size of event logs"""
+    """Cheap change detector of the watched session.
+
+    Cheap change detector: newest mtime + count of data files, size of event logs.
+
+    Args:
+        a (argparse.Namespace): parsed arguments (uses folder).
+
+    Returns:
+        tuple: (n_files (int), newest data mtime (float, Unix s), sizes of the last two ~/Ev_*.log files
+        (tuple[int, ...], bytes))."""
     folder = os.path.abspath(a.folder)
     files = glob.glob(os.path.join(folder, "*.nc")) + glob.glob(os.path.join(folder, "*.vpdata"))
     newest = max([os.path.getmtime(f) for f in files] or [0])
@@ -2764,7 +3802,16 @@ def _state(a):
 
 
 def _mem_ok(min_avail_gb, max_psi10):
-    """live-instrument guard: enough RAM available and (almost) no memory pressure. Returns (ok, reason)"""
+    """Live-instrument memory guard.
+
+    Live-instrument guard: enough RAM available and (almost) no memory pressure. Returns (ok, reason).
+
+    Args:
+        min_avail_gb (float): required MemAvailable in GB.
+        max_psi10 (float): maximum memory pressure (PSI 'some avg10') in %.
+
+    Returns:
+        tuple[bool, str]: (ok, reason text; '' if ok)."""
     try:
         avail = _meminfo().get("MemAvailable", 0) / 1024 ** 3
     except OSError:
@@ -2781,8 +3828,19 @@ def _mem_ok(min_avail_gb, max_psi10):
 
 
 def watch(a, log_min_interval_s=300.0):
-    """regenerate on new/changed data files (after they are stable); event-log-only growth (log gets a status
-    line every ~10 s) triggers at most every log_min_interval_s"""
+    """Keep regenerating the review while a session is running.
+
+    Regenerate on new/changed data files (after they are stable); event-log-only growth (log gets a status
+    line every ~10 s) triggers at most every log_min_interval_s. Postponed under memory pressure.
+    Runs until interrupted (Ctrl-C).
+
+    Args:
+        a (argparse.Namespace): parsed arguments (uses folder, watch (poll interval s), min_avail_gb,
+            max_mem_pressure and all run_once() options).
+        log_min_interval_s (float, optional): minimum interval in s for log-only triggered runs. Defaults to 300.0.
+
+    Returns:
+        None."""
     import time
     last_data, last_log, last_run = None, None, 0.0
     print(f"watching {a.folder} (poll {a.watch:.0f}s, files + ~/Ev_*.log only, no PySHM). Ctrl-C to stop.")
@@ -2808,6 +3866,21 @@ def watch(a, log_min_interval_s=300.0):
 
 
 def run_once(a):
+    """Review one session folder once and write all outputs.
+
+    Loads scans and GVP files, adds head temperature and event-log information, builds the timeline, writes
+    plots (tip tune, dF(z), STS, best-of, preparation, tip portrait, before/after), the action log in the
+    data folder, timeline.md/json in the output folder and the per-user index.
+
+    Args:
+        a (argparse.Namespace): parsed arguments (uses folder, out, max_scan_px, no_temperature, no_log, log,
+            no_action_log, note, no_plots).
+
+    Returns:
+        None.
+
+    Raises:
+        SystemExit: if the output folder would be inside the data folder."""
     folder = os.path.abspath(a.folder)
     uroot, urel = locate_user_root(folder)
     cfg = load_users_cfg()
@@ -2972,7 +4045,14 @@ def run_once(a):
             continue
         t0, t1 = g["gvps"][0]["t"], g["gvps"][-1]["t"]
         def covers(sc, v):
-            """GVP site inside the fresh data of scan sc (rows scanned, SLS window)"""
+            """GVP site inside the fresh data of scan sc (rows scanned, SLS window).
+
+            Args:
+                sc (dict): scan record.
+                v (dict): GVP record.
+
+            Returns:
+                bool: True if the site pixel is inside the fresh rows / columns of sc."""
             w = vp_world_xy(v)
             px = world_to_pixel(sc, *w) if w else None
             if not px:

@@ -44,6 +44,15 @@ class ApproachGuiMixin:
     """needs: self.runner (MicroscopeActionRunner), self.control_level, self.config / controller_default"""
 
     def _ap_state(self):
+        """Return the auto-approach state dict, creating it on first use.
+
+        Returns:
+            dict: shared job state with keys "running" (bool), "phase" (str), "cycle" (int), "steps" (int, total
+            coarse steps), "t0" (float | None, epoch s), "vz" (float | None, Z HV V), "df" (float | None, Hz),
+            "msg" (str), "result" (str | None), "params" (dict | None), "trace" (deque of (t, vz, df)),
+            "marks" (deque of (t, total steps)), "log" (deque of str), "stop" (threading.Event),
+            "thread" (threading.Thread | None), "ver"/"drawn_ver" (int, redraw counters) and later "fig".
+        """
         st = getattr(self, "_ap", None)
         if st is None:
             st = self._ap = {"running": False, "phase": "idle", "cycle": 0, "steps": 0, "t0": None,
@@ -55,6 +64,12 @@ class ApproachGuiMixin:
         return st
 
     def _ap_thv_url(self):
+        """Return the THV5 coarse controller base URL.
+
+        Returns:
+            str: base URL ending with "/" (controller default "level3_thv_base_url", else config
+            "thv_base_url", else "http://192.168.40.10/").
+        """
         try:
             u = self.controller_default("level3_thv_base_url", self.config.get("thv_base_url", "http://192.168.40.10/"))
         except Exception:
@@ -63,6 +78,17 @@ class ApproachGuiMixin:
 
     # ---------- logging ----------
     def _ap_log(self, text, gxsm_log=False, **rec):
+        """Append a message to the approach log, the JSONL file and optionally the GXSM event log.
+
+        Args:
+            text (str): log message; also becomes the current status message.
+            gxsm_log (bool, optional): also write "CoPilot AutoApproach: <text>" to the GXSM event log
+                (skipped in dry run). Defaults to False.
+            **rec: extra JSON-serialisable fields written to logs/auto_approach.jsonl.
+
+        Returns:
+            None.
+        """
         st = self._ap_state()
         line = f"{dt.datetime.now():%H:%M:%S} {text}"
         st["log"].append(line)
@@ -82,6 +108,12 @@ class ApproachGuiMixin:
 
     # ---------- readings (one rtquery each, PySHM calls are locked/paced in gxsm4process) ----------
     def _ap_read(self):
+        """Read Z HV and dF once and record them in the trace.
+
+        Returns:
+            tuple: (vz, df) -- vz (float): Z HV voltage in V (-rtquery('z')[0], +100 V = fully extended);
+            df (float): frequency shift in Hz (rtquery('f')[0]).
+        """
         g = self.runner.connect()
         vz = -float(g.rtquery("z")[0])
         df = float(g.rtquery("f")[0])
@@ -92,6 +124,11 @@ class ApproachGuiMixin:
         return vz, df
 
     def _ap_user_ok(self):
+        """Check whether the approach may continue.
+
+        Returns:
+            bool: False if Stop was pressed, GXSM "script-control" is <= 0 or cannot be read; else True.
+        """
         st = self._ap_state()
         if st["stop"].is_set():
             return False
@@ -101,19 +138,50 @@ class ApproachGuiMixin:
             return False
 
     def _ap_set_current(self, nA):
+        """Write the feedback current setpoint.
+
+        Args:
+            nA (float): current setpoint in nA (0 retracts the tip).
+
+        Returns:
+            None.
+        """
         self.runner.connect().set("dsp-fbs-mx0-current-set", "{}".format(nA))
 
     def _ap_sleep(self, s):
-        """sleep, but wake up immediately on Stop"""
+        """sleep, but wake up immediately on Stop
+
+        Args:
+            s (float): sleep time in s.
+
+        Returns:
+            None.
+        """
         self._ap_state()["stop"].wait(s)
 
     # ---------- THV5 ----------
     def _ap_thv(self, path):
+        """Send one GET request to the THV5 coarse controller.
+
+        Args:
+            path (str): request path relative to the THV5 base URL, e.g. "coarse?v=0&p0=0&a0=Z&c0=0&bs=0".
+
+        Returns:
+            int: HTTP status code.
+
+        Raises:
+            requests.RequestException: on connection errors or timeout (3 s).
+        """
         import requests
         r = requests.get(self._ap_thv_url() + path, timeout=3.0)
         return r.status_code
 
     def _ap_thv_stop(self):
+        """Send the THV5 Z stop request.
+
+        Returns:
+            int | str: HTTP status code, or an error text if the request failed.
+        """
         try:
             return self._ap_thv("coarse?v=0&p0=0&a0=Z&c0=0&bs=0")
         except Exception as e:
@@ -121,6 +189,17 @@ class ApproachGuiMixin:
 
     # ---------- procedure steps ----------
     def _ap_check_range(self, I_nA, to_s):
+        """Check-range step: apply the current setpoint and watch whether the tip finds the surface.
+
+        Polls every POLL_S while VZ < VZ_FULL_EXT_V, up to the check time or until stopped.
+
+        Args:
+            I_nA (float): check-range current setpoint in nA.
+            to_s (float): check time in s.
+
+        Returns:
+            bool: True if VZ is still below full extension at the end (surface in range), else False.
+        """
         st = self._ap_state()
         st["phase"] = f"check range (I = {I_nA} nA, {to_s:.0f} s)"
         self._ap_set_current(I_nA)
@@ -136,6 +215,11 @@ class ApproachGuiMixin:
         return vz < VZ_FULL_EXT_V
 
     def _ap_retract(self):
+        """Retract step: set the current setpoint to 0 and wait for full retraction.
+
+        Returns:
+            bool: True once VZ <= VZ_RETRACTED_V; False on stop/abort or after RETRACT_TIMEOUT_S.
+        """
         st = self._ap_state()
         st["phase"] = "retract (current setpoint 0)"
         self._ap_set_current(0)
@@ -151,7 +235,14 @@ class ApproachGuiMixin:
 
     def _ap_coarse_interlock(self, df_limit_Hz):
         """Last check right before ANY THV5 coarse request, from fresh readings: tip fully retracted, setpoint 0,
-        |dF| below the limit, no scan/GVP running, no stop. Returns None if safe, else the reason (no request sent)."""
+        |dF| below the limit, no scan/GVP running, no stop. Returns None if safe, else the reason (no request sent).
+
+        Args:
+            df_limit_Hz (float): |dF| limit in Hz.
+
+        Returns:
+            str | None: None if a coarse step is safe, else the human-readable refusal reason.
+        """
         if not self._ap_user_ok():
             return "stop / script-control 0"
         s = self.runner.rtquery_scan_gvp_status()
@@ -168,6 +259,22 @@ class ApproachGuiMixin:
         return None
 
     def _ap_coarse_down(self, n, v, p_us, df_limit_Hz):
+        """Take one THV5 Z coarse burst downward after the interlock check.
+
+        Also adds the steps to the shared HV5 step sum (spm_coarse).
+
+        Args:
+            n (int): number of coarse steps.
+            v (int | float): step voltage in V.
+            p_us (int | float): step period in us.
+            df_limit_Hz (float): |dF| limit in Hz passed to the interlock.
+
+        Returns:
+            tuple: (c1, c2) HTTP status codes (int) of the two THV5 requests (set voltage, run burst).
+
+        Raises:
+            RuntimeError: if the interlock refuses the move (no request is sent then).
+        """
         st = self._ap_state()
         why = self._ap_coarse_interlock(df_limit_Hz)
         if why:
@@ -185,6 +292,18 @@ class ApproachGuiMixin:
         return c1, c2
 
     def _ap_worker(self, P):
+        """Background thread body running the approach loop until done, stopped or failed.
+
+        Sets GXSM script-control to 1, then loops check range -> retract -> coarse down. Writes the final
+        result into the state, the logs and one coarse SUMMARY line.
+
+        Args:
+            P (dict): validated parameters with keys "current_nA" (float), "steps" (int), "voltage_V" (int),
+                "period_us" (int), "check_s" (float, s), "df_limit_Hz" (float), "max_steps" (int).
+
+        Returns:
+            None.
+        """
         st = self._ap_state()
         reason = "?"
         try:
@@ -250,6 +369,24 @@ class ApproachGuiMixin:
 
     # ---------- GUI callbacks ----------
     def approach_start(self, armed, current_nA, steps, voltage_V, period_us, check_s, df_limit_Hz, max_steps):
+        """Gradio handler: validate parameters and start the auto-approach thread.
+
+        Refuses below Control Level 3, without the arm box, on out-of-range parameters, while a scan/GVP
+        runs or when the tip is already in range under feedback. In dry run only the THV5 requests are shown.
+
+        Args:
+            armed (bool): state of the "Arm auto approach" checkbox.
+            current_nA (float): check-range current setpoint in nA (0.001..0.1).
+            steps (int | float): coarse steps per cycle (1..10).
+            voltage_V (int | float): coarse step voltage in V (10..100).
+            period_us (int | float): coarse step period in us (200..5000).
+            check_s (float): check-range time per cycle in s (5..120).
+            df_limit_Hz (float): |dF| stop limit in Hz (0.5..20).
+            max_steps (int | float): cap on total coarse steps per run (1..20000).
+
+        Returns:
+            str: Markdown status message for the message box.
+        """
         st = self._ap_state()
         if st["running"]:
             return "Already running."
@@ -293,6 +430,13 @@ class ApproachGuiMixin:
         return "Auto approach started."
 
     def approach_stop(self):
+        """Gradio handler: request the approach to stop and send the THV5 Z stop.
+
+        The current setpoint is left unchanged.
+
+        Returns:
+            str: Markdown status message.
+        """
         st = self._ap_state()
         st["stop"].set()
         code = self._ap_thv_stop() if not self.runner.dry_run else "dry-run"
@@ -301,6 +445,11 @@ class ApproachGuiMixin:
         return "Stop sent. " + ("The job ends at its next check (within 0.5 s)." if st["running"] else "")
 
     def approach_status_md(self):
+        """Render the approach status panel.
+
+        Returns:
+            str: Markdown with phase, cycle, step count/progress bar, elapsed time, VZ (V), dF (Hz) and last result.
+        """
         st = self._ap_state()
         P = st["params"] or APPROACH_DEFAULTS
         el = (time.time() - st["t0"]) if st["t0"] else 0.0
@@ -319,9 +468,22 @@ class ApproachGuiMixin:
         return "\n\n".join(out)
 
     def approach_log_text(self):
+        """Return the approach log.
+
+        Returns:
+            str: log lines, newest first, newline-separated.
+        """
         return "\n".join(reversed(self._ap_state()["log"]))
 
     def approach_figure(self):
+        """Plot the VZ and dF traces of the current/last run.
+
+        Closes the previously returned figure.
+
+        Returns:
+            matplotlib.figure.Figure: two stacked axes, VZ (V) and dF (Hz) vs. minutes since start, with
+            dotted lines at coarse bursts and dashed limit lines.
+        """
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -354,7 +516,13 @@ class ApproachGuiMixin:
         return fig
 
     def approach_view(self):
-        """timer tick: redraw only if something changed"""
+        """timer tick: redraw only if something changed
+
+        Returns:
+            tuple: (status_md, figure, log_text) -- status_md (str): Markdown status; figure
+            (matplotlib.figure.Figure | gr.skip()): VZ/dF plot, skipped if unchanged; log_text (str | gr.skip()):
+            log text, skipped if unchanged.
+        """
         import gradio as gr
         st = self._ap_state()
         md = self.approach_status_md()
@@ -365,6 +533,15 @@ class ApproachGuiMixin:
 
 
 def build_approach_tab(gr, backend):
+    """Build the "Auto Approach" Gradio tab and wire its callbacks.
+
+    Args:
+        gr (module): the gradio module.
+        backend (ApproachGuiMixin): GUI backend object providing the approach_* handlers.
+
+    Returns:
+        None.
+    """
     D = APPROACH_DEFAULTS
     with gr.Tab("Auto Approach"):
         gr.Markdown("Coarse Z auto approach (operator procedure `autoapp-hv5.py`): check range at the current "

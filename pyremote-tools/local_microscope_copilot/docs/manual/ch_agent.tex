@@ -1,0 +1,208 @@
+\chapter{Working with the agent}
+\label{ch:agent}
+
+The \tab{SPM Agent} tab holds everything the agent does. At the top are the three buttons you use most, and the
+line to steer it; below them the goal, the plan being executed, and the scan watch.
+
+\section{Start, pause, new site}
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Button} & \textbf{What it does} \\
+  \midrule
+  \gui{Start / continue plan} & ticks \gui{Arm agent actions}, \gui{Auto-confirm Level-1 steps}, \gui{Auto-approve
+    fine-tune dips}, \gui{Watch scan} and \gui{Continue toward goal}, then carries on from where things stand: a
+    running scan is watched and continued when it ends; a pending step is executed; otherwise the next step of the
+    goal is planned and started. Needs control level 1 or higher and a goal. \\
+  \gui{PAUSE -- I take over} & disarms the agent at once and clears the auto-confirm boxes. The scan that runs
+    goes on; nothing new is started. Press it whenever you want to work by hand. \\
+  \gui{New site: coarse move done -> clear map memory} & after a coarse move: the map of the old site (explored
+    area, hazards, candidates near the tip) no longer applies. Same as typing \cmd{new site} in the steer line.
+    Since 2026-12-13 this happens by itself for logged XY coarse moves (see below); the button stays for moves
+    that are not logged. \\
+  \bottomrule
+\end{tabularx}
+
+\begin{tip}[Coarse moves are detected from the log]
+  The HV5 coarse tool writes every burst to the GXSM4 event log, as \cmd{CoarseMove START axis=Y- steps=2 \ldots{}
+  sum X=0 Y=-2 Z=0}, with a running step count per axis. The count is kept across restarts and cleared only with
+  \gui{Reset \(\Sigma\)}. All bursts between two scan starts form one jump. An XY jump makes a new site from the
+  time of its first burst, about 20\,s later at the most; a Z-only jump (approach, retract) keeps the site. The
+  agent's own hyperjump and the auto approach are logged and counted the same way.
+
+  When a site is closed, the agent saves an outline map of all its scan frames to the data folder, as
+  \file{SiteMap-<first>-<last>.png}. Frames are numbered in order of first use, agent frames are blue, and the
+  candidates and operator targets found there are marked by status. The same map can be drawn by hand with
+  \cmd{spm\_site\_map.py <folder> <first> <last> <out.png> [agent scans] [goal]}.
+\end{tip}
+
+\begin{tip}[Stopping a scan by hand]
+  If you stop a scan in GXSM4 yourself, the agent notices it and does not continue on its own. \gui{Start /
+  continue plan} hands back to it.
+\end{tip}
+
+\section{Steering}
+\label{sec:steer}
+\gui{Steer the agent} takes short commands and plain advice. The numbers \cmd{\#1}, \cmd{\#2}, \ldots{} are the
+objects numbered in the live scan picture; they restart with each scan. \cmd{P12} is a candidate of the goal, by
+its persistent id.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Type} & \textbf{Effect} \\
+  \midrule
+  \cmd{\#3 zoom [len]} & look closer at object 3: it becomes a target and is zoomed next \\
+  \cmd{\#3 afm} & AFM wanted on object 3 (zoomed first if it is not a candidate yet) \\
+  \cmd{\#2 avoid} & object 2 becomes a hazard: no frames or dips on it \\
+  \cmd{P12 zoom|afm|focus} & the same for a known candidate; \cmd{focus} makes it the current target \\
+  \cmd{zoom x y [len]}, \cmd{afm x y} & the same at world coordinates in \AA, as GXSM4 shows them \\
+  \cmd{co on}, \cmd{co off} & you see the CO tip (halo on the CO spots), or it is lost. \cmd{co on} hands over to
+    AFM on the best target. \\
+  \cmd{co reset} & start the CO-pickup counter again (section~\ref{sec:corules}) \\
+  \cmd{advisor good}, \cmd{advisor bad} & rate the last advice of the shadow advisor (chapter~\ref{ch:advisor}) \\
+  \cmd{new site [scan\#]} & coarse move done: clear the map memory; the new site starts with that scan \\
+  anything else & advice: it goes to the goal discussion and the ledger. The next plan draft and the models read
+    it; it does not change the running steps. \\
+  \bottomrule
+\end{tabularx}
+
+\textbf{Draw it in GXSM4.} Draw a rectangle on a scan channel around what you want to see closer, and optionally
+a marker inside it on the exact AFM spot (for example the gap). Set \gui{Rect. channel} to the GXSM4 channel you
+drew on (1 = first channel, as in the channel window title; for example the dF channel of an AFM scan), then press
+\gui{Targets from GXSM rectangles}. Each new rectangle becomes an operator target \cmd{O\#} with exactly that frame;
+the marker is kept as its AFM spot. In AFM mode, type \cmd{O\# afm} (for example \cmd{O4 afm}) in \gui{Steer the
+agent}: it adds an AFM window of exactly the drawn rectangle (same Z, no move, your click) and takes the target off the
+STM zoom queue. Pixels are converted with the current scan geometry, so draw on a channel of
+the current scan, not on a reloaded older one at another offset.
+
+\section{The scan watch}
+\gui{Scan watch and plan continuation} shows the running scan live, every few seconds as the lines come in, with
+local coordinates (frame center 0). It marks what it sees:
+
+\begin{tabularx}{\linewidth}{@{}l l L@{}}
+  \toprule
+  \textbf{Mark} & \textbf{Color} & \textbf{Meaning} \\
+  \midrule
+  hazard & red & taller than 3.5\,\AA: keep the tip away \\
+  chain & cyan & a molecule chain, a possible target \\
+  island, cluster & yellow & islands and molecule clusters \\
+  dot & white & single small objects, often CO or adatoms \\
+  mound & orange & the mound left by a tip dip \\
+  \bottomrule
+\end{tabularx}
+
+A numbered object that is a known candidate of the goal carries its id as well, \cmd{\#2 P93}, and the plan's
+target is marked with a green cross and its id; the line \gui{Live picture:} under the reports lists the pairs. So
+a \cmd{P93} in a plan, in the advisor's line or in the discussion can be found in the picture.
+
+Beside the picture it reports tip changes, current spikes, Z jumps and noise, the goal's next move, and the
+advisor's last word. The checkboxes of the row:
+
+\begin{itemize}
+  \item \gui{Watch scan}: the live view and the reports.
+  \item \gui{Continue toward goal when the scan ends}: without it the agent only watches.
+  \item \gui{On severe event (needs Arm + level >= 1)}: \gui{warn only}, \gui{stop scan}, or \gui{stop scan +
+    retract to STM}.
+  \item \gui{LLM advisor (background, shadow only)}: the second opinion of chapter~\ref{ch:advisor}.
+\end{itemize}
+
+\begin{caution}[Keep the page open]
+  The scan watch and the continuation run from the page's timer. When the browser tab sleeps, the computer locks
+  or the connection drops, the agent stops after the scan that runs: nothing new is started without an open page.
+\end{caution}
+
+\begin{note}[Loop guard]
+  The same zoom or survey frame is planned at most twice in a row. A third identical frame is refused: for a
+  candidate its zoom counts as failed and the playbook moves on; otherwise the agent stops and asks you to steer.
+  Any input of yours in between (advice, verdict, focus, new site) starts the count again.
+\end{note}
+
+\begin{note}[Repeat]
+  If \gui{Repeat} is left on in GXSM4, the agent unticks it when it starts its own next scan, and it takes the
+  wrap to the next frame as the end of the scan.
+\end{note}
+
+\section{Executing a plan}
+\gui{Execute (approve each step)} lists the steps of the plan, the next one highlighted. \gui{Execute next step}
+runs it; \gui{Pause plan} stops before the next one; \gui{Abort -> STM} leaves AFM and returns to STM feedback.
+The buttons \gui{Plan: zoom \& scan target}, \gui{Plan: AFM prep on target} and \gui{Plan: hyperjump} make a plan
+by hand.
+
+\subsection*{The AFM plan: three windows in one frame}
+The AFM plan works like an operator with a rectangle and SLS (sub line scan). If the current STM frame holds the
+target with a border and is at most 256\,\AA, the plan stays in that frame. Otherwise it first scans a new STM frame
+around the target. Then:
+
+\begin{enumerate}
+  \item The frame gets the AFM pixel size, 0.125\,\AA\ (200\,\AA\ = 1600 points). The STM image stays visible
+        as context.
+  \item The tip moves onto the molecule. \gui{AFM mode} follows (as Shift-F4, current level 0.1\,nA). It first checks
+        that the averaged Z matches the STM Z over the molecule in the image; at the substrate level it stops. The
+        Z approach then steps down until the current reaches 50--60\,pA, usually more than 1\,\AA.
+  \item \textbf{Z adjust}: an SLS window over the molecule core only, 20\,\AA/s. Scanning only where it matters
+        keeps each Z step short. Use \gui{Only dark: Z 15 pm closer} while it scans until the bonds show. The live
+        AFM view shows the actual height (Topo-Z) and how far it is below the Shift-F4 start; less than 0.7\,\AA\
+        with weak contrast gives a \emph{Z-HIGH} hint.
+  \item \textbf{Test}: the whole object plus a border (10\,\%, at least 8\,\AA), 20\,\AA/s, same Z. Stop it
+        when it looks right.
+  \item \textbf{Final image}: the same window at 15\,\AA/s.
+\end{enumerate}
+
+\textbf{Contact (gap) between two units.} When the target is a touching pair (\emph{merged} in the pair
+detector), the plan frames the contact the way an operator does: an STM overview of at least 160\,\AA\ with the
+neighbours as context, the tip on the contact (it lies on the molecule there), and test and final windows of about
+54\,\AA\ centred on the contact. That window holds the whole contact region, both pores included, and leaves the
+neighbours out. A \emph{separate} pair keeps the object window: its gap is bare substrate, and a Shift-F4 Z reference
+taken there would be too low.
+
+Each step title shows the window size and the expected time. The windows are set through the SLS values of Scan
+Control, so they show there and in the scan as usual. The CO AFM test runs only the Z-adjust window. \gui{Abort ->
+STM} ends it; the next STM scan clears the SLS window.
+
+\begin{caution}[AFM mode: back to STM before anything larger]
+  The agent reads the mode before each step: constant height means current level above 0 or bias below 20\,mV. In
+  AFM mode it first switches back to STM, with the same safe retract as Shift-F3 (\gui{Abort -> STM}), before any of
+  these: a frame move, a range change, a full-frame STM scan, a tip move to another place, a dip, a coarse move. The
+  switch is logged (\cmd{afm\_to\_stm} in the ledger and the plan log). Only SLS windows in the same frame and
+  moves up to 30\,\AA\ inside an AFM plan stay in AFM. So it is safe to press \gui{Start / continue plan} while
+  you are still in AFM; the message says so.
+\end{caution}
+
+\subsection*{AFM here: keep your AFM mode and stay}
+When you have set up AFM by hand and want the agent to carry on there, press \gui{AFM here: keep my AFM mode, stay
+at this frame} or type \cmd{afm here}. The agent keeps your bias, current level, Z reference and pixel (no new
+Shift-F4) and builds a plan at this frame:
+\begin{enumerate}
+  \item Keep AFM as set (records your values).
+  \item Rescan your SLS window at 15\,\AA/s, same Z.
+  \item One SLS window over each goal candidate or target inside the frame.
+\end{enumerate}
+\cmd{afm x y [len]} or \cmd{\#n afm} adds a window over that spot, if it lies inside the frame. Z is tuned with
+the follow-up buttons below. Every step needs your click. When the plan is done the agent stays there and does not
+move away by itself.
+
+After a constant-height pass three follow-ups are offered; they need control level 2:
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Button} & \textbf{When} \\
+  \midrule
+  \gui{Noisy: slow pass (8 A/s)} & the image is noisy. 15\,\AA/s is the normal speed, 20\,\AA/s is fast. \\
+  \gui{Only dark: Z 15 pm closer} & no bond contrast yet, only the dark outline \\
+  \gui{Poor contrast, Z responds at 100 pA: current level 0.25 nA} & the current safety level stops the approach
+    too early. Raises it to 0.25\,nA, only at a bias of about 1\,mV (refused above 5\,mV). \\
+  \bottomrule
+\end{tabularx}
+
+\section{Goals, discussion and verdicts}
+\gui{Job planning} holds the goal and everything around it, in tabs:
+\begin{itemize}
+  \item \tab{Goal}: the goal file. Its front matter names the substrate (which selects the procedure sections)
+    and the sample knowledge files to include.
+  \item \tab{Discussion}: talk with the local model (\gui{Ask the local agent}) or a large online model, or only
+    log a note. Images and structure files can be attached.
+  \item \tab{Plan}: the written plan, drafted with a model and saved by you.
+  \item \tab{Run}: the evidence, the next step, the targets, the tip state (\gui{CO tip on now}), and
+    \gui{Record verdict}: your judgement of a result, which the agent's ledger keeps.
+\end{itemize}
+
+\gui{Agent history} lists what the agent did and why, newest first, and why it waits when it waits.

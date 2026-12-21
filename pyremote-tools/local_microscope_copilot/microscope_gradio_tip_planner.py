@@ -17,6 +17,17 @@ class TipPlannerGuiMixin:
     TIP_LOOP_CONFIRMATION = "EXECUTE TIP LOOP"
 
     def init_tip_planner_state(self):
+        """Create the empty in-memory tip planner state dict.
+
+        Called once from the GUI backend constructor. Sets ``self.tip_planner_state``
+        with keys last_analysis, last_image, last_meta, last_channel, history,
+        last_move, current_tip_position, selected_candidate_index (1-based),
+        current_action, pending_action, activity_history, activity_counter,
+        stop_requested and loop_active.
+
+        Returns:
+            None.
+        """
         self.tip_planner_state = {
             "last_analysis": None,
             "last_image": None,
@@ -35,15 +46,35 @@ class TipPlannerGuiMixin:
         }
 
     def tip_planner_log_path(self):
+        """Return the path of the planner event log.
+
+        Returns:
+            pathlib.Path: ``<output_dir>/tip_planner_progress.jsonl`` (one JSON event per line).
+        """
         return self.output_dir / "tip_planner_progress.jsonl"
 
     def tip_planner_activity_log_path(self):
+        """Return the path of the planner activity start/finish log.
+
+        Returns:
+            pathlib.Path: ``<output_dir>/tip_planner_activity.jsonl`` (one start/finish record per line).
+        """
         return self.output_dir / "tip_planner_activity.jsonl"
 
     def tip_planner_activity_state_path(self):
+        """Return the path of the persisted planner activity snapshot.
+
+        Returns:
+            pathlib.Path: ``<output_dir>/tip_planner_activity_state.json``.
+        """
         return self.output_dir / "tip_planner_activity_state.json"
 
     def persist_tip_planner_activity_state(self):
+        """Write the current activity snapshot to the activity state JSON file.
+
+        Returns:
+            dict: The snapshot written, as returned by ``tip_planner_activity_snapshot()``.
+        """
         snap = self.tip_planner_activity_snapshot()
         self.tip_planner_activity_state_path().write_text(
             json.dumps(self.jsonable(snap), indent=2)
@@ -51,6 +82,16 @@ class TipPlannerGuiMixin:
         return snap
 
     def append_tip_planner_log(self, event):
+        """Append one event to the planner history and the JSONL event log.
+
+        Args:
+            event (dict): Event record (e.g. keys event, status, verdict, hazard_count,
+                molecule_candidate_count). Copied; a "timestamp" (ISO local time) is
+                added if missing.
+
+        Returns:
+            dict: The stored event copy including its timestamp.
+        """
         event = dict(event)
         event.setdefault("timestamp", time.strftime("%Y-%m-%dT%H:%M:%S"))
         self.tip_planner_state.setdefault("history", []).append(event)
@@ -59,6 +100,20 @@ class TipPlannerGuiMixin:
         return event
 
     def start_tip_planner_activity(self, action, details=None, pending_next=None):
+        """Register a new in-progress planner activity and persist it.
+
+        The record becomes ``current_action``, is appended to the activity history,
+        logged as a "start" event and the state file is rewritten.
+
+        Args:
+            action (str): Human-readable action name shown in the activity table.
+            details (dict | None, optional): Parameters of the action (JSON-able). Defaults to None.
+            pending_next (str | None, optional): Text describing the next planned step. Defaults to None.
+
+        Returns:
+            dict: Activity record with keys id (int), action (str), status ("in_progress"),
+            started_at (str), completed_at (None), elapsed_s (None), details (dict), result (None).
+        """
         state = self.tip_planner_state
         state["activity_counter"] = int(state.get("activity_counter", 0)) + 1
         rec = {
@@ -80,6 +135,20 @@ class TipPlannerGuiMixin:
         return rec
 
     def finish_tip_planner_activity(self, activity, status="completed", result=None, pending_next=None):
+        """Mark a planner activity as finished, log and persist it.
+
+        Args:
+            activity (dict | None): Record from ``start_tip_planner_activity()``; modified in place.
+                If None, only current/pending action state is cleared/updated.
+            status (str, optional): Final status, e.g. "completed", "blocked", "cancelled",
+                "error". Defaults to "completed".
+            result (dict | None, optional): Result summary stored in the record. Defaults to None.
+            pending_next (str | None, optional): Next pending step text. Defaults to None.
+
+        Returns:
+            dict | None: The updated activity record (status, completed_at, elapsed_s in s,
+            result set), or None when ``activity`` was None.
+        """
         state = self.tip_planner_state
         if not activity:
             state["current_action"] = None
@@ -105,6 +174,16 @@ class TipPlannerGuiMixin:
         return activity
 
     def fail_tip_planner_activity(self, activity, exc, pending_next=None):
+        """Finish a planner activity with status "error" and the current traceback.
+
+        Args:
+            activity (dict | None): Activity record to finish.
+            exc (Exception): The exception that caused the failure.
+            pending_next (str | None, optional): Next pending step text. Defaults to None.
+
+        Returns:
+            dict | None: Updated activity record with result keys error (str) and traceback (str).
+        """
         return self.finish_tip_planner_activity(
             activity,
             status="error",
@@ -116,6 +195,14 @@ class TipPlannerGuiMixin:
         )
 
     def tip_planner_activity_snapshot(self):
+        """Build a JSON-able snapshot of the planner activity state.
+
+        Returns:
+            dict: Keys status ("in_progress" | "idle"), current_action (dict | None),
+            pending_action (str | None), stop_requested (bool), loop_active (bool),
+            recent_actions (list[dict], last 25), activity_log_path, activity_state_path,
+            event_log_path (str).
+        """
         current = self.tip_planner_state.get("current_action")
         history = self.tip_planner_state.get("activity_history", [])
         pending = self.tip_planner_state.get("pending_action")
@@ -132,6 +219,14 @@ class TipPlannerGuiMixin:
         }
 
     def tip_planner_activity_html(self):
+        """Render the planner activity panel as HTML.
+
+        Gradio handler for the activity timer tick. Shows the current and pending
+        action, a stop-requested banner and a table of the last 12 activities.
+
+        Returns:
+            str: HTML fragment for the ``gr.HTML`` activity component.
+        """
         snap = self.tip_planner_activity_snapshot()
         status = snap["status"]
         current = snap.get("current_action")
@@ -144,6 +239,14 @@ class TipPlannerGuiMixin:
         )
 
         def esc(value):
+            """HTML-escape a value for the activity table.
+
+            Args:
+                value (object): Any value; None becomes an empty string.
+
+            Returns:
+                str: Escaped text.
+            """
             return html.escape("" if value is None else str(value))
 
         if current:
@@ -162,6 +265,15 @@ class TipPlannerGuiMixin:
         pending_line = "<b>Next pending:</b> {}".format(esc(pending or "none"))
 
         def result_summary(item):
+            """Summarize an activity result dict into one short line.
+
+            Args:
+                item (dict): Activity record with optional "result".
+
+            Returns:
+                str | object: "key=value; ..." for known keys (reason, status, verdict, error, ...)
+                or the first four keys; a non-dict result is returned unchanged.
+            """
             result = item.get("result") or {}
             if not isinstance(result, dict):
                 return result
@@ -245,6 +357,17 @@ class TipPlannerGuiMixin:
         )
 
     def request_stop_tip_planner_loop(self):
+        """Request the running planner loop to stop at its next safe checkpoint.
+
+        Gradio handler for the Stop button. Only sets GUI state flags
+        (stop_requested=True, loop_active=False) and logs an activity; it does not
+        send stopscan or any other microscope command.
+
+        Returns:
+            tuple: (report, activity_html)
+                - report (dict): status "stop_requested", reason, loop_active False.
+                - activity_html (str): Refreshed activity panel HTML.
+        """
         self.tip_planner_state["stop_requested"] = True
         self.tip_planner_state["loop_active"] = False
         activity = self.start_tip_planner_activity(
@@ -274,6 +397,21 @@ class TipPlannerGuiMixin:
         return self.jsonable(report), self.tip_planner_activity_html()
 
     def clear_tip_planner_history(self, reason="operator hyper jump / new world"):
+        """Clear planner state and landscape memory, e.g. after a hyper jump to a new area.
+
+        Gradio handler. Calls ``nav.reset_landscape_memory()`` and resets the planner
+        analysis, image, history, move and tip-position state. No microscope I/O.
+
+        Args:
+            reason (str, optional): Reason recorded with the reset. Defaults to
+                "operator hyper jump / new world".
+
+        Returns:
+            tuple: (report, activity_html)
+                - report (dict): {"status": "cleared", "landscape_reset": ...} or
+                  {"error": str, "traceback": str}.
+                - activity_html (str): Refreshed activity panel HTML.
+        """
         activity = self.start_tip_planner_activity(
             "clear tip planner and landscape history",
             details={"reason": str(reason)},
@@ -310,6 +448,17 @@ class TipPlannerGuiMixin:
             return {"error": str(exc), "traceback": traceback.format_exc()}, self.tip_planner_activity_html()
 
     def check_tip_planner_stop_requested(self, loop_activity=None, loop_report=None, cycle=None):
+        """Check the stop flag and, if set, cancel the loop bookkeeping.
+
+        Args:
+            loop_activity (dict | None, optional): Loop activity record to finish as "cancelled". Defaults to None.
+            loop_report (dict | None, optional): Loop report updated in place with status
+                "cancelled_by_operator" and stop_requested_at_cycle. Defaults to None.
+            cycle (int | None, optional): Current cycle number (1-based). Defaults to None.
+
+        Returns:
+            bool: True if a stop was requested (loop should break), else False.
+        """
         if not self.tip_planner_state.get("stop_requested"):
             return False
         if loop_report is not None:
@@ -331,12 +480,31 @@ class TipPlannerGuiMixin:
         return True
 
     def blank_tip_planner_figure(self, message):
+        """Create a placeholder figure showing only a message.
+
+        Args:
+            message (object): Text (or exception) to display centered.
+
+        Returns:
+            matplotlib.figure.Figure: 6x4 in figure without axes.
+        """
         fig, ax = plt.subplots(figsize=(6, 4), constrained_layout=True)
         ax.text(0.5, 0.5, str(message), ha="center", va="center", wrap=True)
         ax.set_axis_off()
         return fig
 
     def scan_is_busy_report(self):
+        """Check whether scan/GVP is busy before a local ScanX/ScanY tip move.
+
+        Reads ``rtquery('s')`` once via PySHM (read-only). Sgvp 0 (stopped) and
+        5 (GVP completed) count as ready; 1 is busy; anything else or a missing
+        value is treated as busy. In dry-run mode nothing is read.
+
+        Returns:
+            dict: Keys busy (bool), status_vector (list[int]), Sall, Sspm, Sgvp (int | None),
+            reason (str), broad_dsp_ready_mask, note (str); in dry run only
+            {"busy": False, "dry_run": True}.
+        """
         if self.runner.dry_run:
             return {"busy": False, "dry_run": True}
         status_vec = self.runner.connect().rtquery("s")
@@ -375,6 +543,18 @@ class TipPlannerGuiMixin:
         }
 
     def tip_quality_satisfied(self, quality, dfreq_report, max_abs_dfreq_Hz=4.0):
+        """Decide whether tip image quality and dFreq are both acceptable.
+
+        Args:
+            quality (dict): Tip quality report; uses "verdict" (OK when
+                "no_strong_double_tip_signature").
+            dfreq_report (dict): dFreq interpretation; uses "dFrequency_Hz" (float | None, Hz).
+            max_abs_dfreq_Hz (float, optional): Maximum acceptable abs(dFreq) in Hz. Defaults to 4.0.
+
+        Returns:
+            dict: Keys satisfied (bool), image_ok (bool), dfreq_ok (bool), verdict (str),
+            dFrequency_Hz (float | None), max_abs_dfreq_Hz (float).
+        """
         verdict = str(quality.get("verdict", ""))
         image_ok = verdict == "no_strong_double_tip_signature"
         df = dfreq_report.get("dFrequency_Hz")
@@ -392,6 +572,15 @@ class TipPlannerGuiMixin:
         }
 
     def normalize_planner_landscape(self, analysis):
+        """Map a planner analysis to the landscape overlay dict used by the scan plot.
+
+        Args:
+            analysis (dict): Planner analysis (flat_candidates, best_flat_candidate, hazards, ...).
+
+        Returns:
+            dict: Keys flat_candidates, candidates (same list), best_candidate, hazards,
+            stepped_regions, abnormal_contrast_lines (lists of feature dicts; best_candidate dict | None).
+        """
         return {
             "flat_candidates": analysis.get("flat_candidates", []),
             "candidates": analysis.get("flat_candidates", []),
@@ -402,6 +591,20 @@ class TipPlannerGuiMixin:
         }
 
     def blob_feature_summary(self, analysis, candidate=None):
+        """Classify detected blobs into molecule candidates, large hazards and local obstacles.
+
+        Args:
+            analysis (dict): Planner analysis whose "hazards" items carry px, py (pixels),
+                feature_class, count_for_offset_stop, avoid_for_clean_area, diameter_px_est.
+            candidate (dict | None, optional): Chosen flat candidate with px, py; avoid-worthy
+                features within max(24, 0.75*diameter+12) px are reported as too close. Defaults to None.
+
+        Returns:
+            dict: Keys feature_count, molecule_candidate_count, large_hazard_count,
+            local_avoid_count (int), large_hazards (list[dict]), molecule_candidates
+            (list[dict], max 30), local_avoid_too_close_to_candidate (list[dict] with
+            distance_to_candidate_px), too_close_to_clear_area (bool), rule (str).
+        """
         features = list(analysis.get("hazards", []) or [])
         molecule_candidates = [
             item for item in features
@@ -456,7 +659,30 @@ class TipPlannerGuiMixin:
         max_blobs=8,
         output_prefix=None,
     ):
-        """Analyze planner evidence without running the heavy world-map pass."""
+        """Analyze planner evidence without running the heavy world-map pass.
+
+        Pure image analysis, no microscope I/O: tip quality on a downsampled copy
+        (max 384 px), major-bump hazard detection (world coordinates attached), and
+        one clean flat patch candidate in local scan coordinates.
+
+        Args:
+            image (np.ndarray, shape (ny, nx), float): Scan image (topography/signal), line 0 at top.
+            meta (dict | None): Fetch metadata; scan settings are resolved from it or the cache.
+            channel (int): GXSM scan channel index.
+            patch_A (float, optional): Flat patch edge length in A. Defaults to 80.0.
+            max_candidates (int, optional): Maximum flat candidates kept. Defaults to 12.
+            max_blobs (int, optional): Hazard limit; detection keeps up to max(12, 2*max_blobs) bumps.
+                Defaults to 8.
+            output_prefix (str | None, optional): If set, the report is written to
+                ``<output_dir>/<prefix>_fast_planner_report.json``. Defaults to None.
+
+        Returns:
+            dict: Keys timestamp, analysis ("fast_tip_planner_analysis"), settings (dict),
+            fetch_meta (dict), pixel_size_A (float, A/px), tip_quality (dict), hazards
+            (list[dict]), line_artifact_suppression (dict), abnormal_contrast_lines (list),
+            flat_candidates (list[dict] with px, py, scan_x_A, scan_y_A), best_flat_candidate,
+            best_candidate (dict | None), skipped (list[str]) and optional report_path (str).
+        """
         image = np.asarray(image, dtype=float)
         settings = self.scan_settings_from_meta_or_cache(meta, channel)
         meta = dict(meta or {})
@@ -554,6 +780,22 @@ class TipPlannerGuiMixin:
         return analysis
 
     def suggest_escape_direction_from_hazards(self, analysis, fallback_direction="image_left_below"):
+        """Suggest an image direction that moves the next frame away from hazards.
+
+        Uses the weighted pixel centroid of avoid-worthy hazards relative to the
+        image center (weight grows with count_for_offset_stop and abs(dz_peak_A)).
+
+        Args:
+            analysis (dict): Planner analysis with "hazards" (px, py, dz_peak_A, flags) and "settings"
+                (PointsX, PointsY).
+            fallback_direction (str, optional): Direction used when no usable hazards exist or the
+                centroid is near the center. Defaults to "image_left_below".
+
+        Returns:
+            dict: Keys suggested_direction (str, e.g. "image_left", "image_right_above"), reason (str),
+            hazard_count_used (int); when hazards were used also fallback_direction,
+            weighted_hazard_center_px ({"px", "py"}), strongest_hazard (dict), coordinate_note.
+        """
         hazards = [
             item for item in (analysis.get("hazards", []) or [])
             if item.get("count_for_offset_stop") or item.get("avoid_for_clean_area")
@@ -643,6 +885,15 @@ class TipPlannerGuiMixin:
         }
 
     def _load_all_landscape_memory_entries(self, memory_file="landscape_memory.json"):
+        """Load all landscape memory entries from the navigation output directory.
+
+        Args:
+            memory_file (str, optional): File name below ``nav.output_dir``. Defaults to "landscape_memory.json".
+
+        Returns:
+            list[dict]: Memory entries (list file, dict with "entries", or a single entry dict
+            with "scan_frame"); empty list if missing or unreadable.
+        """
         path = self.nav.output_dir / memory_file
         if not path.exists():
             return []
@@ -659,6 +910,16 @@ class TipPlannerGuiMixin:
         return []
 
     def _world_point_in_scan_frame(self, world_x_A, world_y_A, target):
+        """Test whether a world point lies inside a (rotated) scan frame.
+
+        Args:
+            world_x_A (float): World X in A.
+            world_y_A (float): World Y in A.
+            target (dict): Frame with OffsetX, OffsetY, RangeX, RangeY (A) and Rotation (deg).
+
+        Returns:
+            bool: True if the point is inside the frame rectangle.
+        """
         geometry = ScanGeometry.from_settings(
             {
                 "OffsetX": target.get("OffsetX"),
@@ -677,6 +938,15 @@ class TipPlannerGuiMixin:
         )
 
     def _memory_hazard_items(self, current_analysis):
+        """Collect avoid-worthy hazards from the current analysis and landscape memory.
+
+        Args:
+            current_analysis (dict): Planner analysis with "hazards".
+
+        Returns:
+            list[dict]: Hazard copies with added "source" ("current_analysis" or "landscape_memory")
+            and, for memory items, "memory_timestamp".
+        """
         items = []
         for hazard in current_analysis.get("hazards", []) or []:
             if hazard.get("count_for_offset_stop") or hazard.get("avoid_for_clean_area"):
@@ -693,6 +963,14 @@ class TipPlannerGuiMixin:
         return items
 
     def _hazard_weight(self, hazard):
+        """Compute a heuristic avoidance weight for one hazard.
+
+        Args:
+            hazard (dict): Hazard with optional count_for_offset_stop, dz_peak_A (A), diameter_A_est (A).
+
+        Returns:
+            float: 1 + 3 (if offset-stop) + min(5, abs(dz)/3) + min(4, diameter/80).
+        """
         weight = 1.0
         if hazard.get("count_for_offset_stop"):
             weight += 3.0
@@ -714,12 +992,29 @@ class TipPlannerGuiMixin:
         fallback_direction="image_left_below",
         safety_margin_A=None,
     ):
-        """
-        Compute an offset shift that puts known large hazards outside the next scan.
+        """Compute an offset shift that puts known large hazards outside the next scan.
 
         This goes beyond a symbolic direction by using the weighted world
         center of current large hazards and checking prior memory hazards.  It
         returns a target plan but does not move the microscope.
+
+        Args:
+            analysis (dict): Planner analysis (hazards, optional scan_frame); otherwise the
+                current scan frame footprint is read via ``nav``.
+            new_range_A (float): Range of the new square frame in A.
+            overlap_A (float): Requested overlap with the current frame in A.
+            fallback_direction (str, optional): Symbolic direction if no hazard center is usable.
+                Defaults to "image_left_below".
+            safety_margin_A (float | None, optional): Margin between hazards and the frame edge in A;
+                None means max(100, 0.15*new_range_A). Defaults to None.
+
+        Returns:
+            dict: On success keys recommended_plan (dict: OffsetX, OffsetY, RangeX, RangeY in A,
+            Rotation in deg, direction, method, reachable, footprint_reachable,
+            hazard_avoidance or avoidance_summary, score_tuple, candidate_rank),
+            candidate_plans (list[dict], up to 8), escape_direction_recommendation (dict),
+            reason (str), known_hazard_count, current_large_hazard_count (int). If no candidate
+            could be generated: {"reachable": False, "reason": str, "escape_direction_recommendation": dict}.
         """
         frame = self.nav._normalize_memory_scan_frame(
             analysis.get("scan_frame") or self.nav.scan_frame_world_footprint()
@@ -742,6 +1037,20 @@ class TipPlannerGuiMixin:
         candidates = []
 
         def make_target(offset_x, offset_y, method, details=None):
+            """Build, score and register one candidate target frame.
+
+            Args:
+                offset_x (float): Target OffsetX in A.
+                offset_y (float): Target OffsetY in A.
+                method (str): Name of the method that produced the target.
+                details (dict | None, optional): Extra diagnostic data. Defaults to None.
+
+            Returns:
+                dict: Target with OffsetX, OffsetY, RangeX, RangeY (A), Rotation (deg), direction,
+                requested_overlap_A, method, details, footprint_reachable (dict), reachable (bool),
+                hazard_avoidance (dict: inside/near lists and counts) and score_tuple
+                ([unreachable, inside_count, near_count, shift_A]); also appended to candidates.
+            """
             target = {
                 "OffsetX": float(offset_x),
                 "OffsetY": float(offset_y),
@@ -928,6 +1237,18 @@ class TipPlannerGuiMixin:
         }
 
     def plot_tip_planner_analysis(self, image, meta, channel, analysis, title=None):
+        """Plot a scan image with planner overlays (candidates, hazards, tip position).
+
+        Args:
+            image (np.ndarray, shape (ny, nx), float): Scan image.
+            meta (dict): Fetch metadata / scan settings.
+            channel (int): Scan channel index.
+            analysis (dict): Planner analysis (tip_quality, flat_candidates, hazards, ...).
+            title (str | None, optional): Plot title. Defaults to None ("Tip planner analysis").
+
+        Returns:
+            matplotlib.figure.Figure: Annotated scan figure in A coordinates.
+        """
         landscape = self.normalize_planner_landscape(analysis)
         landscape["current_tip_position"] = self.tip_planner_state.get("current_tip_position")
         landscape["selected_candidate_index"] = self.tip_planner_state.get("selected_candidate_index")
@@ -944,6 +1265,14 @@ class TipPlannerGuiMixin:
         return fig
 
     def _tip_planner_last_plot(self, title="Tip planner analysis, line 0 at top"):
+        """Re-plot the last stored planner analysis.
+
+        Args:
+            title (str, optional): Plot title. Defaults to "Tip planner analysis, line 0 at top".
+
+        Returns:
+            matplotlib.figure.Figure: Analysis plot, or a placeholder if no analysis exists yet.
+        """
         image = self.tip_planner_state.get("last_image")
         meta = self.tip_planner_state.get("last_meta") or {}
         analysis = self.tip_planner_state.get("last_analysis") or {}
@@ -953,6 +1282,14 @@ class TipPlannerGuiMixin:
         return self.plot_tip_planner_analysis(image, meta, channel, analysis, title=title)
 
     def _read_tip_planner_tip_position(self):
+        """Read the live GVP tip position monitors and store them as current tip position.
+
+        Reads dsp-GVP-XS/YS/ZS/U-MONITOR through the runner (PySHM gets).
+
+        Returns:
+            dict: Keys scan_x_A, scan_y_A, z_offset_A (float | None, A), gvp_u_V (float | None, V),
+            raw_monitor (dict), record (dict, ActionRecord fields), note (str).
+        """
         record = self.runner.get_live_tip_position_monitor()
         monitor = (record.result_summary or {}).get("monitor") or self.runner.data.get("live_tip_position", {})
         if not monitor and isinstance(record.result_summary, dict):
@@ -989,6 +1326,17 @@ class TipPlannerGuiMixin:
         return tip
 
     def tip_planner_read_tip_position(self):
+        """Read and mark the current tip position on the planner plot.
+
+        Gradio handler (Read / Mark Current Tip). Takes the microscope operation
+        lock non-blocking; reads monitors only.
+
+        Returns:
+            tuple: (figure, report)
+                - figure (matplotlib.figure.Figure): Last analysis plot with tip marker, or error placeholder.
+                - report (dict): event, current_tip_position, selected_candidate_index; or a
+                  blocked/error dict.
+        """
         operation_blocked = self.acquire_microscope_operation(
             "tip planner read current tip position",
             blocking=False,
@@ -1012,6 +1360,18 @@ class TipPlannerGuiMixin:
             )
 
     def tip_planner_auto_read_tip_position(self, enabled):
+        """Disabled timer hook for automatic tip-position refresh.
+
+        Kept so timer wiring stays valid; never calls GXSM/SHM.
+
+        Args:
+            enabled (bool): Checkbox state (ignored).
+
+        Returns:
+            tuple: (update, report)
+                - update (gradio update | None): No-op ``gr.update()`` (None if gradio is unavailable).
+                - report (dict): status "disabled" and reason.
+        """
         try:
             import gradio as gr
         except Exception:
@@ -1027,6 +1387,14 @@ class TipPlannerGuiMixin:
         return update, report
 
     def _candidate_local_xy(self, candidate):
+        """Return the local scan coordinates of a flat candidate.
+
+        Args:
+            candidate (dict): Candidate with scan_x_A/scan_y_A or local_scan_x_A/local_scan_y_A.
+
+        Returns:
+            tuple[float, float]: (scan_x_A, scan_y_A) in A; a missing coordinate raises TypeError.
+        """
         scan_x = candidate.get("scan_x_A")
         scan_y = candidate.get("scan_y_A")
         if scan_x is None:
@@ -1036,6 +1404,17 @@ class TipPlannerGuiMixin:
         return float(scan_x), float(scan_y)
 
     def _extract_plot_click_xy_A(self, evt):
+        """Extract click data coordinates from a Gradio plot select event.
+
+        Tries the event attributes/keys index, value and selected, accepting
+        {x, y}, {xdata, ydata}, {"points": [{x, y}]} or a 2-sequence.
+
+        Args:
+            evt (gradio.SelectData | dict | object): Plot select event.
+
+        Returns:
+            tuple[float | None, float | None]: (x_A, y_A) in plot (local scan) coordinates, or (None, None).
+        """
         values = []
         for name in ("index", "value", "selected"):
             if hasattr(evt, name):
@@ -1065,6 +1444,20 @@ class TipPlannerGuiMixin:
         return None, None
 
     def tip_planner_select_candidate_from_plot(self, evt):
+        """Select the flat candidate nearest to a plot click.
+
+        Gradio select handler for the planner/analysis plot. No microscope I/O.
+
+        Args:
+            evt (gradio.SelectData | dict): Plot click event.
+
+        Returns:
+            tuple: (candidate_index, figure, report)
+                - candidate_index (int): Selected 1-based candidate index (unchanged on error).
+                - figure (matplotlib.figure.Figure): Re-plotted last analysis.
+                - report (dict): Click coordinates (A), selected index, distance_to_click_A,
+                  candidate and instruction; or {"error", "traceback"}.
+        """
         try:
             analysis = self.tip_planner_state.get("last_analysis")
             if not analysis:
@@ -1101,6 +1494,19 @@ class TipPlannerGuiMixin:
             )
 
     def tip_planner_move_to_candidate_update_plot(self, candidate_index, arm):
+        """Move the tip to a candidate and return the refreshed plot.
+
+        Gradio handler wrapping ``tip_planner_move_to_candidate()``.
+
+        Args:
+            candidate_index (int | float): 1-based candidate index.
+            arm (bool): Arm checkbox; the move is refused when False.
+
+        Returns:
+            tuple: (figure, report)
+                - figure (matplotlib.figure.Figure): Last analysis plot.
+                - report (dict): Result of ``tip_planner_move_to_candidate()``.
+        """
         result = self.tip_planner_move_to_candidate(candidate_index, arm)
         return self._tip_planner_last_plot(), result
 
@@ -1113,6 +1519,27 @@ class TipPlannerGuiMixin:
         max_blobs,
         output_prefix,
     ):
+        """Fetch the current scan image and run the fast planner analysis.
+
+        Gradio handler (Analyze Current Scan). Fetches scan lines via PySHM
+        get_slice (read-only), stores image/analysis in the planner state and resets
+        the selected candidate to 1. No dFreq rtquery and no tip-position reads.
+
+        Args:
+            channel (int | float): Scan channel index.
+            lines_to_fetch (int | float): Max get_slice chunk lines.
+            patch_A (float): Flat patch size in A.
+            max_candidates (int | float): Maximum flat candidates.
+            max_blobs (int | float): Large-hazard count that flags "too many blobs".
+            output_prefix (str): Report file prefix below output_dir.
+
+        Returns:
+            tuple: (analysis_figure, progress_figure, report)
+                - analysis_figure (matplotlib.figure.Figure): Annotated scan, or error placeholder.
+                - progress_figure (matplotlib.figure.Figure): Planner progress bar chart.
+                - report (dict): {"analysis": dict, "event": dict, "log_path": str} or
+                  {"error", "traceback"}.
+        """
         activity = self.start_tip_planner_activity(
             "analyze tip and flat candidates",
             details={
@@ -1223,6 +1650,21 @@ class TipPlannerGuiMixin:
             )
 
     def tip_planner_move_to_candidate(self, candidate_index, arm):
+        """Move the tip (local ScanX/ScanY) to a selected flat candidate.
+
+        Requires control level 1, the arm checkbox and a free operation lock. Refuses
+        when ``scan_is_busy_report()`` reports scan/GVP busy. Writes the scan XY
+        position via ``runner.move_to_scan_xy_fields_verified()`` and re-reads the
+        tip position.
+
+        Args:
+            candidate_index (int | float): 1-based candidate index (clamped to the valid range).
+            arm (bool): Arm checkbox.
+
+        Returns:
+            dict: On success candidate_index (int), candidate (dict), move_record (dict),
+            scan_status_before_move (dict); otherwise a blocked/cancelled/error dict.
+        """
         blocked = self.require_control_level(1, "move tip to flat candidate")
         if blocked:
             return blocked
@@ -1309,6 +1751,20 @@ class TipPlannerGuiMixin:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def tip_planner_plan_offset_shift(self, direction, new_range_A, overlap_A):
+        """Plan (without applying) an overlapping exploration frame in a direction.
+
+        Gradio handler (Plan Offset Shift). Uses
+        ``nav.propose_overlapping_exploration_frame()``; no microscope writes.
+
+        Args:
+            direction (str): Image direction, e.g. "image_left_below".
+            new_range_A (float): New scan range in A.
+            overlap_A (float): Overlap with the current frame in A.
+
+        Returns:
+            dict: Plan with OffsetX, OffsetY (A), Rotation, reachable (bool),
+            footprint_reachable (dict), avoidance_summary, ...; or {"error", "traceback"}.
+        """
         activity = self.start_tip_planner_activity(
             "plan offset shift",
             details={
@@ -1360,6 +1816,25 @@ class TipPlannerGuiMixin:
         start_after_shift,
         arm,
     ):
+        """Plan and apply an overlapping scan-offset shift in a direction.
+
+        Gradio handler (Apply Offset Shift), also used by the loop. Requires control
+        level 1, arm and the operation lock. Stops a running scan first (3 s wait),
+        then sets OffsetX/Y, range and points via ``nav.setup_exploration_scan_frame()``
+        and optionally starts a scan.
+
+        Args:
+            direction (str): Image direction, e.g. "image_left_below".
+            new_range_A (float): New scan range in A.
+            overlap_A (float): Overlap with the current frame in A.
+            points (int | float): Scan points per line/lines.
+            start_after_shift (bool): Start a scan after the shift.
+            arm (bool): Arm checkbox.
+
+        Returns:
+            dict: plan (dict), setup_record (dict), stopped_scan_before_shift (bool) and optional
+            startscan_return; or a blocked/cancelled/error dict.
+        """
         blocked = self.require_control_level(1, "shift scan offset for clean-area search")
         if blocked:
             return blocked
@@ -1457,6 +1932,28 @@ class TipPlannerGuiMixin:
         start_after_shift,
         arm,
     ):
+        """Compute a hazard-avoiding scan offset from the last analysis and apply it.
+
+        Gradio handler. Requires control level 1, arm and the operation lock, and a
+        prior planner analysis. Refuses unreachable plans or plans that still contain
+        known large hazards. Stops a busy scan, sets the new frame and optionally
+        starts scanning.
+
+        Args:
+            new_range_A (float): New scan range in A.
+            overlap_A (float): Requested overlap in A.
+            points (int | float): Scan points.
+            start_after_shift (bool): Start a scan after setting the offset.
+            arm (bool): Arm checkbox.
+
+        Returns:
+            tuple: (analysis_figure, progress_figure, report)
+                - analysis_figure (matplotlib.figure.Figure): Last analysis plot.
+                - progress_figure (matplotlib.figure.Figure): Planner progress chart.
+                - report (dict): event, hazard_avoiding_offset_plan, applied_plan, setup_record,
+                  scan_status_before_offset, stopped_scan_before_shift, optional startscan_return;
+                  or a blocked/cancelled/error dict.
+        """
         blocked = self.require_control_level(1, "compute and set blob-avoiding scan offset")
         if blocked:
             return self._tip_planner_last_plot(), self.tip_planner_progress_figure(), blocked
@@ -1597,6 +2094,21 @@ class TipPlannerGuiMixin:
             )
 
     def choose_tip_action_plan(self, cycle_index, quality):
+        """Choose the tip-conditioning action for a loop cycle.
+
+        Cycle 1: bias pulse of 2 V (3 V if the strongest verdict-relevant
+        autocorrelation peak corr >= 0.22); cycle 2: 3 V pulse; later cycles: a
+        gentle tip dip of 5 A + 2 A per cycle after 3, capped at 9 A, at 0 V contact bias.
+
+        Args:
+            cycle_index (int): 1-based cycle number.
+            quality (dict): Tip quality report with "autocorrelation_secondary_peaks"
+                (items with corr, used_for_tip_verdict).
+
+        Returns:
+            dict: {"kind": "bias_pulse", "pulse_du_V": float, "reason": str} or
+            {"kind": "tip_dip", "dip_depth_A": float, "contact_bias_V": float, "reason": str}.
+        """
         peaks = [
             p for p in quality.get("autocorrelation_secondary_peaks", [])
             if p.get("used_for_tip_verdict")
@@ -1615,6 +2127,23 @@ class TipPlannerGuiMixin:
         }
 
     def execute_tip_action_plan(self, plan, output_prefix):
+        """Load and execute a tip action GVP (bias pulse or tip dip) on the instrument.
+
+        Live action: loads the GVP program, executes DSP_VP_VP_EXECUTE, collects the
+        vector probe data and reads dFreq before and after.
+
+        Args:
+            plan (dict): Plan from ``choose_tip_action_plan()``; for tip_dip
+                scan_bias_V_used_for_du (V) is added in place.
+            output_prefix (str): Path prefix for saved GVP program files.
+
+        Returns:
+            dict: Keys plan (dict), load_record (dict), execute_record (dict), gvp_analysis
+            (dict incl. rt_dFreq_before_Hz, rt_dFreq_after_Hz, rt_dFreq_delta_Hz in Hz).
+
+        Raises:
+            ValueError: If plan["kind"] is unknown.
+        """
         if plan["kind"] == "bias_pulse":
             load = self.runner.load_gvp_bias_pulse(
                 float(plan["pulse_du_V"]),
@@ -1671,6 +2200,40 @@ class TipPlannerGuiMixin:
         confirm_text,
         arm,
     ):
+        """Run the automated tip-improvement loop.
+
+        Gradio handler (Run Tip Tune Planner Loop). Each cycle collects evidence
+        (new scan, running scan, or the stored planner image for cycle 1), analyzes
+        tip quality, dFreq and blobs, then either stops (satisfied), handles too many
+        or too-close large hazards (optional automatic offset shift), or stops the
+        scan, moves to the best flat candidate and executes a pulse/dip GVP. Stop
+        requests are honored between steps. Requires control level 1, arm and the
+        exact confirmation text. Writes ``tip_planner_loop_report.json``.
+
+        Args:
+            max_cycles (int | float): Maximum cycles.
+            channel (int | float): Scan channel index.
+            min_lines (int | float): Minimum scan lines of evidence.
+            range_A (float): Diagnostic scan range in A.
+            points (int | float): Scan points.
+            max_blobs (int | float): Large-hazard count that stops/searches elsewhere.
+            max_abs_dfreq_Hz (float): Maximum acceptable abs(dFreq) in Hz.
+            auto_shift_on_blobs (bool): Automatically shift the scan offset on hazards.
+            shift_direction (str): Fallback image direction for shifts.
+            evidence_source (str): First-cycle evidence: "start_new_scan",
+                "take_over_running_scan" or "existing_image".
+            confirm_text (str): Must equal ``TIP_LOOP_CONFIRMATION`` ("EXECUTE TIP LOOP").
+            arm (bool): Arm checkbox.
+
+        Returns:
+            tuple: (analysis_figure, progress_figure, report)
+                - analysis_figure (matplotlib.figure.Figure): Last cycle analysis plot or placeholder.
+                - progress_figure (matplotlib.figure.Figure): Planner progress chart.
+                - report (dict): Loop report with timestamp, parameters, cycles (list[dict]),
+                  status (e.g. "satisfied", "max_cycles_reached", "stopped_for_large_blob_hazard",
+                  "needs_offset_search", "cancelled_by_operator", "error"), elapsed_s, report_path;
+                  or a blocked/cancelled dict.
+        """
         blocked = self.require_control_level(1, "run tip-improvement planner loop")
         if blocked:
             return self.blank_tip_planner_figure("blocked"), self.tip_planner_progress_figure(), blocked
@@ -2165,6 +2728,11 @@ class TipPlannerGuiMixin:
             )
 
     def tip_planner_progress_figure(self):
+        """Plot the last 30 planner events as large-hazard / molecule-candidate bars.
+
+        Returns:
+            matplotlib.figure.Figure: Horizontal bar chart (or a "no events" placeholder).
+        """
         history = self.tip_planner_state.get("history", [])[-30:]
         fig, ax = plt.subplots(figsize=(7, 3.5), constrained_layout=True)
         if not history:

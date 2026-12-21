@@ -30,6 +30,14 @@ BASE_T_K = 4.31                             # head base temperature
 
 
 def _f(x):
+    """Convert a value to a finite float.
+
+    Args:
+        x (Any): value to convert.
+
+    Returns:
+        float | None: the finite float, or None if not convertible or not finite.
+    """
     try:
         x = float(x)
         return x if math.isfinite(x) else None
@@ -39,7 +47,20 @@ def _f(x):
 
 # ------------------------------------------------------------------------------------------------ GVP observer
 def gvp_result(path):
-    """Interpret one GVP .vpdata file. Returns a dict (None-valued fields when a channel is missing)."""
+    """Interpret one GVP .vpdata file. Returns a dict (None-valued fields when a channel is missing).
+
+    Args:
+        path (str): path of a GVP *-VP.vpdata file.
+
+    Returns:
+        dict: always "name", "file" (str), "t" (float, epoch s), "fb_bias_V" (V), "fb_current_nA" (nA),
+        "world_xy_A" ([x, y] A or None), "kind" ("z_dip", "bias_pulse", "spectroscopy_or_other" or "unknown").
+        With a Z channel: "depth_A" (min Z - start Z, A, negative = toward the surface), "net_dZ_A",
+        "max_rise_A" (A). With current: "Imax_nA" (nA), "I_at_limit" (bool, > I_LIMIT_NA). With bias:
+        "contact_bias_V" (V, median at the dip bottom, or None), "bias_min_V", "bias_max_V" (V). With dF:
+        "dF_start_Hz", "dF_end_Hz", "dF_range_Hz" (Hz), "pll_frozen" (bool), "dF_zero_Hz" (Hz | None, mean
+        dF with the tip retracted 50..300 A), "dF_zero_ok" (bool | None, |dF_zero| <= DF_ZERO_TOL_HZ).
+    """
     vp = R.load_vp(path)
     z, cur, df, u = vp.get("_Z"), vp.get("_I"), vp.get("_F"), vp.get("_U")   # load_vp keeps channels as _Z/_I/_F/_U
     out = {"name": vp.get("name"), "file": vp.get("file"), "t": vp.get("t"),
@@ -93,7 +114,12 @@ _PROGRESS = None
 
 
 def _load_progress():
-    """(t, row) of all 'Scan Progress [row]' lines in ~/Ev_*.log, sorted by time (cached, grep-filtered: fast)"""
+    """(t, row) of all 'Scan Progress [row]' lines in ~/Ev_*.log, sorted by time (cached, grep-filtered: fast)
+
+    Returns:
+        tuple: (ts, rows) -- ts (np.ndarray, shape (n,), float): epoch s; rows (np.ndarray, shape (n,),
+        int): reported scan row. Cached in the module global _PROGRESS after the first call.
+    """
     global _PROGRESS
     if _PROGRESS is not None:
         return _PROGRESS
@@ -123,7 +149,15 @@ def _load_progress():
 
 def fresh_window(s):
     """(r0, r1, c0, c1) of the pixels actually scanned in this scan: SLS sub-window from the scan's vector program in
-    the event log, rows limited by the log's progress lines. Falls back to the full frame."""
+    the event log, rows limited by the log's progress lines. Falls back to the full frame.
+
+    Args:
+        s (dict): scan dict from spm_session_review.load_scan() with "nx", "ny", "t_start", "t_end" (epoch s).
+
+    Returns:
+        tuple: (r0, r1, c0, c1) ints -- row range [r0, r1) and column range [c0, c1) in image pixels
+        (row 0 = top line).
+    """
     ny, nx = int(s.get("ny") or 0), int(s.get("nx") or 0)
     r0, r1, c0, c1 = 0, ny, 0, nx
     t0, t1 = s.get("t_start"), s.get("t_end")
@@ -148,7 +182,15 @@ def fresh_window(s):
 
 def rows_scanned(t_start, t_end):
     """rows actually scanned between t_start and t_end, from the event log's progress lines (extrapolated to t_end
-    with the observed line rate). None if the log has no progress lines for that window."""
+    with the observed line rate). None if the log has no progress lines for that window.
+
+    Args:
+        t_start (float | None): scan start, epoch s.
+        t_end (float | None): scan end, epoch s.
+
+    Returns:
+        int | None: number of scanned rows, or None.
+    """
     ts, rows = _load_progress()
     if not len(ts) or not t_start or not t_end:
         return None
@@ -163,7 +205,15 @@ def rows_scanned(t_start, t_end):
 
 # ----------------------------------------------------------------------------------------------- scan observer
 def _flat_mask(z, frac=0.3):
-    """pixels with the lowest local gradient (flat terrace), as a boolean mask"""
+    """pixels with the lowest local gradient (flat terrace), as a boolean mask
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): line-flattened height in A; NaN = invalid.
+        frac (float, optional): quantile of the gradient magnitude kept as flat. Defaults to 0.3.
+
+    Returns:
+        np.ndarray, shape (ny, nx), bool: flat pixels (all finite-gradient pixels if fewer than 100 exist).
+    """
     gy, gx = np.gradient(z)
     g = np.hypot(gx, gy)                         # NaN next to invalid pixels -> excluded
     ok = np.isfinite(g)
@@ -174,7 +224,25 @@ def _flat_mask(z, frac=0.3):
 
 
 def scan_tip_state(key, chans, rows_done=None):
-    """Tip state from one scan. rows_done limits the analysis to freshly scanned rows (repeat-mode autosaves)."""
+    """Tip state from one scan. rows_done limits the analysis to freshly scanned rows (repeat-mode autosaves).
+
+    Base dF is the median dFrequency on flat terrace pixels of the freshly scanned window.
+
+    Args:
+        key (str): scan key (folder path + stem + 3-digit number), as from spm_session_review.group_scan_files().
+        chans (dict[str, str]): channel name (e.g. 'M-Xp-ZSmTopo', 'Xp-dFrequency') -> NetCDF file path.
+        rows_done (int | None, optional): only use the first rows_done rows of the fresh window. Defaults to None.
+
+    Returns:
+        dict: "name", "t_start", "t_end" (epoch s), "bias_V" (V), "setpoint_nA" (nA), "nx", "ny", "range_A"
+        ([x, y] A), "offset_A" ([x, y] A), "rows_done", "mode" ("STM" or "CH-AFM", detected from the
+        per-line Z residual), "ampl_set_mV" (mV), "flags" (list[str]), "at_ref_gap" (bool, 0.1 V / 10 pA,
+        not CH-AFM), "quality" (dict: noise_x_A, noise_interline_A, dt_peak, psf_core_diam_A, line_jumps,
+        spike_frac, dF_median_Hz when present), "bad_tip_flags" (list[str]), "unstable" (bool),
+        "double_tip" (bool). With a dF channel also "fresh_window" ([r0, r1, c0, c1]), "z_line_residual_A"
+        (A), "base_dF_flat_Hz", "dF_flat_spread_Hz", "base_dF_last_Hz", "dF_trend_Hz" (Hz, last minus first
+        50 rows), "dF_step_Hz" (Hz) and "dF_step_row" (int) for a persistent in-scan step, or "dF_error" (str).
+    """
     s = R.load_scan(key, chans)
     b, i = _f(s.get("bias_V")), _f(s.get("setpoint_nA"))
     out = {"name": s.get("name"), "t_start": s.get("t_start"), "t_end": s.get("t_end"),
@@ -260,7 +328,15 @@ def scan_tip_state(key, chans, rows_done=None):
 
 # ---------------------------------------------------------------------------------------------- feature map
 def _smooth(z, k=2):
-    """box smoothing (separable), NaN-aware enough for flattened topo with NaN set to 0"""
+    """box smoothing (separable), NaN-aware enough for flattened topo with NaN set to 0
+
+    Args:
+        z (np.ndarray, shape (ny, nx), float): image (NaN replaced by 0 by the caller).
+        k (int, optional): half width of the box in pixels (window 2k+1); k <= 0 returns z unchanged. Defaults to 2.
+
+    Returns:
+        np.ndarray, shape (ny, nx), float: smoothed image.
+    """
     if k <= 0:
         return z
     w = np.ones(2 * k + 1) / (2 * k + 1)
@@ -272,7 +348,15 @@ def _smooth(z, k=2):
 
 
 def _label(mask):
-    """4-connected component labels (numpy + iterative flood fill; no scipy)"""
+    """4-connected component labels (numpy + iterative flood fill; no scipy)
+
+    Args:
+        mask (np.ndarray, shape (ny, nx), bool): foreground mask.
+
+    Returns:
+        tuple: (lab, n) -- lab (np.ndarray, shape (ny, nx), int32): component label per pixel (0 = background,
+        1..n); n (int): number of components.
+    """
     lab = np.zeros(mask.shape, np.int32)
     n = 0
     ys, xs = np.nonzero(mask)
@@ -296,7 +380,23 @@ def afm_target_refine(s, center, ext_A, height_thr_A=0.8, core_A=3.0):
     'merged' cluster fell on bare Au, and the SLS windows with it). Returns the point of densest molecular packing
     within reach of the candidate (side-by-side / merged ribbons), snapped to a molecule-core pixel (>= core_A
     inside the molecule mask, so the Shift-F4 Z ref is taken ON a molecule), or None if the image shows no molecule
-    there. s = R.load_scan dict; center/ext in world A."""
+    there. s = R.load_scan dict; center/ext in world A.
+
+    Args:
+        s (dict): scan dict from spm_session_review.load_scan() (or a live scan dict) with "_topo"
+            (np.ndarray, shape (ny, nx), float, Z in A; 0 = invalid), "nx", "ny", "dx", "dy" (A/pixel),
+            "rangex", "rangey", "offsetx", "offsety" (A), "alpha" (deg), "name".
+        center (Sequence[float]): candidate [x, y] in world A.
+        ext_A (float): candidate extent (length) in A; sets the search reach and density scale.
+        height_thr_A (float, optional): molecule mask threshold above the line median in A. Defaults to 0.8.
+        core_A (float, optional): minimum depth inside the molecule mask for the snapped point in A. Defaults to 3.0.
+
+    Returns:
+        dict | None: "xy" ([x, y] world A, refined target), "scan" (str, scan name), "orig_on_molecule"
+        (bool, the original center lies on the mask), "density" (float 0..1, local molecular fill),
+        "shift_A" (float, distance from center in A); None if there are too few valid pixels or no
+        molecule core within reach.
+    """
     from microscope_coordinates import ScanGeometry
     z = np.asarray(s["_topo"], float)
     z = np.where(z == 0, np.nan, z)
@@ -341,7 +441,36 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
     """Features in the freshly scanned part of a topography scan, in WORLD coordinates (A):
        chains (elongated molecular rows), islands (large compact), molecules (medium), dots (small: CO?/adatom/
        debris), mounds (small bumps at earlier dip sites), plus clean flat candidate sites far from everything.
-    Herringbone (~0.2-0.5 A) stays below the height threshold. Downsampled to <= max_px for speed."""
+    Herringbone (~0.2-0.5 A) stays below the height threshold. Downsampled to <= max_px for speed.
+
+    Args:
+        key (str): scan key (folder path + stem + 3-digit number), as from spm_session_review.group_scan_files().
+        chans (dict[str, str]): channel name (e.g. 'M-Xp-ZSmTopo', 'Xp-dFrequency') -> NetCDF file path.
+            Both may be None when scan is given.
+        dip_xy (list | None, optional): earlier dip sites as [x, y] world A (for "dip_mound" and distances).
+            Defaults to None.
+        height_thr_A (float, optional): feature height threshold above the line median in A. Defaults to 0.8.
+        max_px (int, optional): downsample so the larger window side is <= max_px pixels. Defaults to 400.
+        hazard_height_A (float, optional): height in A from which an object is a tip hazard.
+            Defaults to HAZARD_HEIGHT_A (3.5).
+        scan (dict | None, optional): live scan dict (same keys as load_scan(): "_topo" (np.ndarray, shape
+            (ny, nx), A), "nx", "ny", "dx", "dy", "rangex", "rangey", "offsetx", "offsety", "alpha", "name");
+            None loads key/chans. Defaults to None.
+        window (tuple | None, optional): (r0, r1, c0, c1) pixel window to analyse; None uses fresh_window().
+            Defaults to None.
+
+    Returns:
+        dict: on success "name" (str), "coords_note" (str), "frame" ({"offset_A", "range_A", "alpha_deg",
+        "px" [nx, ny]}), "fresh_window" ([r0, r1, c0, c1]), "pixel_A" (float, analysed pixel size A),
+        "counts" (dict kind -> int), "features" (list, largest 25 plus all hazards), "hazards" (list),
+        "clean_sites" (best 8) and "clean_sites_all" (list), "steps" ({"present" (bool), "n_points" (int),
+        "points_world_A" (list of [x, y])}). Each feature: "kind" ("hazard", "dip_mound", "dot", "chain",
+        "island", "molecule_cluster"), "at_edge" (bool), "height_spread" (float), "near_step_A" (float | None),
+        "xy" (world A), "local_xy" (local A), "pixel" ([col, row]), "area_A2", "length_A", "width_A",
+        "height_A", "bbox_px" ([r_min, r_max, c_min, c_max]); hazards on objects add "on_object": True.
+        Each clean site: "xy", "local_xy", "pixel", "dist_feature_A", "dist_dip_A", "roughness_A",
+        "dist_step_A". On too few valid pixels: {"name", "error"}.
+    """
     # scan/window: a live scan already in memory (agent scan watch: image fetched line by line from the running scan;
     # dict with _topo [A], nx, ny, dx, dy, rangex, rangey, offsetx, offsety, alpha, name) and its scanned window
     import spm_session_review as _R
@@ -369,6 +498,16 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
                                       "Rotation": float(s.get("alpha") or 0.0)})
 
     def coords(rr, cc):         # rr, cc in the downsampled window -> pixel, local, world
+        """Convert a downsampled-window position to pixel, local and world coordinates.
+
+        Args:
+            rr (float): row in the downsampled window.
+            cc (float): column in the downsampled window.
+
+        Returns:
+            tuple: (pixel, local, world) -- pixel ((int, int), full-image column, row); local ((float, float),
+            ScanX/ScanY in A); world ((float, float), world x, y in A).
+        """
         col, row = c0 + cc * step, r0 + rr * step
         loc = geo.pixel_to_local(col, row)
         w = geo.local_to_world(loc.x_A, loc.y_A)
@@ -376,6 +515,15 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
                (round(float(w.x_A), 1), round(float(w.y_A), 1))
 
     def world(rr, cc):
+        """Convert a downsampled-window position to world coordinates.
+
+        Args:
+            rr (float): row in the downsampled window.
+            cc (float): column in the downsampled window.
+
+        Returns:
+            tuple[float, float]: world (x, y) in A.
+        """
         return coords(rr, cc)[2]
 
     # --- step edges: plane-flattened (row-median flattening hides terrace jumps), features masked out,
@@ -400,6 +548,14 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
             step_pts = np.array([coords(a_, b_)[2] for a_, b_ in zip(ry_[sel], rx_[sel])], float)
 
     def near_step(xy):
+        """Return the distance to the nearest detected step-edge point.
+
+        Args:
+            xy (Sequence[float]): world (x, y) in A.
+
+        Returns:
+            float | None: distance in A, or None if no step edge was found.
+        """
         if not len(step_pts):
             return None
         return round(float(np.min(np.hypot(step_pts[:, 0] - xy[0], step_pts[:, 1] - xy[1]))), 1)
@@ -509,7 +665,16 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
 
 
 def scan_frame(key, chans):
-    """frame of a scan from the NetCDF header only (cheap): offset, range, alpha, time"""
+    """frame of a scan from the NetCDF header only (cheap): offset, range, alpha, time
+
+    Args:
+        key (str): scan key (folder path + stem + number); its basename becomes "name".
+        chans (dict[str, str]): channel name -> NetCDF file path; the Topo channel (else the first) is read.
+
+    Returns:
+        dict: "name" (str), "offset_A" ([x, y] A), "range_A" ([x, y] A), "alpha_deg" (deg), "t_start",
+        "t_end" (epoch s), "points" (int | None, nx), "pixel_A" (float | None, A).
+    """
     import netCDF4
     import spm_session_review as _R
     p = chans.get(_R.pick_channel(chans, "Topo") or sorted(chans)[0])
@@ -525,7 +690,15 @@ def scan_frame(key, chans):
 
 # ---------------------------------------------------------------------------------------------- spacing / map
 def dip_sites(gvps, before_t=None):
-    """world positions of earlier dips (and their depth), optionally only those before a time"""
+    """world positions of earlier dips (and their depth), optionally only those before a time
+
+    Args:
+        gvps (Iterable[dict]): gvp_result() dicts.
+        before_t (float | None, optional): only dips with t < before_t (epoch s). Defaults to None.
+
+    Returns:
+        list[dict]: "name" (str), "xy" ([x, y] world A), "depth_A" (float, A), "t" (float, epoch s).
+    """
     out = []
     for g in gvps:
         if g.get("kind") != "z_dip" or not g.get("world_xy_A"):
@@ -537,6 +710,15 @@ def dip_sites(gvps, before_t=None):
 
 
 def min_distance_A(xy, sites):
+    """Return the distance from a point to the nearest site.
+
+    Args:
+        xy (Sequence[float] | None): [x, y] world A.
+        sites (list[dict] | None): sites with "xy" ([x, y] world A), e.g. from dip_sites().
+
+    Returns:
+        float | None: minimum distance in A (rounded to 0.1), or None if xy or sites is empty.
+    """
     if not xy or not sites:
         return None
     return round(min(math.hypot(xy[0] - s["xy"][0], xy[1] - s["xy"][1]) for s in sites), 1)
@@ -550,7 +732,18 @@ def live_state(n=10, dt_s=0.25):
     """median of n passive reads of the RPSPMC monitor block (about 2.5 s): bias, current, dF, amplitude, Z.
     This is NOT the PySHM command channel -- it is a plain file read of shared memory, no request to gxsm4.
     at_ref_gap: bias 100 mV and current near 10 pA (feedback on). The tip LOCATION is unknown here (it may be over a
-    molecule or a mound) -- treat live dF as provisional, the scan-based value on flat terrace stays the reference."""
+    molecule or a mound) -- treat live dF as provisional, the scan-based value on flat terrace stays the reference.
+
+    Args:
+        n (int, optional): number of reads (>= 1). Defaults to 10.
+        dt_s (float, optional): pause between reads in s. Defaults to 0.25.
+
+    Returns:
+        dict: "available" (bool); on success "t" (epoch s), "bias_V" (V), "current_pA" (pA, monitor reads
+        low), "dF_Hz", "dF_std_Hz" (Hz), "amplitude_mon", "z_mon_V" (V), "zservo_mode" (int), "setpoint_raw"
+        (float, raw monitor value), "at_ref_gap" (bool), "gap_vs_ref" ("ref", "closer", "farther", "mixed"),
+        "dF_frozen" (bool). On a read error "error" (str).
+    """
     import struct
     vals = []
     for _ in range(max(1, n)):
@@ -583,7 +776,16 @@ def live_state(n=10, dt_s=0.25):
 
 # ------------------------------------------------------------------------------------------------ thermal
 def thermal(t, lookback_s=3600):
-    """head temperature at time t and max over the lookback window; None if InfluxDB/token unavailable"""
+    """head temperature at time t and max over the lookback window; None if InfluxDB/token unavailable
+
+    Args:
+        t (float): time in epoch s.
+        lookback_s (float, optional): window before t for the maximum in s. Defaults to 3600.
+
+    Returns:
+        dict | None: "T_head_K" (K, sample nearest t), "T_max_1h_K" (K, max over the window), "above_base_K"
+        (K, relative to BASE_T_K); None without data.
+    """
     try:
         ser = R.head_temperature_series(t - lookback_s, t + 60)
     except Exception:
@@ -597,9 +799,86 @@ def thermal(t, lookback_s=3600):
 
 
 # --------------------------------------------------------------------------------------------- session index
+SHARP_RULES = {"block_A": 100.0, "min_block_rows": 30, "min_features": 6, "blur_ratio": 1.3, "blur_abs_A": 2.5,
+               "sharpen_ratio": 0.8, "sharpen_abs_A": 1.5, "shadow_asym": 3.0}
+
+
+def scan_sharpness_blocks(key, chans, rows_done=None):
+    """tip sharpness along the scan: the feature-PSF core diameter and tail asymmetry (shadow) per block of ~100 A of
+    fresh rows (TopDown order). A slowly degrading tip (obstacles) shows as a growing core / a shadow appearing;
+    a CO pickup as sudden, persistent sharpening (often with a Z/dF step). Returns {blocks:[...], blur, sharpen}.
+    blur/sharpen = None or {row, from_A, to_A, why}: judged on the last TWO valid blocks vs the best of the first ones
+    (persistent, not one noisy block). Read-only on the autosaved file.
+
+    Args:
+        key (str): scan key (folder path + stem + 3-digit number), as from spm_session_review.group_scan_files().
+        chans (dict[str, str]): channel name (e.g. 'M-Xp-ZSmTopo', 'Xp-dFrequency') -> NetCDF file path.
+        rows_done (int | None, optional): only use the first rows_done rows of the fresh window. Defaults to None.
+
+    Returns:
+        dict: "name" (str), "block_rows" (int), "blocks" (list of {"rows" [a, b], "n" (int, features),
+        "core_A" (float | None, PSF core diameter A), "asym" (float | None, tail asymmetry)}), "blur" and
+        "sharpen" (None or {"row" (int), "from_A", "to_A" (float, A), "why" (str)}).
+    """
+    import numpy as np
+    s = R.load_scan(key, chans)
+    z = np.asarray(s["_topo"], float)
+    nx = int(s.get("nx") or z.shape[1])
+    dx = float(s.get("rangex") or 0) / nx if nx else 0
+    r0, r1, c0, c1 = fresh_window(s)
+    if rows_done:
+        r1 = min(r1, r0 + rows_done)
+    P = SHARP_RULES
+    ny = int(s.get("ny") or z.shape[0])
+    nb = max(P["min_block_rows"], ny // 4)                 # window = a quarter frame, stepped by half a window
+    out = {"name": s.get("name"), "blocks": [], "blur": None, "sharpen": None, "block_rows": nb}
+    if not dx > 0:
+        return out
+    for a in range(r0, r1 - nb + 1, max(1, nb // 2)):
+        blk = z[a:a + nb, c0:c1]
+        if blk.size == 0 or (blk != 0).mean() < 0.95:
+            break
+        try:
+            q, _ = R.psf_quality(blk, dx)
+        except Exception:
+            q = {}
+        out["blocks"].append({"rows": [a, a + nb], "n": q.get("psf_n", 0),
+                              "core_A": round(q["psf_core_diam_A"], 2) if q.get("psf_core_diam_A") else None,
+                              "asym": round(q["psf_tail_asym"], 2) if q.get("psf_tail_asym") is not None else None})
+    V = [b for b in out["blocks"] if b["core_A"] and b["n"] >= P["min_features"]]
+    if len(V) < 3:
+        return out
+    base = min(b["core_A"] for b in V[:2])
+    base_asym = min((b["asym"] for b in V[:2] if b["asym"] is not None), default=0.0)
+    l1, l2 = V[-2], V[-1]
+    if all(b["core_A"] >= max(base * P["blur_ratio"], base + P["blur_abs_A"]) for b in (l1, l2)):
+        out["blur"] = {"row": l1["rows"][0], "from_A": base, "to_A": l2["core_A"],
+                       "why": f"feature core {base:.1f} -> {l1['core_A']:.1f}/{l2['core_A']:.1f} A (blurring)"}
+    elif base_asym < 2.0 and all((b["asym"] or 0) > P["shadow_asym"] for b in (l1, l2)):
+        out["blur"] = {"row": l1["rows"][0], "from_A": base, "to_A": l2["core_A"],
+                       "why": f"shadow appeared (tail asymmetry {l1['asym']:.1f}/{l2['asym']:.1f}, was {base_asym:.1f})"}
+    first = V[0]["core_A"]
+    if all(b["core_A"] <= min(first * P["sharpen_ratio"], first - P["sharpen_abs_A"]) for b in (l1, l2)):
+        out["sharpen"] = {"row": l1["rows"][0], "from_A": first, "to_A": l2["core_A"],
+                          "why": f"feature core {first:.1f} -> {l1['core_A']:.1f}/{l2['core_A']:.1f} A (sudden sharpening)"}
+    return out
+
+
 def session_index(folder, since_t=None, until_t=None):
     """scans and GVP files of a session folder in time order. Cheap: GVP files are parsed fully (small), scans are
-    listed with their file mtime only; call scan_tip_state() for the ones you need."""
+    listed with their file mtime only; call scan_tip_state() for the ones you need.
+
+    Args:
+        folder (str): session data folder.
+        since_t (float | None, optional): skip files with mtime before this (epoch s). Defaults to None.
+        until_t (float | None, optional): skip GVP files with mtime > until_t + 1 h and scans with
+            mtime > until_t + 6 h (epoch s). Defaults to None.
+
+    Returns:
+        tuple: (scans, gvps) -- scans (list[dict]): "key" (str), "chans" (dict channel -> path), "mtime"
+        (epoch s), "name" (str), sorted by mtime; gvps (list[dict]): gvp_result() dicts (or {"name", "file",
+        "kind": "unreadable", "error"}) with "t" set, sorted by time.
+    """
     gv = []
     for p in sorted(glob.glob(os.path.join(folder, "*-VP.vpdata"))):
         mt = os.path.getmtime(p)
@@ -633,7 +912,22 @@ if __name__ == "__main__":
 def plot_map(key, chans, fmap, proposal=None, out_png=None, dip_sites_world=None, candidates=None):
     """picture of the sample map: flattened topo of the fresh window in LOCAL ScanX/ScanY (A, frame centre = 0,
     as in the copilot scan view), features colour-coded, hazards red, clean sites green, dip sites x,
-    proposed target / patch in yellow. Returns a matplotlib figure (and saves it if out_png)."""
+    proposed target / patch in yellow. Returns a matplotlib figure (and saves it if out_png).
+
+    Args:
+        key (str): scan key (folder path + stem + 3-digit number), as from spm_session_review.group_scan_files().
+        chans (dict[str, str]): channel name (e.g. 'M-Xp-ZSmTopo', 'Xp-dFrequency') -> NetCDF file path.
+        fmap (dict): feature_map() result ("frame", "fresh_window", "features", "clean_sites", "steps").
+        proposal (dict | None, optional): agent proposal with "action" and "parameters" ("center_xy_A" or
+            "target_xy_A" in world A, optional "range_A"). Defaults to None.
+        out_png (str | Path | None, optional): save to this PNG file. Defaults to None.
+        dip_sites_world (list | None, optional): earlier dip sites as [x, y] world A. Defaults to None.
+        candidates (list[dict] | None, optional): numbered objects with "xy" (world A), "rank" (int),
+            "length_A" and optional "score". Defaults to None.
+
+    Returns:
+        matplotlib.figure.Figure: the map figure.
+    """
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -710,7 +1004,15 @@ def plot_map(key, chans, fmap, proposal=None, out_png=None, dip_sites_world=None
 
 # ------------------------------------------------------------------------------------------- ribbon pairs (goals)
 def _axis(xs, ys):
-    """centre, unit axis (along), unit normal of a point cloud (A)"""
+    """centre, unit axis (along), unit normal of a point cloud (A)
+
+    Args:
+        xs (np.ndarray, shape (n,), float): x coordinates in A.
+        ys (np.ndarray, shape (n,), float): y coordinates in A.
+
+    Returns:
+        tuple: (c, a, nrm) -- each np.ndarray, shape (2,), float: centre (A), unit major axis, unit normal.
+    """
     c = np.array([xs.mean(), ys.mean()])
     cov = np.cov(np.vstack([xs - c[0], ys - c[1]]))
     w, v = np.linalg.eigh(cov)
@@ -719,7 +1021,15 @@ def _axis(xs, ys):
 
 
 def _peaks_1d(p, min_sep):
-    """indices of local maxima of a 1D profile, separated by >= min_sep samples, strongest first"""
+    """indices of local maxima of a 1D profile, separated by >= min_sep samples, strongest first
+
+    Args:
+        p (np.ndarray, shape (n,), float): profile (NaN allowed, never a peak).
+        min_sep (int): minimum separation between kept peaks in samples.
+
+    Returns:
+        list[int]: peak indices, strongest first.
+    """
     idx = [i for i in range(1, len(p) - 1) if p[i] >= p[i - 1] and p[i] >= p[i + 1] and np.isfinite(p[i])]
     idx.sort(key=lambda i: -p[i])
     keep = []
@@ -734,7 +1044,30 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
     For every pair: centre-line spacing across the pair (A), overlap length along the pair, height of the seam
     relative to the ribbons, and the strongest periodicity of the height along the seam.
     Two kinds: 'separate' = two ribbons with a gap above the height threshold, 'merged' = one blob whose
-    cross-section shows two ridges (closely joined pair). Coordinates: world A (as on GXSM)."""
+    cross-section shows two ridges (closely joined pair). Coordinates: world A (as on GXSM).
+
+    Also reports isolated single ribbons and tall hazards (>= HAZARD_HEIGHT_A).
+
+    Args:
+        key (str): scan key (folder path + stem + 3-digit number), as from spm_session_review.group_scan_files().
+        chans (dict[str, str]): channel name (e.g. 'M-Xp-ZSmTopo', 'Xp-dFrequency') -> NetCDF file path.
+            Both may be None when scan is given.
+        scan (dict | None, optional): live scan dict (as for feature_map()); None loads key/chans. Defaults to None.
+        window (tuple | None, optional): (r0, r1, c0, c1) pixel window; None uses fresh_window(). Defaults to None.
+        height_thr_A (float, optional): ribbon mask threshold above the line median in A. Defaults to 0.8.
+        max_pair_gap_A (float, optional): maximum gap between two separate ribbons in A. Defaults to 45.0.
+        max_angle_deg (float, optional): maximum angle between paired ribbons in deg. Defaults to 12.0.
+
+    Returns:
+        dict: "name" (str), "n_ribbons" (int), "ribbon_widths_A" (list[float]), "calibration"
+        ({"single_width_A", "single_period_A" (A | None), "single_period_n" (int)}), "pairs" (list, sorted by
+        spacing), "singles" (list of {"xy", "length_A", "width_A"}), "hazards" (list of {"xy", "h_A",
+        "size_A"}), "pixel_A" (float), "frame" ({"range_A", "offset_A", "alpha_deg"}). Each pair: "kind"
+        ("separate" or "merged"), "ribbons" (list[int] label ids), "angle_deg", "spacing_A", "overlap_A",
+        "seam_depth_A" (A | None), "seam" (seam_period() dict | None, plus "period_vs_single"), "registry"
+        (axial_offset() dict | None), "xy" (world A), "width_A" (list), "at_edge" (bool). On too few valid
+        pixels: {"name", "error", "pairs": []}.
+    """
     import spm_session_review as _R
     s = scan if scan is not None else _R.load_scan(key, chans)
     r0, r1, c0, c1 = window if window is not None else fresh_window(s)
@@ -755,6 +1088,15 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
                                       "OffsetY": float(s.get("offsety") or 0), "Rotation": float(s.get("alpha") or 0)})
 
     def world(xA, yA):          # window-local A (x right, y down in rows) -> world A
+        """Convert window-local coordinates to world coordinates.
+
+        Args:
+            xA (float): x in A from the window's left edge (columns).
+            yA (float): y in A from the window's top edge (rows, downward).
+
+        Returns:
+            list[float]: [x, y] world A, rounded to 0.1.
+        """
         loc = geo.pixel_to_local(c0 + xA / dx, r0 + yA / dy)
         w = geo.local_to_world(loc.x_A, loc.y_A)
         return [round(float(w.x_A), 1), round(float(w.y_A), 1)]
@@ -789,6 +1131,21 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
                     "edge": edge})
 
     def cross_profile(c, a, nrm, ulim, vlim, step=0.5):
+        """Median height profile across a ribbon axis.
+
+        Args:
+            c (np.ndarray, shape (2,)): profile centre in window A.
+            a (np.ndarray, shape (2,)): unit axis along the ribbon.
+            nrm (np.ndarray, shape (2,)): unit normal across the ribbon.
+            ulim (tuple[float, float]): along-axis range in A.
+            vlim (float): half width across in A.
+            step (float, optional): bin width across in A. Defaults to 0.5.
+
+        Returns:
+            tuple: (v, prof) -- v (np.ndarray, shape (m,), float): bin centres across in A; prof (np.ndarray,
+            shape (m,), float): median smoothed height per bin in A (NaN for sparse bins). (None, None) if fewer
+            than 50 pixels are selected.
+        """
         u = (X - c[0]) * a[0] + (Y - c[1]) * a[1]
         v = (X - c[0]) * nrm[0] + (Y - c[1]) * nrm[1]
         sel = (u >= ulim[0]) & (u <= ulim[1]) & (np.abs(v) <= vlim) & ~nan
@@ -800,7 +1157,20 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
         return bins[:-1] + step / 2, prof
 
     def seam_period(c, a, nrm, ulim, voff, step=0.5):
-        """height along the seam line (offset voff across) -> strongest period (A) and its relative amplitude"""
+        """height along the seam line (offset voff across) -> strongest period (A) and its relative amplitude
+
+        Args:
+            c (np.ndarray, shape (2,)): reference centre in window A.
+            a (np.ndarray, shape (2,)): unit axis along the ribbon(s).
+            nrm (np.ndarray, shape (2,)): unit normal.
+            ulim (tuple[float, float]): along-axis range in A.
+            voff (float): offset of the seam line across the axis in A.
+            step (float, optional): sampling step along the line in A. Defaults to 0.5.
+
+        Returns:
+            dict | None: "period_A" (float, A, 6..40 A search), "rel_amp" (float, peak over median spectrum),
+            "seam_rms_A" (float, A); None if the line is too short or outside the window.
+        """
         us = np.arange(ulim[0], ulim[1], step)
         if len(us) < 40:
             return None
@@ -833,7 +1203,23 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
         """registry of the two ribbons of a pair along their axis: height along each ribbon's centre line (offsets
         v1, v2 across from c) -> the common unit period (strongest in the summed spectrum, 6..40 A) -> phase of that
         period on each line -> axial shift between the ribbons (A, and as a fraction of the period, in -0.5..0.5).
-        ~0 = the units sit exactly opposite (mirror registry); a clear fraction = shifted. Needs a fine pixel."""
+        ~0 = the units sit exactly opposite (mirror registry); a clear fraction = shifted. Needs a fine pixel.
+
+        Args:
+            c (np.ndarray, shape (2,)): reference centre in window A.
+            a (np.ndarray, shape (2,)): unit axis along the pair.
+            nrm (np.ndarray, shape (2,)): unit normal.
+            ulim (tuple[float, float]): along-axis overlap range in A.
+            v1 (float): offset of ribbon 1's centre line across the axis in A.
+            v2 (float): offset of ribbon 2's centre line across the axis in A.
+            step (float, optional): sampling step along the lines in A. Defaults to 0.25.
+
+        Returns:
+            dict | None: "period_A" (float, A), "offset_A" (float, A), "offset_frac" (float, -0.5..0.5),
+            "offset_se" (float | None, standard error of offset_frac), "n_sections" (int), "rel_amp" (list of 2
+            floats), "clear" (bool, both rel_amp >= 3); {"note": str} if the pixel is too coarse (> 2.6 A);
+            None if the overlap is too short or leaves the window.
+        """
         if dx > 2.6:                             # unit period ~17 A needs >= ~6.5 px per period
             return {"note": f"pixel {dx:.2f} A too coarse for the registry (<= 2.6 A)"}
         us = np.arange(ulim[0], ulim[1], step)

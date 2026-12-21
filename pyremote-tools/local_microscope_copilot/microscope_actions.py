@@ -37,6 +37,19 @@ class ActionStep:
 
     @classmethod
     def from_dict(cls, command):
+        """Build an ActionStep from a plain command dictionary.
+
+        Args:
+            command (dict): step description. Required key "kind" (str); optional "name" (str), "args" (sequence),
+                "kwargs" (dict), "wait_after_s" (float, s), "collect_as" (str) and "postprocess"
+                (callable(result, runner) | None).
+
+        Returns:
+            ActionStep: new step with missing fields set to their defaults.
+
+        Raises:
+            KeyError: if "kind" is missing.
+        """
         return cls(
             kind=command["kind"],
             name=command.get("name", ""),
@@ -166,6 +179,20 @@ class MicroscopeActionRunner:
         default_channel=0,
         abort_refname="script-control",
     ):
+        """Create an action runner bound (lazily) to a GXSM4 PySHM connection.
+
+        Args:
+            gxsm (gxsm4process.gxsm_process | None, optional): existing GXSM4 remote handle; created on first
+                connect() when None and not dry-run. Defaults to None.
+            verbose (int, optional): verbosity passed to gxsm4process. Defaults to 0.
+            dry_run (bool, optional): if True no instrument call is made; actions are only recorded. Defaults to True.
+            default_channel (int, optional): scan channel used when a method gets channel=None. Defaults to 0.
+            abort_refname (str, optional): GXSM remote id polled by abort_requested(); a value <= 0 means abort.
+                Defaults to "script-control".
+
+        Returns:
+            None.
+        """
         self.gxsm = gxsm
         self.verbose = verbose
         self.dry_run = dry_run
@@ -178,7 +205,16 @@ class MicroscopeActionRunner:
 
     @classmethod
     def scan_channel_info(cls, channel=None):
-        """Return known scan-channel conventions."""
+        """Return known scan-channel conventions.
+
+        Args:
+            channel (int | None, optional): scan channel index. None returns the whole table. Defaults to None.
+
+        Returns:
+            dict: for channel=None a copy of SCAN_CHANNELS ({int: info dict}); otherwise the info dict of that channel
+                with keys "name" (str), "signal" (str), "unit" (str), "use" (str) and, for channel 0, range/safety
+                keys. Unknown channels return a placeholder with signal/unit "unknown".
+        """
         if channel is None:
             return dict(cls.SCAN_CHANNELS)
         return cls.SCAN_CHANNELS.get(
@@ -193,12 +229,21 @@ class MicroscopeActionRunner:
 
     @classmethod
     def topography_z_safety(cls, image):
-        """
-        Summarize absolute Z/topography values against operator range guidance.
+        """Summarize absolute Z/topography values against operator range guidance.
 
         Channel 0 Z is absolute Angstrom.  Its offset is not meaningful for
         feature finding, but the raw range matters because the Z actuator has
         physical limits and long-running automation should stay negative.
+
+        Args:
+            image (array-like, shape (ny, nx), float): absolute Z topography in A (channel 0).
+
+        Returns:
+            dict: {"stats": {"len", "min", "max", "mean", "std"}, "status": str} with status "empty" if no data;
+                otherwise also "unit" (str), "ideal_range_A" ([float, float]), "approx_physical_range_A"
+                ([float, float]), "within_ideal_negative_range" (bool), "within_approx_physical_range" (bool) and
+                "interpretation" (str). status is one of "ideal_negative_working_range",
+                "within_approx_physical_range", "outside_approx_physical_range".
         """
         arr = np.asarray(image, dtype=float)
         stats = cls._array_stats_static(arr)
@@ -235,13 +280,19 @@ class MicroscopeActionRunner:
         }
 
     def connect(self):
+        """Return the GXSM4 remote handle, opening a gxsm4process connection on first use.
+
+        No connection is opened in dry-run mode.
+
+        Returns:
+            gxsm4process.gxsm_process | None: the live handle, or None in dry-run mode without a preset handle.
+        """
         if self.gxsm is None and not self.dry_run:
             self.gxsm = gxsm4.gxsm_process(verbose=self.verbose)
         return self.gxsm
 
     def run_plan(self, steps, stop_on_error=True):
-        """
-        Execute ActionStep objects or dictionaries in order.
+        """Execute ActionStep objects or dictionaries in order.
 
         Supported step kinds:
         - action: gxsm.action(action_name)
@@ -255,6 +306,17 @@ class MicroscopeActionRunner:
         - vpdata: fetch sliced VP data from a probe event
         - vp_probe: execute a VP action, wait, fetch VP data
         - postprocess: call a Python processor on collected data
+
+        Args:
+            steps (Iterable[ActionStep | dict]): steps to execute; dicts are converted with ActionStep.from_dict().
+            stop_on_error (bool, optional): re-raise the first exception after recording it. If False the error
+                record is appended and execution continues. Defaults to True.
+
+        Returns:
+            list: one result per step (usually ActionRecord, or whatever the step / its postprocess returned).
+
+        Raises:
+            Exception: any exception raised by a step when stop_on_error is True.
         """
         results = []
         for item in steps:
@@ -277,6 +339,20 @@ class MicroscopeActionRunner:
         return results
 
     def run_step(self, step):
+        """Execute one ActionStep by dispatching on its kind.
+
+        See run_plan() for the supported kinds. If step.postprocess is set, it is called as
+        postprocess(result, runner) and its return value replaces the result (stored under step.collect_as).
+
+        Args:
+            step (ActionStep): the step to execute.
+
+        Returns:
+            ActionRecord | object: the record of the executed call, or the postprocess result.
+
+        Raises:
+            ValueError: for an unsupported step.kind.
+        """
         started = time.time()
         name = step.name or step.kind
 
@@ -334,6 +410,15 @@ class MicroscopeActionRunner:
         return result
 
     def action(self, action_name, wait_after_s=0.0):
+        """Trigger a GXSM action (button) by its remote action id.
+
+        Args:
+            action_name (str): GXSM action id, e.g. "DSP_VP_VP_EXECUTE".
+            wait_after_s (float, optional): sleep after the call, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: trace record of the gxsm.action() call.
+        """
         return self.call_gxsm(
             "action",
             action_name,
@@ -342,6 +427,16 @@ class MicroscopeActionRunner:
         )
 
     def set_parameter(self, refname, value, wait_after_s=0.0):
+        """Write a GXSM remote parameter via gxsm.set().
+
+        Args:
+            refname (str): GXSM PCS remote id, e.g. "dsp-fbs-bias".
+            value (float | str): value in the entry's GXSM unit (e.g. V, nA, A).
+            wait_after_s (float, optional): sleep after the call, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: trace record of the gxsm.set() call.
+        """
         return self.call_gxsm(
             "set",
             refname,
@@ -351,6 +446,15 @@ class MicroscopeActionRunner:
         )
 
     def get_parameter(self, refname, collect_as=None):
+        """Read a GXSM remote parameter via gxsm.get().
+
+        Args:
+            refname (str): GXSM PCS remote id.
+            collect_as (str | None, optional): if given, store the raw value in self.data[collect_as]. Defaults to None.
+
+        Returns:
+            ActionRecord: trace record; the value itself is in result_summary (and self.data if collected).
+        """
         return self.call_gxsm(
             "get",
             refname,
@@ -359,7 +463,13 @@ class MicroscopeActionRunner:
         )
 
     def dFreq(self):
-        """Read dFrequency in Hz from GXSM rtquery('f')."""
+        """Read dFrequency in Hz from GXSM rtquery('f').
+
+        Also stores the value in self.data["last_dFrequency_Hz"] and records the call.
+
+        Returns:
+            float | None: frequency shift in Hz, or None in dry-run mode.
+        """
         started = time.time()
         if self.dry_run:
             value = None
@@ -378,7 +488,14 @@ class MicroscopeActionRunner:
         return value
 
     def read_xyz_monitor(self):
-        """Read fast XYZ monitor values via gxsm4process.rt_query_xyz()."""
+        """Read fast XYZ monitor values via gxsm4process.rt_query_xyz().
+
+        Also stores the result in self.data["last_xyz_monitor"].
+
+        Returns:
+            dict: {"monitor": [x, y, z], "monitor_min": [x, y, z], "monitor_max": [x, y, z]} as float lists
+                (values as returned by GXSM, None entries in dry-run mode).
+        """
         started = time.time()
         if self.dry_run:
             monitor = {
@@ -406,7 +523,13 @@ class MicroscopeActionRunner:
         return result
 
     def read_rpspmc_monitor(self):
-        """Read fast RPSPMC controller monitor values via rt_query_rpspmc()."""
+        """Read fast RPSPMC controller monitor values via rt_query_rpspmc().
+
+        Also stores the result in self.data["last_rpspmc_monitor"].
+
+        Returns:
+            dict: JSON-safe copy of rt_query_rpspmc() (keys as defined by gxsm4process), or {"dry_run": True}.
+        """
         started = time.time()
         if self.dry_run:
             result = {"dry_run": True}
@@ -424,8 +547,7 @@ class MicroscopeActionRunner:
         return result
 
     def interpret_dFreq(self, dFreq_Hz):
-        """
-        Interpret dFrequency as global tip shape/radius context.
+        """Interpret dFrequency as global tip shape/radius context.
 
         Operator rule of thumb for normal attractive-mode imaging:
         - 0 Hz: tip is not near the surface or dFreq controller is disabled
@@ -433,6 +555,14 @@ class MicroscopeActionRunner:
         - 0..-4 Hz: OK
         - < -10 Hz: may work, but often indicates double/multiple tip character
         - positive dFreq: special strongly repulsive scan modes, interpreted later
+
+        Args:
+            dFreq_Hz (float | None): measured frequency shift, Hz.
+
+        Returns:
+            dict: {"dFrequency_Hz": float | None, "category": str, "message": str}. category is one of "unknown",
+                "not_near_surface_or_controller_disabled", "repulsive_or_special_mode", "excellent", "ok",
+                "elevated", "likely_double_or_multiple".
         """
         if dFreq_Hz is None:
             return {
@@ -478,6 +608,16 @@ class MicroscopeActionRunner:
         }
 
     def move_to(self, x, y, wait_after_s=0.0):
+        """Move the tip within the scan area via gxsm.moveto_scan_xy().
+
+        Args:
+            x (float): target scan X in GXSM scan coordinates (A).
+            y (float): target scan Y in GXSM scan coordinates (A).
+            wait_after_s (float, optional): sleep after the call, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: trace record of the move call.
+        """
         return self.call_gxsm(
             "moveto_scan_xy",
             x,
@@ -495,6 +635,19 @@ class MicroscopeActionRunner:
         collect_as=None,
         **kwargs
     ):
+        """Call an arbitrary gxsm4process method by name and record it.
+
+        Args:
+            method_name (str): name of the gxsm_process method, e.g. "set", "action", "moveto_scan_xy".
+            *args: positional arguments passed to the method.
+            name (str | None, optional): name used in the trace record; defaults to method_name. Defaults to None.
+            wait_after_s (float, optional): sleep after the call, s. Defaults to 0.0.
+            collect_as (str | None, optional): store the raw return value in self.data[collect_as]. Defaults to None.
+            **kwargs: keyword arguments passed to the method.
+
+        Returns:
+            ActionRecord: trace record (status "ok" or "dry-run"); result_summary holds a summary of the return value.
+        """
         started = time.time()
         command_name = name or method_name
 
@@ -521,6 +674,14 @@ class MicroscopeActionRunner:
         )
 
     def sleep(self, seconds):
+        """Sleep (skipped in dry-run mode) and record it.
+
+        Args:
+            seconds (float): wait time, s.
+
+        Returns:
+            ActionRecord: trace record of the sleep.
+        """
         started = time.time()
         if not self.dry_run:
             time.sleep(seconds)
@@ -534,6 +695,11 @@ class MicroscopeActionRunner:
         )
 
     def abort_requested(self):
+        """Check whether the operator requested an abort via the script-control entry.
+
+        Returns:
+            bool: True if gxsm.get(abort_refname) <= 0; False in dry-run mode or if the read fails.
+        """
         if self.dry_run:
             return False
         try:
@@ -550,6 +716,20 @@ class MicroscopeActionRunner:
         timeout_s=60.0,
         allow_abort=True,
     ):
+        """Poll the DSP status word rtquery('s')[0] until the busy bits are clear.
+
+        Args:
+            message (str, optional): record name. Defaults to "ready_check".
+            busy_mask (int | None, optional): status bit mask treated as busy; None uses DSP_BUSY_MASK.
+                Defaults to None.
+            delay_s (float, optional): poll interval, s. Defaults to 1.0.
+            timeout_s (float, optional): give up after this time, s. Defaults to 60.0.
+            allow_abort (bool, optional): stop early when abort_requested() is True. Defaults to True.
+
+        Returns:
+            ActionRecord: status "ok" (ready), "timeout", "aborted" or "dry-run"; details hold busy_mask and
+                last_status (int).
+        """
         started = time.time()
         busy_mask = self.DSP_BUSY_MASK if busy_mask is None else busy_mask
 
@@ -606,7 +786,13 @@ class MicroscopeActionRunner:
             time.sleep(delay_s)
 
     def rtquery_scan_gvp_status(self):
-        """Read rtquery('s') and expose the Scan/GVP status word explicitly."""
+        """Read rtquery('s') and expose the Scan/GVP status word explicitly.
+
+        Returns:
+            dict: {"raw": list, "Sall": int | None, "Sspm": int | None, "Sgvp": int | None, "state": str,
+                "busy": bool, "ready": bool}. state is "stopped_or_finished_scan" (Sgvp 0), "completed_gvp" (5),
+                "busy" (1) or "unknown". In dry-run mode a ready placeholder with "dry_run": True is returned.
+        """
         if self.dry_run:
             return {
                 "dry_run": True,
@@ -652,12 +838,21 @@ class MicroscopeActionRunner:
         timeout_s=60.0,
         allow_abort=True,
     ):
-        """
-        Wait until GXSM reports no scan/GVP activity.
+        """Wait until GXSM reports no scan/GVP activity.
 
         Operator convention: `(Sall, Sspm, Sgvp) = gxsm.rtquery('s')`.
         `Sgvp == 0` means stopped or finished scan, `Sgvp == 5` means
         completed GVP; both are ready. `Sgvp == 1` is busy.
+
+        Args:
+            message (str, optional): record name. Defaults to "scan_gvp_ready_check".
+            delay_s (float, optional): poll interval, s. Defaults to 1.0.
+            timeout_s (float, optional): give up after this time, s. Defaults to 60.0.
+            allow_abort (bool, optional): stop early when abort_requested() is True. Defaults to True.
+
+        Returns:
+            ActionRecord: status "ok", "timeout", "aborted" or "dry-run"; details["last_status"] holds the last
+                rtquery_scan_gvp_status() dict.
         """
         started = time.time()
 
@@ -722,14 +917,20 @@ class MicroscopeActionRunner:
         reason="settle before PySHM get_slice",
         wait_s=1.0,
     ):
-        """
-        Give GXSM/PySHM ample settling time before reading image data through
+        """Give GXSM/PySHM ample settling time before reading image data through
         `gxsm.get_slice`.
 
         The GXSM C++ pyremote `remote_getslice()` path reads scan `mem2d`
         directly in the PySHM server thread and constructs a NumPy array there,
         so planner workflows should not hammer repeated PySHM actions
         back-to-back while scanning.
+
+        Args:
+            reason (str, optional): free-text reason stored in the record. Defaults to "settle before PySHM get_slice".
+            wait_s (float, optional): sleep time, s. Defaults to 1.0.
+
+        Returns:
+            ActionRecord: trace record; result holds {"reason": str, "wait_s": float, "note": str}.
         """
         started = time.time()
         if self.dry_run:
@@ -761,6 +962,18 @@ class MicroscopeActionRunner:
         )
 
     def fetch_probe_event(self, channel=None, nth=-1, collect_as=None):
+        """Fetch a raw probe (VP/GVP) event attached to a scan channel.
+
+        The raw result is stored in self.data["last_probe_event"].
+
+        Args:
+            channel (int | None, optional): scan channel; None uses default_channel. Defaults to None.
+            nth (int, optional): event index, -1 = most recent. Defaults to -1.
+            collect_as (str | None, optional): also store the raw result under this key. Defaults to None.
+
+        Returns:
+            ActionRecord: trace record of gxsm.get_probe_event().
+        """
         started = time.time()
         channel = self.default_channel if channel is None else channel
 
@@ -791,6 +1004,20 @@ class MicroscopeActionRunner:
         end_idx=1600,
         collect_as=None,
     ):
+        """Fetch a probe event and slice its signals into a labelled VP data dict.
+
+        The data dict (see _vpdata_from_probe_result()) is stored in self.data["last_vpdata"].
+
+        Args:
+            channel (int | None, optional): scan channel; None uses default_channel. Defaults to None.
+            nth (int, optional): event index, -1 = most recent. Defaults to -1.
+            start_idx (int, optional): first sample index of the slice. Defaults to 600.
+            end_idx (int, optional): end sample index (exclusive). Defaults to 1600.
+            collect_as (str | None, optional): also store the data dict under this key. Defaults to None.
+
+        Returns:
+            ActionRecord: trace record of the fetch.
+        """
         started = time.time()
         channel = self.default_channel if channel is None else channel
 
@@ -832,6 +1059,25 @@ class MicroscopeActionRunner:
         analysis_plot=False,
         collect_as=None,
     ):
+        """Run a VP probe action, wait for completion, fetch its data and optionally analyze it.
+
+        Args:
+            action_name (str, optional): GXSM action that executes the VP program. Defaults to "DSP_VP_VP_EXECUTE".
+            channel (int | None, optional): scan channel holding the probe event; None uses default_channel.
+                Defaults to None.
+            nth (int, optional): probe event index, -1 = most recent. Defaults to -1.
+            start_idx (int, optional): first sample index of the slice. Defaults to 600.
+            end_idx (int, optional): end sample index (exclusive). Defaults to 1600.
+            precheck (bool, optional): require scan/GVP ready before executing. Defaults to True.
+            wait_after_execute_s (float, optional): fixed wait after triggering, s. Defaults to 4.0.
+            ready_timeout_s (float, optional): timeout for each ready check, s. Defaults to 120.0.
+            analyze (bool, optional): run analyze_zstopo() on the fetched data. Defaults to False.
+            analysis_plot (bool, optional): let the analysis plot. Defaults to False.
+            collect_as (str | None, optional): store the VP data dict under this key. Defaults to None.
+
+        Returns:
+            ActionRecord: the fetch_vpdata() record, or the failing ready-check record if not ready.
+        """
         channel = self.default_channel if channel is None else channel
 
         if precheck:
@@ -874,6 +1120,16 @@ class MicroscopeActionRunner:
         return record
 
     def analyze_zstopo(self, data=None, plot=False):
+        """Analyze VP Z-topography data with analyze-vpdata:analyze_zpdata.
+
+        Args:
+            data (dict | None, optional): VP data dict from fetch_vpdata(); None uses self.data["last_vpdata"].
+                Defaults to None.
+            plot (bool, optional): let the analysis plot. Defaults to False.
+
+        Returns:
+            ActionRecord: post_process() record; the analysis result is in self.data["last_analysis"].
+        """
         data = self.data.get("last_vpdata") if data is None else data
         return self.post_process(
             processor="analyze-vpdata:analyze_zpdata",
@@ -883,6 +1139,20 @@ class MicroscopeActionRunner:
         )
 
     def post_process(self, processor, data=None, collect_as=None, **kwargs):
+        """Run a processor function on collected data and record it.
+
+        Args:
+            processor (callable | str): function or "module:function" string, called as processor(data, **kwargs).
+            data (object, optional): data passed to the processor. Defaults to None.
+            collect_as (str | None, optional): store the processor result under this key. Defaults to None.
+            **kwargs: extra keyword arguments for the processor.
+
+        Returns:
+            ActionRecord: trace record; result_summary summarizes the processor return value.
+
+        Raises:
+            ValueError: if processor is a string without ":".
+        """
         started = time.time()
         func = self._resolve_processor(processor)
         result = func(data, **kwargs)
@@ -906,6 +1176,24 @@ class MicroscopeActionRunner:
         first_ms=100.0,
         last_ms=100.0,
     ):
+        """Compare statistics of one VP signal at the start and end of a probe.
+
+        Args:
+            data (dict | None, optional): VP data dict with "vpdata" and optional "vpunits"; None uses
+                self.data["last_vpdata"]. Defaults to None.
+            signal (str, optional): signal label to compare. Defaults to "ZS-Topo".
+            time_signal (str, optional): time signal label (ms). If missing, first_ms/last_ms are used as sample
+                counts. Defaults to "Time-Mon".
+            first_ms (float, optional): length of the first window, ms (or samples). Defaults to 100.0.
+            last_ms (float, optional): length of the last window, ms (or samples). Defaults to 100.0.
+
+        Returns:
+            dict: {"signal": str, "unit": str, "first": stats dict, "last": stats dict, "difference": {"mean",
+                "max", "min"} (float, signal unit, last - first)}. Dry-run without data returns {"dry_run": True, ...}.
+
+        Raises:
+            ValueError: if no VP data is available on a live runner.
+        """
         data = self.data.get("last_vpdata") if data is None else data
         if data is None:
             if self.dry_run:
@@ -965,8 +1253,7 @@ class MicroscopeActionRunner:
         stop_before_move=True,
         output_prefix="tip_assessment",
     ):
-        """
-        Start or watch a scan, fetch enough image lines, assess tip quality, and
+        """Start or watch a scan, fetch enough image lines, assess tip quality, and
         find a clean patch if the tip looks poor.
 
         This is the learned operator workflow:
@@ -979,6 +1266,29 @@ class MicroscopeActionRunner:
 
         The default only diagnoses and proposes a patch. Set move_if_poor=True
         to actually write ScanX/ScanY on a live runner.
+
+        Args:
+            channel (int, optional): scan channel to fetch (0 = topography). Defaults to 0.
+            min_lines (int, optional): fresh scan lines required before fetching. Defaults to 100.
+            start_scan (bool, optional): start a scan first. Defaults to True.
+            setup_scan (bool, optional): set range/points via setup_scan_geometry() first. Defaults to True.
+            range_A (float, optional): scan range, A. Defaults to 700.0.
+            points (int, optional): points per line and number of lines. Defaults to 400.
+            initial_delay_s (float, optional): wait after starting the scan, s. Defaults to 5.0.
+            poll_s (float, optional): line-progress poll interval, s. Defaults to 10.0.
+            timeout_s (float, optional): max wait for min_lines, s. Defaults to 900.0.
+            chunk_lines (int, optional): lines per get_slice chunk. Defaults to 120.
+            move_if_poor (bool, optional): move to the clean patch if the tip looks poor. Defaults to False.
+            stop_before_move (bool, optional): stop the scan before moving. Defaults to True.
+            output_prefix (str, optional): prefix for plots/JSON written to disk; falsy disables. Defaults to
+                "tip_assessment".
+
+        Returns:
+            ActionRecord: trace record. The full result dict (also in self.data["last_tip_workflow"]) has keys
+                "settings_before", "startscan_return", "progress", "settle_before_fetch", "fetch_meta",
+                "auxiliary_channels", "quality" (assess_tip_quality() dict plus "dFrequency", "major_bumps",
+                "scan_channels"), "poor_tip" (bool), "scan_site_history", "bump_history", "clean_patch" (dict | None)
+                and "move_record" (dict | None).
         """
         started = time.time()
 
@@ -1110,7 +1420,15 @@ class MicroscopeActionRunner:
         )
 
     def setup_scan_geometry(self, range_A=700.0, points=400):
-        """Set scan size/resolution for diagnostic/tip-status scans."""
+        """Set scan size/resolution for diagnostic/tip-status scans.
+
+        Args:
+            range_A (float, optional): RangeX and RangeY, A. Defaults to 700.0.
+            points (int, optional): PointsX and PointsY. Defaults to 400.
+
+        Returns:
+            ActionRecord: trace record; result holds the read-back {"RangeX", "RangeY", "PointsX", "PointsY"}.
+        """
         started = time.time()
         if self.dry_run:
             result = {
@@ -1149,12 +1467,26 @@ class MicroscopeActionRunner:
         max_multiplier=1.5,
         wait_after_s=0.0,
     ):
-        """
-        Adjust scan speed while scanning.
+        """Adjust scan speed while scanning.
 
         Operator guidance: typical live scan speed is about 0.5..1.5 times the
         scan size in Angstrom per second.  For example, an 800 A scan commonly
         uses about 400..1200 A/s.
+
+        Args:
+            speed_A_per_s (float | None, optional): explicit scan speed, A/s. None derives it as range_A * multiplier.
+                Defaults to None.
+            multiplier (float, optional): speed as multiple of the scan range (1/s). Defaults to 1.0.
+            range_A (float | None, optional): scan range, A; None reads RangeX (700 A in dry-run). Defaults to None.
+            min_multiplier (float, optional): lowest allowed speed/range ratio. Defaults to 0.5.
+            max_multiplier (float, optional): highest allowed speed/range ratio. Defaults to 1.5.
+            wait_after_s (float, optional): sleep after writing, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: record of writing "dsp-fbs-scan-speed-scan".
+
+        Raises:
+            ValueError: if the multiplier or speed/range ratio is outside [min_multiplier, max_multiplier].
         """
         started = time.time()
         if speed_A_per_s is None:
@@ -1204,11 +1536,21 @@ class MicroscopeActionRunner:
         max_abs_auto_V=1.0,
         wait_after_s=0.0,
     ):
-        """
-        Adjust bias while scanning, within the agreed low-risk auto limit.
+        """Adjust bias while scanning, within the agreed low-risk auto limit.
 
         Bias is in Volts.  Absolute targets above max_abs_auto_V require
         operator handling outside this helper.
+
+        Args:
+            bias_V (float): bias target, V.
+            max_abs_auto_V (float, optional): largest allowed |bias|, V. Defaults to 1.0.
+            wait_after_s (float, optional): sleep after writing, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: record of writing "dsp-fbs-bias".
+
+        Raises:
+            ValueError: if |bias_V| > max_abs_auto_V.
         """
         bias_V = float(bias_V)
         if abs(bias_V) > max_abs_auto_V:
@@ -1231,11 +1573,22 @@ class MicroscopeActionRunner:
         max_auto_nA=0.05,
         wait_after_s=0.0,
     ):
-        """
-        Adjust current setpoint while scanning.
+        """Adjust current setpoint while scanning.
 
         GXSM expects nA. If unit='pA', the value is converted to nA before
         writing.  Values above max_auto_nA are blocked for tip safety.
+
+        Args:
+            current (float): current setpoint in the given unit.
+            unit (str, optional): "nA" or "pA" (case-insensitive). Defaults to "nA".
+            max_auto_nA (float, optional): largest allowed setpoint, nA. Defaults to 0.05.
+            wait_after_s (float, optional): sleep after writing, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: record of writing "dsp-fbs-mx0-current-set" (in nA).
+
+        Raises:
+            ValueError: for an unknown unit or a setpoint above max_auto_nA.
         """
         unit = str(unit).lower()
         if unit == "pa":
@@ -1264,8 +1617,7 @@ class MicroscopeActionRunner:
         max_abs_slope=0.1,
         wait_after_s=0.0,
     ):
-        """
-        Set slow X/Y scan-leveling slopes.
+        """Set slow X/Y scan-leveling slopes.
 
         Operator convention:
         - `dsp-adv-scan-slope-x` and `dsp-adv-scan-slope-y` are slopes in
@@ -1273,6 +1625,19 @@ class MicroscopeActionRunner:
         - Use Rotation=0 deg and the fast X scan direction to level world X.
         - Use Rotation=90 deg and the fast X scan direction to level world Y.
         - Typical absolute slope values are below about 0.1.
+
+        Args:
+            slope_x (float | None, optional): world X slope (dimensionless A/A). Defaults to None.
+            slope_y (float | None, optional): world Y slope (dimensionless A/A). Defaults to None.
+            max_abs_slope (float, optional): largest allowed |slope|. Defaults to 0.1.
+            wait_after_s (float, optional): sleep before reading back, s. Defaults to 0.0.
+
+        Returns:
+            ActionRecord: trace record; result is self.data["last_scan_slope_leveling"] with keys "requested",
+                "readback", "max_abs_slope" and "coordinate_note".
+
+        Raises:
+            ValueError: if no slope is given or a slope exceeds max_abs_slope.
         """
         started = time.time()
         requested = {}
@@ -1332,12 +1697,24 @@ class MicroscopeActionRunner:
         settings=None,
         channel=0,
     ):
-        """
-        Estimate world X/Y leveling slope from an image plane fit.
+        """Estimate world X/Y leveling slope from an image plane fit.
 
         This returns a suggestion only. The caller should apply X slope from a
         Rotation=0 scan and Y slope from a Rotation=90 scan, per operator
         convention.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography in A.
+            settings (dict | None, optional): scan settings (see _scan_settings()); None reads them live.
+                Defaults to None.
+            channel (int, optional): channel used to read settings. Defaults to 0.
+
+        Returns:
+            dict: {"rotation_deg": float, "local_slope_x_dz_per_A": float, "local_slope_y_dz_per_A": float,
+                "world_slope_x_dz_per_A": float, "world_slope_y_dz_per_A": float, "apply_note": str}.
+
+        Raises:
+            ValueError: if fewer than 3 finite pixels are available.
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -1380,12 +1757,28 @@ class MicroscopeActionRunner:
         y_current=None,
         output_prefix=None,
     ):
-        """
-        Measure residual slope along the current fast scan axis.
+        """Measure residual slope along the current fast scan axis.
 
         The profile is averaged over the most recent scan lines, then fitted as
         AngZ / Ang along local fast-axis X.  At Rotation=0 this is a world-X
         leveling measurement; at Rotation=90 this is a world-Y measurement.
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+            line_count (int, optional): number of most recent lines to average. Defaults to 64.
+            y_current (int | None, optional): current scan line; None reads gxsm.y_current(). Defaults to None.
+            output_prefix (str | None, optional): if set, writes <prefix>_strip.npy, _report.json and _profile.png.
+                Defaults to None.
+
+        Returns:
+            dict: report with "channel", "dimensions", "y_current", "y0", "line_count", "settings", "rotation_deg",
+                "leveling_axis" (str, "world_x" or "world_y"), "x_unit",
+                "fit_slope_local_fast_x_AngZ_per_Ang" (float), "residual_std_after_fit_A" (float, A),
+                "profile_range_A" (float, A), "current_scan_slope_x", "current_scan_slope_y", "note".
+                {"dry_run": True} in dry-run mode.
+
+        Raises:
+            ValueError: if fewer than 3 finite profile points exist.
         """
         if self.dry_run:
             return {"dry_run": True}
@@ -1446,13 +1839,23 @@ class MicroscopeActionRunner:
         return report
 
     def get_slice_array(self, gxsm, channel, v, t, yi, yn):
-        """
-        Fetch a GXSM slice and immediately normalize it into local NumPy memory.
+        """Fetch a GXSM slice and immediately normalize it into local NumPy memory.
 
         `gxsm.get_slice()` returns through the PySHM pickle path and may contain
         a NumPy array produced on the GXSM side.  Copying with the local/system
         NumPy instance avoids keeping references to a foreign unpickled array
         object and gives downstream analysis a plain C-contiguous float64 block.
+
+        Args:
+            gxsm (gxsm4process.gxsm_process): live GXSM handle.
+            channel (int): scan channel.
+            v (int): value/layer index.
+            t (int): time frame index.
+            yi (int): first line index.
+            yn (int): number of lines.
+
+        Returns:
+            np.ndarray, shape (yn, nx), float64: C-contiguous copy of the slice (channel units, A for topography).
         """
         raw = gxsm.get_slice(channel, v, t, yi, yn)
         arr = np.array(raw, dtype=np.float64, copy=True, order="C")
@@ -1471,8 +1874,7 @@ class MicroscopeActionRunner:
         max_abs_slope=0.1,
         output_prefix="scan_slope_autocorrect",
     ):
-        """
-        Correct scan leveling from recent live scan lines.
+        """Correct scan leveling from recent live scan lines.
 
         Parameters:
         - Rotation 0: correct `dsp-adv-scan-slope-x`.
@@ -1483,6 +1885,30 @@ class MicroscopeActionRunner:
           in a future higher-level loop.
 
         Returns pre-measurement, applied value, and post-verification.
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+            line_count (int, optional): recent lines averaged for the pre-measurement. Defaults to 64.
+            rotation (float | None, optional): expected scan rotation, deg; None uses the live Rotation.
+                Defaults to None.
+            correction_sign (float, optional): sign convention, +1 or -1. Defaults to -1.0.
+            gain (float, optional): fraction of the measured residual to correct. Defaults to 1.0.
+            verify_delay_s (float, optional): wait before the verification measurement, s. Defaults to 20.0.
+            verify_line_count (int, optional): recent lines averaged for verification. Defaults to 16.
+            max_abs_delta (float, optional): largest allowed slope change per call. Defaults to 0.005.
+            max_abs_slope (float, optional): largest allowed absolute slope. Defaults to 0.1.
+            output_prefix (str, optional): prefix of the _before/_after/_result files written. Defaults to
+                "scan_slope_autocorrect".
+
+        Returns:
+            dict: {"axis": "world_x" | "world_y", "rotation_deg": float, "parameter": str, "pre": dict, "post": dict,
+                "residual_before_AngZ_per_Ang": float, "residual_after_AngZ_per_Ang": float | None,
+                "correction_sign": float, "gain": float, "delta_applied": float, "previous_value": float,
+                "target_value": float, "set_record": dict, "improved": bool, "sign_note": str}.
+                {"dry_run": True, "would_correct_rotation": rotation} in dry-run mode.
+
+        Raises:
+            ValueError: on rotation mismatch, unsupported rotation, or a delta/slope beyond the limits.
         """
         if self.dry_run:
             return {"dry_run": True, "would_correct_rotation": rotation}
@@ -1573,7 +1999,18 @@ class MicroscopeActionRunner:
         output_path,
         title="Fast-axis profile",
     ):
-        """Plot averaged recent-line profile versus local fast-axis X."""
+        """Plot averaged recent-line profile versus local fast-axis X.
+
+        Args:
+            x_A (np.ndarray, shape (nx,), float): local fast-axis position, A (centered).
+            profile (np.ndarray, shape (nx,), float): mean Z over recent lines, A.
+            fit (np.ndarray, shape (nx,), float): linear fit of the profile, A.
+            output_path (str | Path): PNG file to write.
+            title (str, optional): plot title. Defaults to "Fast-axis profile".
+
+        Returns:
+            str: path of the written PNG.
+        """
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -1592,6 +2029,18 @@ class MicroscopeActionRunner:
         return str(output_path)
 
     def _leveling_axis_for_rotation(self, rotation_deg, tolerance_deg=5.0):
+        """Map a scan rotation to the world axis that a fast-X slope measurement levels.
+
+        Args:
+            rotation_deg (float): scan rotation, deg (taken modulo 180).
+            tolerance_deg (float, optional): allowed deviation from 0/90/180 deg. Defaults to 5.0.
+
+        Returns:
+            str: "world_x" for rotation near 0/180 deg, "world_y" near 90 deg.
+
+        Raises:
+            ValueError: if the rotation is not near 0 or 90 deg.
+        """
         rotation = float(rotation_deg) % 180.0
         if abs(rotation - 0.0) <= tolerance_deg or abs(rotation - 180.0) <= tolerance_deg:
             return "world_x"
@@ -1614,7 +2063,31 @@ class MicroscopeActionRunner:
         """Fetch scan channel data from line 0 through y_current in chunks.
 
         sls_window: optional dict {xs, xn, ys, yn} (pixels) of an active Sub Line Scan; then only rows ys..y_current
-        (at most ys+yn) and columns xs..xs+xn are returned -- the part actually being scanned."""
+        (at most ys+yn) and columns xs..xs+xn are returned -- the part actually being scanned.
+
+        Chunks are capped so one get_slice payload stays below GXSM_GETSLICE_MAX_PAYLOAD_MB (env, default 12 MB).
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+            y_current (int | None, optional): last scanned line; None reads gxsm.y_current(). Defaults to None.
+            chunk_lines (int, optional): requested lines per get_slice call. Defaults to 1024.
+            store_last (bool, optional): store image/meta in self.data["last_scan_image"/"last_scan_fetch_meta"].
+                Defaults to True.
+            pre_fetch_settle_s (float, optional): sleep before the first fetch, s. Defaults to 0.0.
+            chunk_delay_s (float, optional): sleep between chunks, s. Defaults to 0.0.
+            sls_window (dict | None, optional): Sub Line Scan window {"xs", "xn", "ys", "yn"} in pixels.
+                Defaults to None.
+
+        Returns:
+            tuple: (image, meta).
+                image (np.ndarray, shape (y_count, nx) or SLS-cropped, float64 | None): channel data (A for topography);
+                None in dry-run mode.
+                meta (dict): "sls_window", "y_start", "channel", "dimensions", "y_current", "fetched_y_count",
+                chunk bookkeeping keys, "shape" and "stats"; {"dry_run": True} in dry-run mode.
+
+        Raises:
+            RuntimeError: if get_slice returns a non-2D block.
+        """
         if self.dry_run:
             return None, {"dry_run": True}
 
@@ -1691,12 +2164,22 @@ class MicroscopeActionRunner:
         chunk_lines=60,
         store_arrays=False,
     ):
-        """
-        Fetch summary stats for non-topography scan channels when available.
+        """Fetch summary stats for non-topography scan channels when available.
 
         Channel 0 is the image/topography channel.  The companion channels carry
         physical context such as current, scan-recorded dFrequency, excitation,
         amplitude, phase, and optional per-pixel timing.
+
+        Args:
+            channels (Iterable[int], optional): auxiliary channel indices. Defaults to (1, 2).
+            y_current (int | None, optional): last scanned line; None reads it live. Defaults to None.
+            chunk_lines (int, optional): lines per get_slice call. Defaults to 60.
+            store_arrays (bool, optional): also store each image in self.data["last_scan_channel_<ch>"].
+                Defaults to False.
+
+        Returns:
+            dict: {channel (int): summary}. summary has "available" (bool), "channel_info" (dict) and either "meta" and
+                "stats" (dict) or "error" (str). Dry-run entries contain {"dry_run": True, "channel_info"}.
         """
         if self.dry_run:
             return {
@@ -1735,7 +2218,16 @@ class MicroscopeActionRunner:
         return summaries
 
     def sample_dfrequency_values(self, count=8, delay_s=0.25):
-        """Read several live dFreq snapshots and return robust summary stats."""
+        """Read several live dFreq snapshots and return robust summary stats.
+
+        Args:
+            count (int, optional): number of rtquery('f') reads. Defaults to 8.
+            delay_s (float, optional): delay between reads, s. Defaults to 0.25.
+
+        Returns:
+            dict: {"values_Hz": list[float] (nan for failed reads), "stats": {"count", "mean_Hz", "median_Hz",
+                "std_Hz", "min_Hz", "max_Hz"}, "interpretation": interpret_dFreq() dict of the mean, "note": str}.
+        """
         values = []
         for _ in range(int(count)):
             try:
@@ -1768,12 +2260,21 @@ class MicroscopeActionRunner:
         }
 
     def topo_feature_sharpness(self, image, pixel_size_A=1.0):
-        """
-        Estimate topography feature/edge sharpness for metal-tip assessment.
+        """Estimate topography feature/edge sharpness for metal-tip assessment.
 
         This is not a CO/O-functionalized-tip classifier. It is intended to
         track whether metal-tip topo features and step edges look crisp or
         blurred at the current scan scale.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            pixel_size_A (float, optional): pixel size, A. Defaults to 1.0.
+
+        Returns:
+            dict: {"available": bool, "message": str} plus, when available, "pixel_size_A", "robust_z_range_A" (A),
+                "gradient_A_per_px" ({"p50", "p90", "p95", "p99"}), "gradient_A_per_A" ({"p95"}),
+                "characteristic_edge_width_A_approx" (float | None, A), "edge_pixel_fraction_top5pct" (float) and
+                "category" ("sharp_for_metal_tip", "moderate_metal_tip_sharpness", "blurred_features", "unknown").
         """
         arr = np.asarray(image, dtype=float)
         valid = np.isfinite(arr)
@@ -1857,7 +2358,20 @@ class MicroscopeActionRunner:
         cmap="viridis",
         percentile_clip=(1, 99),
     ):
-        """Plot scan data with line 0 at the image top, matching GXSM view."""
+        """Plot scan data with line 0 at the image top, matching GXSM view.
+
+        Args:
+            image (array-like, shape (ny, nx), float): scan data.
+            output_path (str | Path): PNG file to write.
+            title (str, optional): plot title. Defaults to "STM image".
+            bumps (list[dict] | None, optional): markers with "px"/"py" pixel keys. Defaults to None.
+            clean_patch (dict | None, optional): patch with "px"/"py" pixel keys. Defaults to None.
+            cmap (str, optional): matplotlib colormap. Defaults to "viridis".
+            percentile_clip (tuple[float, float], optional): color range percentiles. Defaults to (1, 99).
+
+        Returns:
+            str: path of the written PNG.
+        """
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -1904,11 +2418,32 @@ class MicroscopeActionRunner:
         moderate_corr=0.14,
         min_multiple_tip_corr_dist_px=32,
     ):
-        """
-        Estimate tip quality from repeated-offset image signatures.
+        """Estimate tip quality from repeated-offset image signatures.
 
         Returns a dictionary with a verdict, autocorrelation peaks, roughness
         metrics, and directional gradient asymmetry.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            pixel_size_A (float | None, optional): pixel size, A; None assumes 1.0. Defaults to None.
+            output_prefix (str | None, optional): if set, writes <prefix>_scan_image.npy and _tip_quality.json.
+                Defaults to None.
+            strong_corr (float, optional): normalized autocorrelation peak level for a strong multiple-tip
+                signature. Defaults to 0.22.
+            moderate_corr (float, optional): level for a weak hint. Defaults to 0.14.
+            min_multiple_tip_corr_dist_px (int, optional): peaks closer than this (px) are ignored as texture.
+                Defaults to 32.
+
+        Returns:
+            dict: report (also in self.data["last_tip_quality"]) with "image", "plane_coefficients",
+                "flattened_stats" (A), "autocorrelation_secondary_peaks" (list of peak dicts with dx_px, dy_px,
+                dist_px, dist_A_approx, angle_deg, corr, used_for_tip_verdict, ignore_reason),
+                "ignored_autocorrelation_peaks", "analysis_limits", "directional_gradient_asymmetry" ({"x", "y"}),
+                "topo_feature_sharpness" (dict), "verdict" ("suspect_double_or_multiple_tip", "weak_double_tip_hint",
+                "no_strong_double_tip_signature") and "confidence" (str).
+
+        Raises:
+            ValueError: if fewer than 16 finite pixels are available.
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -2055,7 +2590,15 @@ class MicroscopeActionRunner:
         return report
 
     def tip_quality_is_poor(self, quality):
-        """Combine image-based and dFrequency tip-quality indicators."""
+        """Combine image-based and dFrequency tip-quality indicators.
+
+        Args:
+            quality (dict): assess_tip_quality() report, optionally with a "dFrequency" interpret_dFreq() dict.
+
+        Returns:
+            bool: True if the image verdict suggests a double/multiple tip or dFrequency is "elevated" or
+                "likely_double_or_multiple".
+        """
         if quality.get("verdict") in (
             "suspect_double_or_multiple_tip",
             "weak_double_tip_hint",
@@ -2075,7 +2618,23 @@ class MicroscopeActionRunner:
         avoid_top_lines=8,
         avoid_bumps=True,
     ):
-        """Find a low-gradient, low-contrast patch suitable for tip tuning."""
+        """Find a low-gradient, low-contrast patch suitable for tip tuning.
+
+        The image is plane- and line-leveled, then a window slides over it and the lowest combined score of
+        roughness, gradient, span, brightness and blob fraction wins.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            patch_x (int, optional): patch width, px. Defaults to 36.
+            patch_y (int | None, optional): patch height, px; None uses min(36, max(12, ny // 3)). Defaults to None.
+            step_px (int, optional): window step, px. Defaults to 4.
+            avoid_top_lines (int, optional): minimum patch center line. Defaults to 8.
+            avoid_bumps (bool, optional): skip windows overlapping recently remembered bumps. Defaults to True.
+
+        Returns:
+            dict | None: best patch {"score", "px", "py", "patch_px" [w, h], "local_std", "grad95", "span_2_98",
+                "bright_abs" (A or A/px), "blob_fraction"}, or None if the image is too small or no window qualifies.
+        """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
         if patch_y is None:
@@ -2157,14 +2716,33 @@ class MicroscopeActionRunner:
         line_offset_sigma_threshold=5.0,
         max_transient_line_group_px=4,
     ):
-        """
-        Detect large protrusions/bumps in the current image.
+        """Detect large protrusions/bumps in the current image.
 
         These locations are remembered so future clean-patch selection and tip
         tuning can avoid risky features that may damage or contaminate the tip.
         Whole scan-line offsets from temporary tip changes are masked before
         blob detection; they are transient image artifacts, not stable spatial
         hazard zones.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            max_bumps (int, optional): maximum number of bumps returned. Defaults to 12.
+            sigma_threshold (float, optional): robust-sigma threshold of |dZ| for candidate pixels. Defaults to 4.0.
+            min_sep_px (int, optional): minimum distance between reported bumps, px. Defaults to 16.
+            pixel_size_A (float, optional): pixel size, A. Defaults to 1.0.
+            molecule_height_A (float, optional): |dZ| below this (A) is classed "molecule_candidate". Defaults to 3.0.
+            large_blob_diameter_A (float, optional): diameter (A) from which a tall feature is a "large_blob_hazard".
+                Defaults to 40.0.
+            ignore_transient_line_offsets (bool, optional): mask short whole-line offset groups first. Defaults to True.
+            line_offset_sigma_threshold (float, optional): sigma threshold for line-offset detection. Defaults to 5.0.
+            max_transient_line_group_px (int, optional): longest line group (lines) treated as transient. Defaults to 4.
+
+        Returns:
+            list[dict]: bumps sorted by score, each with "px", "py" (int), "score_sigma", "height_A", "abs_height_A"
+                (float, A), "diameter_px_est", "diameter_A_est", "area_px", "bbox_px" [x0, y0, x1, y1],
+                "feature_class" ("molecule_candidate", "tall_local_feature", "large_blob_hazard"),
+                "avoid_for_clean_area" (bool), "count_for_offset_stop" (bool), "classification_note" (str).
+                Empty if there is too little data or no candidate.
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -2279,7 +2857,18 @@ class MicroscopeActionRunner:
         max_group_px=4,
         baseline_window=31,
     ):
-        """Detect short whole-line offset artifacts in a plane-leveled image."""
+        """Detect short whole-line offset artifacts in a plane-leveled image.
+
+        Args:
+            leveled_image (array-like, shape (ny, nx), float): plane-leveled topography, A.
+            sigma_threshold (float, optional): robust-sigma threshold of the line-median residual. Defaults to 5.0.
+            max_group_px (int, optional): longest contiguous line group reported, lines. Defaults to 4.
+            baseline_window (int, optional): running-median window over line medians, lines. Defaults to 31.
+
+        Returns:
+            list[dict]: groups with "y0_px", "y1_px", "line_count" (int), "score" (float, sigma),
+                "median_offset_A" (float, A), "classification" (str) and "interpretation" (str).
+        """
         arr = np.asarray(leveled_image, dtype=float)
         if arr.ndim != 2 or arr.shape[0] < 4:
             return []
@@ -2314,6 +2903,15 @@ class MicroscopeActionRunner:
         return reports
 
     def _running_median_1d(self, values, window=31):
+        """Compute a centered running median, ignoring NaN.
+
+        Args:
+            values (array-like, shape (n,), float): input samples.
+            window (int, optional): window length; forced odd and >= 3. Defaults to 31.
+
+        Returns:
+            np.ndarray, shape (n,), float: running median.
+        """
         arr = np.asarray(values, dtype=float)
         n = len(arr)
         if n == 0:
@@ -2330,6 +2928,14 @@ class MicroscopeActionRunner:
         return out
 
     def _robust_sigma(self, values):
+        """Estimate a robust standard deviation (1.4826 * MAD, falling back to std).
+
+        Args:
+            values (array-like, float): samples; non-finite values are ignored.
+
+        Returns:
+            float: robust sigma in the units of values, or 0.0 if it cannot be estimated.
+        """
         arr = np.asarray(values, dtype=float)
         arr = arr[np.isfinite(arr)]
         if len(arr) == 0:
@@ -2343,6 +2949,14 @@ class MicroscopeActionRunner:
         return float(std) if std > 0 and np.isfinite(std) else 0.0
 
     def _contiguous_true_groups(self, mask):
+        """Find runs of consecutive True values.
+
+        Args:
+            mask (Sequence[bool] | np.ndarray, shape (n,), bool): 1D mask.
+
+        Returns:
+            list[tuple[int, int]]: inclusive (start, end) indices of each True run.
+        """
         groups = []
         start = None
         for idx, value in enumerate(mask):
@@ -2356,7 +2970,17 @@ class MicroscopeActionRunner:
         return groups
 
     def _connected_component(self, mask, start_y, start_x, max_pixels=20000):
-        """Return 8-connected mask component coordinates for one seed pixel."""
+        """Return 8-connected mask component coordinates for one seed pixel.
+
+        Args:
+            mask (np.ndarray, shape (ny, nx), bool): candidate mask.
+            start_y (int): seed row.
+            start_x (int): seed column.
+            max_pixels (int, optional): stop after this many pixels. Defaults to 20000.
+
+        Returns:
+            np.ndarray, shape (n, 2), int: (y, x) coordinates of the component; shape (0, 2) if the seed is False.
+        """
         if not mask[start_y, start_x]:
             return np.empty((0, 2), dtype=int)
         ny, nx = mask.shape
@@ -2380,6 +3004,15 @@ class MicroscopeActionRunner:
         return np.asarray(coords, dtype=int)
 
     def remember_scan_site(self, settings):
+        """Append the current scan frame to scan_site_history.
+
+        Args:
+            settings (dict): scan settings from _scan_settings() (OffsetX/Y, ScanX/Y, RangeX/Y in A, PointsX/Y,
+                Rotation in deg).
+
+        Returns:
+            dict: stored site entry with "timestamp" (ISO str) and the settings keys listed above.
+        """
         site = {
             "timestamp": datetime.now().isoformat(),
             "OffsetX": settings.get("OffsetX"),
@@ -2396,6 +3029,16 @@ class MicroscopeActionRunner:
         return site
 
     def remember_bumps(self, bumps, settings):
+        """Store hazardous bumps (avoid_for_clean_area) in bump_history with their scan coordinates.
+
+        Args:
+            bumps (list[dict]): detect_major_bumps() output.
+            settings (dict): scan settings of the image (OffsetX/Y, Rotation).
+
+        Returns:
+            list[dict]: remembered items with "timestamp", "OffsetX", "OffsetY", "Rotation", "px", "py",
+                "ScanX_A", "ScanY_A" (A), "score_sigma" and "height_A" (A).
+        """
         remembered = []
         for bump in bumps:
             if not bump.get("avoid_for_clean_area", True):
@@ -2418,6 +3061,18 @@ class MicroscopeActionRunner:
         return remembered
 
     def _patch_overlaps_recent_bump(self, cx, cy, mx, my, padding_px=12):
+        """Check whether a patch overlaps any of the last 50 remembered bumps (pixel coordinates).
+
+        Args:
+            cx (int): patch center column, px.
+            cy (int): patch center row, px.
+            mx (int): patch half width, px.
+            my (int): patch half height, px.
+            padding_px (int, optional): extra margin, px. Defaults to 12.
+
+        Returns:
+            bool: True if a remembered bump lies within the padded patch.
+        """
         for bump in self.bump_history[-50:]:
             px = bump.get("px")
             py = bump.get("py")
@@ -2428,13 +3083,22 @@ class MicroscopeActionRunner:
         return False
 
     def pixel_to_scan_xy(self, px, py, channel=0):
-        """
-        Convert image pixel coordinates to centered ScanX/ScanY Angstroms.
+        """Convert image pixel coordinates to centered ScanX/ScanY Angstroms.
 
         Pixel row indices count down from line 0 at the image top, but the
         physical scan coordinate system is right handed: positive local Y is
         upward in the image.  Use the returned ScanX_A/ScanY_A values for
         actual local tip moves.
+
+        Args:
+            px (float): pixel column (0 = left).
+            py (float): pixel row (0 = top line).
+            channel (int, optional): channel whose live scan settings define the geometry. Defaults to 0.
+
+        Returns:
+            dict: ScanGeometry.pixel_record() with "ScanX_A", "ScanY_A", "local_scan_x_A", "local_scan_y_A",
+                "world_x_A", "world_y_A" (float, A), offsets/rotation/pixel size, plus "row_down_y_A" (A).
+                {"ScanX_A": None, "ScanY_A": None, "dry_run": True} in dry-run mode.
         """
         if self.dry_run:
             return {"ScanX_A": None, "ScanY_A": None, "dry_run": True}
@@ -2444,7 +3108,16 @@ class MicroscopeActionRunner:
         return rec
 
     def move_to_scan_xy_fields(self, scan_x_A, scan_y_A, wait_after_s=2.0):
-        """Move the tip by writing ScanX and ScanY GUI fields."""
+        """Move the tip by writing ScanX and ScanY GUI fields.
+
+        Args:
+            scan_x_A (float): target ScanX, A (centered local scan coordinates).
+            scan_y_A (float): target ScanY, A (positive up).
+            wait_after_s (float, optional): wait before reading back, s. Defaults to 2.0.
+
+        Returns:
+            ActionRecord: trace record; result holds the read-back {"ScanX", "ScanY"}.
+        """
         started = time.time()
         if not self.dry_run:
             gxsm = self.connect()
@@ -2467,8 +3140,7 @@ class MicroscopeActionRunner:
         )
 
     def get_live_tip_position_monitor(self, collect_as="live_tip_position"):
-        """
-        Read live GVP tip-position and bias monitor values.
+        """Read live GVP tip-position and bias monitor values.
 
         These are independent live monitor readbacks for current X/Y tip
         position, GVP/Pulse Z offset, and bias. X/Y/Z are in Angstrom; U is in
@@ -2477,6 +3149,14 @@ class MicroscopeActionRunner:
         very small when no such action is active. For GVP setup, use these to
         verify actual state after the scan is stopped and the controller has
         settled.
+
+        Args:
+            collect_as (str | None, optional): store the result dict under this self.data key.
+                Defaults to "live_tip_position".
+
+        Returns:
+            ActionRecord: trace record; result is {"dsp-GVP-XS-MONITOR", "dsp-GVP-YS-MONITOR", "dsp-GVP-ZS-MONITOR"
+                (A), "dsp-GVP-U-MONITOR" (V)} (None values plus "dry_run" in dry-run mode).
         """
         started = time.time()
         if self.dry_run:
@@ -2513,8 +3193,18 @@ class MicroscopeActionRunner:
         wait_after_s=3.0,
         tolerance_A=5.0,
     ):
+        """Move the tip locally and verify with live GVP X/Y monitor readback.
+
+        Args:
+            scan_x_A (float): target ScanX, A.
+            scan_y_A (float): target ScanY, A.
+            wait_after_s (float, optional): wait after writing ScanX/ScanY, s. Defaults to 3.0.
+            tolerance_A (float, optional): allowed monitor deviation per axis, A. Defaults to 5.0.
+
+        Returns:
+            ActionRecord: status "ok", "unverified" or "dry-run"; result has "requested", "move_record",
+                "monitor_record", "monitor", "delta_A" ({"x", "y"}, A or None), "tolerance_A" and "verified" (bool).
         """
-        Move the tip locally and verify with live GVP X/Y monitor readback."""
         move_record = self.move_to_scan_xy_fields(
             scan_x_A,
             scan_y_A,
@@ -2556,6 +3246,17 @@ class MicroscopeActionRunner:
         )
 
     def _watch_scan_lines(self, channel=0, min_lines=100, poll_s=10.0, timeout_s=900.0):
+        """Poll gxsm.y_current() until enough scan lines exist, timeout or abort.
+
+        Args:
+            channel (int, optional): scan channel used for the image dimensions. Defaults to 0.
+            min_lines (int, optional): required number of completed lines. Defaults to 100.
+            poll_s (float, optional): poll interval, s. Defaults to 10.0.
+            timeout_s (float, optional): maximum wait, s. Defaults to 900.0.
+
+        Returns:
+            list[dict]: progress samples {"elapsed_s": float, "y_current": int}.
+        """
         gxsm = self.connect()
         dims = gxsm.get_dimensions(channel)
         ny = int(dims[1])
@@ -2574,6 +3275,18 @@ class MicroscopeActionRunner:
             time.sleep(poll_s)
 
     def _scan_settings(self, channel=0):
+        """Read the current scan geometry and feedback settings from GXSM.
+
+        Also stores a copy in self.data["last_scan_settings"].
+
+        Args:
+            channel (int, optional): channel used for "dimensions". Defaults to 0.
+
+        Returns:
+            dict: "RangeX", "RangeY", "ScanX", "ScanY", "OffsetX", "OffsetY" (A), "PointsX", "PointsY",
+                "Rotation" (deg), "dsp-adv-scan-slope-x/-y", "dsp-fbs-bias" (V), "dsp-fbs-mx0-current-set" (nA)
+                as returned by gxsm.get(), plus "dimensions" (list[int]). {"dry_run": True} in dry-run mode.
+        """
         if self.dry_run:
             return {"dry_run": True}
         gxsm = self.connect()
@@ -2598,12 +3311,32 @@ class MicroscopeActionRunner:
         return settings
 
     def _pixel_size_A(self, channel=0):
+        """Return the fast-axis pixel size of the current scan.
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+
+        Returns:
+            float: pixel size along X, A (1.0 in dry-run mode).
+        """
         if self.dry_run:
             return 1.0
         geometry = ScanGeometry.from_settings(self._scan_settings(channel))
         return geometry.step_x_A
 
     def _autocorr_peaks(self, acn, max_peaks=10):
+        """Find secondary peaks of a normalized, centered image autocorrelation.
+
+        Peaks within 8 px of the center, beyond 0.35 * min(nx, ny), at the border, or below 0.08 are excluded;
+        peaks are kept at least 8 px apart.
+
+        Args:
+            acn (np.ndarray, shape (ny, nx), float): fftshift-ed autocorrelation normalized to 1 at the center.
+            max_peaks (int, optional): maximum number of peaks. Defaults to 10.
+
+        Returns:
+            list[tuple[int, int, float]]: (py, px, corr) in descending correlation order.
+        """
         ny, nx = acn.shape
         cy, cx = ny // 2, nx // 2
         y_grid, x_grid = np.mgrid[:ny, :nx]
@@ -2632,13 +3365,26 @@ class MicroscopeActionRunner:
         return peaks
 
     def load_gvp_program(self, program, collect_as=None, verify_readback=True):
-        """
-        Load a full GVP program. This writes the program but does not execute it.
+        """Load a full GVP program. This writes the program but does not execute it.
 
         Numeric vector entries use `dsp-gvp-*` and are written with gxsm.set.
         Conditional vector checkboxes are saved as `GETCHECK-dsp-gvp-*` keys
         with `TRUE`/`FALSE` values and restored via `CHECK-dsp-gvp-*` or
         `UNCHECK-dsp-gvp-*` actions.
+
+        Args:
+            program (dict | list[dict]): GVP fields {key: value}; a list of single-key dicts (gvp_save_restore format)
+                is flattened. Missing numeric rows and checkbox states are completed with defaults.
+            collect_as (str | None, optional): also store the result under this self.data key. Defaults to None.
+            verify_readback (bool, optional): read every field back and compare. Defaults to True.
+
+        Returns:
+            ActionRecord: trace record; result (also self.data["last_loaded_gvp"]) has "key_count",
+                "numeric_key_count", "checkbox_key_count", "verify_readback", "mismatch_count", "mismatches",
+                "nonzero_row_summary", "checkbox_summary" and "executed" (False).
+
+        Raises:
+            ValueError: if the program is empty.
         """
         started = time.time()
         flat = self._flatten_gvp_program(program)
@@ -2694,12 +3440,14 @@ class MicroscopeActionRunner:
         )
 
     def build_gvp_null_stop_program(self):
-        """
-        Build an all-zero GVP table with all conditional flags unchecked.
+        """Build an all-zero GVP table with all conditional flags unchecked.
 
         This is used as a rough emergency GVP stop pattern: overwrite every
         vector component with zero, including the zero-point termination rows,
         then execute the loaded NULL program.
+
+        Returns:
+            list[dict]: sorted single-key dicts {gvp key: 0.0 or "FALSE"} in gvp_save_restore format.
         """
         flat = {}
         self._ensure_gvp_numeric_table(flat)
@@ -2708,6 +3456,14 @@ class MicroscopeActionRunner:
         return [{key: flat[key]} for key in sorted(flat)]
 
     def load_gvp_null_stop_program(self, collect_as="last_gvp_null_stop_load"):
+        """Load (without executing) the all-zero NULL GVP stop program.
+
+        Args:
+            collect_as (str | None, optional): self.data key for the load result. Defaults to "last_gvp_null_stop_load".
+
+        Returns:
+            ActionRecord: load_gvp_program() record (no readback verification).
+        """
         program = self.build_gvp_null_stop_program()
         return self.load_gvp_program(
             program,
@@ -2716,7 +3472,12 @@ class MicroscopeActionRunner:
         )
 
     def emergency_stop_gvp(self):
-        """Load the NULL GVP table and execute it immediately."""
+        """Load the NULL GVP table and execute it immediately.
+
+        Returns:
+            ActionRecord: trace record; result has "emergency_stop" (True), "method" (str), "load_record" and
+                "execute_record" (dict).
+        """
         started = time.time()
         load_record = self.load_gvp_null_stop_program()
         execute_record = self.action("DSP_VP_VP_EXECUTE")
@@ -2737,18 +3498,33 @@ class MicroscopeActionRunner:
         )
 
     def load_gvp_program_file(self, filename, collect_as=None):
-        """Load a saved GVP JSON program compatible with gvp_save_restore.py."""
+        """Load a saved GVP JSON program compatible with gvp_save_restore.py.
+
+        Args:
+            filename (str | Path): JSON program file.
+            collect_as (str | None, optional): self.data key for the load result. Defaults to None.
+
+        Returns:
+            ActionRecord: load_gvp_program() record.
+        """
         with open(filename, "r") as file:
             program = json.load(file)
         return self.load_gvp_program(program, collect_as=collect_as)
 
     def fetch_current_gvp_program(self, include_checkboxes=True, collect_as=None):
-        """
-        Read the currently loaded GVP program from GXSM.
+        """Read the currently loaded GVP program from GXSM.
 
         The returned list-of-dicts format is compatible with gvp_save_restore.py:
         numeric `dsp-gvp-*` fields plus optional `GETCHECK-dsp-gvp-*` checkbox
         query entries.
+
+        Args:
+            include_checkboxes (bool, optional): also query GETCHECK-dsp-gvp* actions. Defaults to True.
+            collect_as (str | None, optional): also store the result under this self.data key. Defaults to None.
+
+        Returns:
+            ActionRecord: trace record; result (also self.data["last_fetched_gvp_program"]) is {"program":
+                list[dict], "key_count": int, "include_checkboxes": bool}.
         """
         started = time.time()
         if self.dry_run:
@@ -2789,7 +3565,16 @@ class MicroscopeActionRunner:
         include_checkboxes=True,
         collect_as=None,
     ):
-        """Fetch and write the current GVP program JSON to disk."""
+        """Fetch and write the current GVP program JSON to disk.
+
+        Args:
+            filename (str | Path): output JSON file.
+            include_checkboxes (bool, optional): include checkbox states. Defaults to True.
+            collect_as (str | None, optional): self.data key for the fetch result. Defaults to None.
+
+        Returns:
+            ActionRecord: fetch_current_gvp_program() record.
+        """
         record = self.fetch_current_gvp_program(
             include_checkboxes=include_checkboxes,
             collect_as=collect_as,
@@ -2804,12 +3589,22 @@ class MicroscopeActionRunner:
         template_file="gvp_bias_pulse_default_program.json",
         max_abs_du_V=4.0,
     ):
-        """
-        Build a GVP bias-pulse program from the captured default template.
+        """Build a GVP bias-pulse program from the captured default template.
 
         Positive pulse convention:
         - row 01: du = +pulse_du_V
         - row 03: du = -pulse_du_V, returning to the original bias
+
+        Args:
+            pulse_du_V (float): bias step of the pulse, V.
+            template_file (str | Path, optional): GVP template JSON. Defaults to "gvp_bias_pulse_default_program.json".
+            max_abs_du_V (float, optional): largest allowed |pulse_du_V|, V. Defaults to 4.0.
+
+        Returns:
+            list[dict]: sorted single-key GVP field dicts (rows 00 and 04 with feedback flag checked).
+
+        Raises:
+            ValueError: if |pulse_du_V| > max_abs_du_V.
         """
         if abs(pulse_du_V) > max_abs_du_V:
             raise ValueError(
@@ -2830,7 +3625,20 @@ class MicroscopeActionRunner:
         template_file="gvp_bias_pulse_default_program.json",
         save_prefix=None,
     ):
-        """Build and load a bias pulse GVP program, without executing it."""
+        """Build and load a bias pulse GVP program, without executing it.
+
+        Args:
+            pulse_du_V (float): bias step of the pulse, V (|du| <= 4 V).
+            template_file (str | Path, optional): GVP template JSON. Defaults to "gvp_bias_pulse_default_program.json".
+            save_prefix (str | None, optional): if set, writes <prefix>_program.json and <prefix>_recipe.json.
+                Defaults to None.
+
+        Returns:
+            ActionRecord: load_gvp_program() record (result also in self.data["last_bias_pulse_load"]).
+
+        Raises:
+            ValueError: if the pulse exceeds the allowed amplitude.
+        """
         program = self.build_gvp_bias_pulse_program(
             pulse_du_V,
             template_file=template_file,
@@ -2867,8 +3675,7 @@ class MicroscopeActionRunner:
         min_ramp_time_s=1.0,
         max_ramp_time_s=60.0,
     ):
-        """
-        Build a controlled tip-tune Z-dip GVP program from the captured template.
+        """Build a controlled tip-tune Z-dip GVP program from the captured template.
 
         This follows the operator-provided tip-tune pattern:
         - row 01: remove the actual scan bias while approaching
@@ -2885,6 +3692,28 @@ class MicroscopeActionRunner:
         row 01/07 use `-scan_bias_V` and `+scan_bias_V`.  If contact_bias_V is
         given, row 03/06 use `+contact_bias_V` and `-contact_bias_V`.
         ramp_time_s sets the row 02 indentation and row 04 pull-out ramp time.
+
+        Args:
+            dip_depth_A (float, optional): indentation depth, A (positive values are made negative). Defaults to -5.0.
+            bias_remove_V (float, optional): ignored; row 01 always uses -actual scan bias. Defaults to -0.1.
+            bias_restore_V (float, optional): scan bias used when scan_bias_V is None, V. Defaults to 0.1.
+            recovery_depth_A (float | None, optional): row 05/08 recovery Z, A; None uses 2 * |dip_depth_A|.
+                Defaults to None.
+            contact_bias_V (float | None, optional): bias applied in contact, V; None means 0. Defaults to None.
+            scan_bias_V (float | None, optional): actual scan bias, V. Defaults to None.
+            ramp_time_s (float, optional): row 02/04 ramp time, s. Defaults to 30.0.
+            template_file (str | Path, optional): GVP template JSON. Defaults to
+                "gvp_tip_tune_template_current_latest.json".
+            max_abs_dip_A (float, optional): largest allowed |dip_depth_A|, A (recovery limit is twice this).
+                Defaults to 25.0.
+            min_ramp_time_s (float, optional): lowest allowed ramp time, s. Defaults to 1.0.
+            max_ramp_time_s (float, optional): highest allowed ramp time, s. Defaults to 60.0.
+
+        Returns:
+            list[dict]: sorted single-key GVP field dicts (feedback flag checked on rows 00 and 08).
+
+        Raises:
+            ValueError: if the dip depth, recovery depth or ramp time is outside the limits.
         """
         if abs(dip_depth_A) > max_abs_dip_A:
             raise ValueError(
@@ -2956,7 +3785,27 @@ class MicroscopeActionRunner:
         template_file="gvp_tip_tune_template_current_latest.json",
         save_prefix=None,
     ):
-        """Build and load a tip-dip GVP program, without executing it."""
+        """Build and load a tip-dip GVP program, without executing it.
+
+        Args:
+            dip_depth_A (float, optional): indentation depth, A. Defaults to -5.0.
+            bias_remove_V (float, optional): passed through (ignored by the builder). Defaults to -0.1.
+            bias_restore_V (float, optional): fallback scan bias, V. Defaults to 0.1.
+            recovery_depth_A (float | None, optional): recovery Z, A. Defaults to None.
+            contact_bias_V (float | None, optional): bias in contact, V. Defaults to None.
+            scan_bias_V (float | None, optional): actual scan bias, V. Defaults to None.
+            ramp_time_s (float, optional): indentation/pull-out ramp time, s. Defaults to 30.0.
+            template_file (str | Path, optional): GVP template JSON. Defaults to
+                "gvp_tip_tune_template_current_latest.json".
+            save_prefix (str | None, optional): if set, writes <prefix>_program.json and <prefix>_recipe.json.
+                Defaults to None.
+
+        Returns:
+            ActionRecord: load_gvp_program() record (result also in self.data["last_tip_dip_load"]).
+
+        Raises:
+            ValueError: if build_gvp_tip_dip_program() rejects the parameters.
+        """
         program = self.build_gvp_tip_dip_program(
             dip_depth_A=dip_depth_A,
             bias_remove_V=bias_remove_V,
@@ -3008,7 +3857,17 @@ class MicroscopeActionRunner:
         ready_timeout_s=120.0,
         precheck=True,
     ):
-        """Execute the currently loaded GVP program and wait for completion."""
+        """Execute the currently loaded GVP program and wait for completion.
+
+        Args:
+            action_name (str, optional): GXSM execute action. Defaults to "DSP_VP_VP_EXECUTE".
+            wait_after_execute_s (float, optional): fixed wait after triggering, s. Defaults to 4.0.
+            ready_timeout_s (float, optional): ready-check timeout, s. Defaults to 120.0.
+            precheck (bool, optional): require scan/GVP ready before executing. Defaults to True.
+
+        Returns:
+            ActionRecord: execute_vp_probe() record (fetch record, or failing ready-check record).
+        """
         return self.execute_vp_probe(
             action_name=action_name,
             wait_after_execute_s=wait_after_execute_s,
@@ -3023,13 +3882,22 @@ class MicroscopeActionRunner:
         ready_timeout_s=45.0,
         ready_delay_s=0.5,
     ):
-        """
-        Stop an active scan and allow the controller to settle before GVP.
+        """Stop an active scan and allow the controller to settle before GVP.
 
         Operator note: after stopping a scan, wait a moment before starting a
         GVP.  Some controller status bits can remain set briefly; this method
         records the status history so the caller can decide whether to use the
         normal precheck or launch the already-loaded GVP explicitly.
+
+        Args:
+            stop_wait_s (float, optional): fixed wait after stopscan, s. Defaults to 10.0.
+            ready_timeout_s (float, optional): maximum time polling the DSP status, s. Defaults to 45.0.
+            ready_delay_s (float, optional): poll interval, s. Defaults to 0.5.
+
+        Returns:
+            ActionRecord: trace record; result (also self.data["last_stop_scan_wait_for_gvp"]) has
+                "stopscan_return", "stop_wait_s", "ready_timeout_s", "status_history" (list of {"elapsed_s",
+                "status", "busy_masked"}), "final_status" (int | None) and "ready" (bool).
         """
         started = time.time()
         if self.dry_run:
@@ -3094,8 +3962,7 @@ class MicroscopeActionRunner:
         output_prefix="tip_improvement",
         allow_offset_search=False,
     ):
-        """
-        Full learned tip-improvement workflow.
+        """Full learned tip-improvement workflow.
 
         Sequence:
         1. scan/watch enough lines and assess tip quality,
@@ -3107,6 +3974,30 @@ class MicroscopeActionRunner:
 
         By default this returns a plan only. Live pulse/dip execution requires
         execute_actions=True on a non-dry runner.
+
+        Args:
+            channel (int, optional): scan channel to assess. Defaults to 0.
+            execute_actions (bool, optional): actually move, pulse and dip. Defaults to False.
+            pulse_sequence_V (Sequence[float], optional): bias pulse amplitudes to try, V. Defaults to (2.0, 3.0).
+            dip_sequence_A (Sequence[float], optional): tip dip depths to try, A (used as -|d|). Defaults to (5.0,).
+            scan_bias_V (float, optional): nominal scan bias, V. Defaults to 0.1.
+            scan_current_nA (float, optional): nominal current setpoint, nA. Defaults to 0.01.
+            diagnostic_range_A (float, optional): assessment scan range, A. Defaults to 700.0.
+            fine_range_A (float, optional): scan range planned after improvement, A. Defaults to 400.0.
+            points (int, optional): scan points per line. Defaults to 400.
+            min_lines (int, optional): lines required per assessment. Defaults to 100.
+            output_prefix (str, optional): prefix of written assessment/program files. Defaults to "tip_improvement".
+            allow_offset_search (bool, optional): report "needs_offset_search" when no clean patch exists.
+                Defaults to False.
+
+        Returns:
+            ActionRecord: trace record; result (also self.data["last_tip_improvement"]) has "status" ("planned",
+                "tip_ok", "needs_clean_area", "needs_offset_search", "improved_after_pulse", "improved_after_dip",
+                "still_poor_after_sequence"), "stages" (list[dict]) and, depending on the path, "workflow", "plan",
+                "note" or "sequence".
+
+        Raises:
+            ValueError: if the nominal scan conditions exceed the auto limits.
         """
         started = time.time()
         if self.dry_run:
@@ -3336,7 +4227,18 @@ class MicroscopeActionRunner:
         )
 
     def _set_nominal_stm_scan_conditions(self, bias_V=0.1, current_nA=0.01):
-        """Set nominal STM scan conditions used for gentle tip tuning."""
+        """Set nominal STM scan conditions used for gentle tip tuning.
+
+        Args:
+            bias_V (float, optional): scan bias, V (|bias| <= 1 V). Defaults to 0.1.
+            current_nA (float, optional): current setpoint, nA (<= 0.05 nA). Defaults to 0.01.
+
+        Returns:
+            None.
+
+        Raises:
+            ValueError: if bias or current exceed the auto safety limits.
+        """
         if self.dry_run:
             return
         if abs(bias_V) > 1.0:
@@ -3348,10 +4250,26 @@ class MicroscopeActionRunner:
         gxsm.set("dsp-fbs-mx0-current-set", current_nA)
 
     def _load_gvp_template_flat(self, template_file):
+        """Load a GVP JSON template and flatten it to one dict.
+
+        Args:
+            template_file (str | Path): JSON file (list of single-key dicts or a dict).
+
+        Returns:
+            dict: {gvp key: value}.
+        """
         with open(template_file, "r") as file:
             return self._flatten_gvp_program(json.load(file))
 
     def _flatten_gvp_program(self, program):
+        """Flatten a GVP program into one {key: value} dict.
+
+        Args:
+            program (dict | Iterable[dict]): dict, or list of single-key dicts (gvp_save_restore format).
+
+        Returns:
+            dict: {gvp key: value} (a copy).
+        """
         if isinstance(program, dict):
             return dict(program)
         flat = {}
@@ -3360,6 +4278,18 @@ class MicroscopeActionRunner:
         return flat
 
     def _split_gvp_program_fields(self, flat_program):
+        """Split a flat GVP program into numeric fields and checkbox states.
+
+        Args:
+            flat_program (dict): {key: value}.
+
+        Returns:
+            tuple: (numeric, checks). numeric (dict) holds all non-GETCHECK keys; checks (dict) maps
+                GETCHECK-dsp-gvp* keys to "TRUE"/"FALSE".
+
+        Raises:
+            ValueError: for an invalid checkbox value.
+        """
         numeric = {}
         checks = {}
         for key, value in flat_program.items():
@@ -3372,6 +4302,17 @@ class MicroscopeActionRunner:
         return numeric, checks
 
     def _normalize_gvp_checkbox(self, value):
+        """Normalize a checkbox value to "TRUE" or "FALSE".
+
+        Args:
+            value (bool | str | int): checkbox value (e.g. True, "1", "on", "checked", "").
+
+        Returns:
+            str: "TRUE" or "FALSE".
+
+        Raises:
+            ValueError: if the value cannot be interpreted.
+        """
         if isinstance(value, bool):
             return "TRUE" if value else "FALSE"
         text = str(value).strip().upper()
@@ -3382,6 +4323,18 @@ class MicroscopeActionRunner:
         raise ValueError("Invalid GVP checkbox value: {!r}".format(value))
 
     def _gvp_checkbox_set_action(self, getcheck_key, value):
+        """Return the GXSM action that sets a GVP checkbox to a value.
+
+        Args:
+            getcheck_key (str): query key "GETCHECK-dsp-gvp-...".
+            value (bool | str): desired state.
+
+        Returns:
+            str: "CHECK-dsp-gvp-..." for TRUE, "UNCHECK-dsp-gvp-..." for FALSE.
+
+        Raises:
+            ValueError: if getcheck_key is not a GVP checkbox key or the value is invalid.
+        """
         normalized = self._normalize_gvp_checkbox(value)
         if not getcheck_key.startswith("GETCHECK-dsp-gvp"):
             raise ValueError("Not a GVP checkbox query key: {}".format(getcheck_key))
@@ -3391,12 +4344,18 @@ class MicroscopeActionRunner:
         return "UN{}".format(base_action)
 
     def _set_gvp_fb_flags(self, flat_program, checked_rows):
-        """
-        Ensure GVP feedback/control checkbox states are explicit.
+        """Ensure GVP feedback/control checkbox states are explicit.
 
         Existing saved FB query keys are preserved but rewritten to TRUE only
         for checked_rows.  If the template has no checkbox keys yet, create the
         commonly used FB rows so a load can correct stale live checkbox state.
+
+        Args:
+            flat_program (dict): flat GVP program, modified in place.
+            checked_rows (Iterable[str | int]): row ids whose FB flag is set TRUE (zero-padded to 2 digits).
+
+        Returns:
+            None.
         """
         checked_rows = {str(row).zfill(2) for row in checked_rows}
         fb_keys = [
@@ -3414,12 +4373,19 @@ class MicroscopeActionRunner:
             flat_program[key] = "TRUE" if row in checked_rows else "FALSE"
 
     def _complete_gvp_checkbox_states(self, flat_program):
-        """
-        Fill all known GVP checkbox states explicitly.
+        """Fill all known GVP checkbox states explicitly.
 
         GXSM vector checkbox state persists from previous programs.  Therefore
         every load must write TRUE and FALSE values for all known conditional
         vector flags, not only the checked ones.
+
+        Adds missing FB00..FB31, VS00..VS31, RFAM and RFFM GETCHECK keys as "FALSE".
+
+        Args:
+            flat_program (dict): flat GVP program, modified in place.
+
+        Returns:
+            None.
         """
         for row in range(32):
             row_id = "{:02d}".format(row)
@@ -3429,12 +4395,17 @@ class MicroscopeActionRunner:
         flat_program.setdefault("GETCHECK-dsp-gvp-RFFM", "FALSE")
 
     def _ensure_gvp_numeric_table(self, flat_program):
-        """
-        Fill the standard 32-row GVP numeric table with zeros if keys are absent.
+        """Fill the standard 32-row GVP numeric table with zeros if keys are absent.
 
         Captured templates already include the full 512 numeric table.  This
         fallback protects hand-built programs so stale GUI values do not leak
         past the intended terminating row.
+
+        Args:
+            flat_program (dict): flat GVP program, modified in place (missing dsp-gvp-<field><row> set to 0.0).
+
+        Returns:
+            None.
         """
         fields = (
             "du",
@@ -3463,6 +4434,17 @@ class MicroscopeActionRunner:
                 )
 
     def _compare_gvp_program_dicts(self, expected, actual):
+        """Compare an expected GVP program with read-back values.
+
+        Checkbox keys are compared after normalization, numeric keys with an absolute tolerance of 1e-12.
+
+        Args:
+            expected (dict): {key: expected value}.
+            actual (dict): {key: read-back value}.
+
+        Returns:
+            dict: {key: {"expected": value, "actual": value}} for every mismatch.
+        """
         mismatches = {}
         for key, expected_value in expected.items():
             actual_value = actual.get(key)
@@ -3487,6 +4469,15 @@ class MicroscopeActionRunner:
         return mismatches
 
     def _compare_float_dicts(self, expected, actual):
+        """Compare two dicts numerically (tolerance 1e-12, equality fallback).
+
+        Args:
+            expected (dict): {key: expected value}.
+            actual (dict): {key: actual value}.
+
+        Returns:
+            dict: {key: {"expected": value, "actual": value}} for every mismatch.
+        """
         mismatches = {}
         for key, expected_value in expected.items():
             actual_value = actual.get(key)
@@ -3502,6 +4493,14 @@ class MicroscopeActionRunner:
         return mismatches
 
     def _gvp_nonzero_row_summary(self, flat_program):
+        """Summarize non-zero numeric GVP fields per row.
+
+        Args:
+            flat_program (dict): numeric GVP fields {"dsp-gvp-<field><row>": value}.
+
+        Returns:
+            dict: {row id (str): {field (str): value}} containing only non-zero fields.
+        """
         rows = {}
         for key, value in flat_program.items():
             row = key[-2:]
@@ -3523,6 +4522,14 @@ class MicroscopeActionRunner:
         return summary
 
     def _gvp_checkbox_summary(self, check_program):
+        """Summarize GVP checkbox states per row.
+
+        Args:
+            check_program (dict): {"GETCHECK-dsp-gvp-<field><row>": value}.
+
+        Returns:
+            dict: {row id (str): {field (str): "TRUE" | "FALSE"}}.
+        """
         summary = {}
         for key, value in sorted(check_program.items()):
             suffix = key[len("GETCHECK-dsp-gvp-"):]
@@ -3539,6 +4546,18 @@ class MicroscopeActionRunner:
         end_idx=1600,
         analyze=True,
     ):
+        """Build a two-step plan: execute and fetch a VP probe, then compare Z windows.
+
+        Args:
+            action_name (str, optional): GXSM execute action. Defaults to "DSP_VP_VP_EXECUTE".
+            channel (int | None, optional): probe event channel; None uses default_channel. Defaults to None.
+            start_idx (int, optional): first sample index. Defaults to 600.
+            end_idx (int, optional): end sample index (exclusive). Defaults to 1600.
+            analyze (bool, optional): run analyze_zstopo() after fetching. Defaults to True.
+
+        Returns:
+            list[ActionStep]: steps for run_plan() ("vp_probe" and "postprocess").
+        """
         return [
             ActionStep(
                 kind="vp_probe",
@@ -3564,10 +4583,34 @@ class MicroscopeActionRunner:
         ]
 
     def export_history(self, filename):
+        """Write the action trace (self.history) to a JSON file.
+
+        Args:
+            filename (str | Path): output file.
+
+        Returns:
+            None.
+        """
         with open(filename, "w") as file:
             json.dump([record.__dict__ for record in self.history], file, indent=2)
 
     def _vpdata_from_probe_result(self, probe_result, start_idx, end_idx):
+        """Convert a raw get_probe_event() result into a labelled, sliced VP data dict.
+
+        Args:
+            probe_result (tuple | None): (columns, labels, units[, xy]); columns is np.ndarray, shape (n_signals,
+                n_samples).
+            start_idx (int): first sample index.
+            end_idx (int): end sample index (exclusive).
+
+        Returns:
+            dict | None: {"vpdata": {label: np.ndarray (n,)}, "vpunits": {label: unit str}, "xy": object | None,
+                "labels": list, "columns": np.ndarray (full), "start_idx": int, "end_idx": int}; None if
+                probe_result is None.
+
+        Raises:
+            ValueError: if probe_result does not have 3 or 4 elements.
+        """
         if probe_result is None:
             return None
 
@@ -3595,6 +4638,17 @@ class MicroscopeActionRunner:
         }
 
     def _resolve_processor(self, processor):
+        """Resolve a processor spec to a callable.
+
+        Args:
+            processor (callable | str): callable, or "module:function" string imported with importlib.
+
+        Returns:
+            callable: the processor function.
+
+        Raises:
+            ValueError: if a string spec has no ":".
+        """
         if callable(processor):
             return processor
         if ":" not in processor:
@@ -3618,6 +4672,21 @@ class MicroscopeActionRunner:
         result=None,
         error="",
     ):
+        """Create an ActionRecord, append it to self.history and return it.
+
+        Args:
+            name (str): record name.
+            kind (str): record category, e.g. "gxsm", "ready", "rtquery".
+            status (str): e.g. "ok", "dry-run", "error", "timeout", "aborted".
+            started (float): start time, time.time() seconds; elapsed_s is computed from it.
+            command (str, optional): underlying command. Defaults to "".
+            details (dict | None, optional): call details (made JSON-safe). Defaults to None.
+            result (object, optional): result to summarize via _summarize(). Defaults to None.
+            error (str, optional): error text. Defaults to "".
+
+        Returns:
+            ActionRecord: the appended record.
+        """
         record = ActionRecord(
             name=name,
             kind=kind,
@@ -3633,6 +4702,15 @@ class MicroscopeActionRunner:
         return record
 
     def _summarize(self, value):
+        """Return a compact JSON-safe summary of a value for trace records.
+
+        Args:
+            value (object): any value (ActionRecord, ndarray, dict, list/tuple, scalar).
+
+        Returns:
+            object: record dict, {"type", "shape", "stats"} for arrays, {"type", "keys"[, "signals", "labels"]} for
+                dicts, {"type", "len", "preview"} for sequences, or the JSON-safe value.
+        """
         if isinstance(value, ActionRecord):
             return value.__dict__
         if isinstance(value, np.ndarray):
@@ -3657,10 +4735,27 @@ class MicroscopeActionRunner:
         return self._jsonable(value)
 
     def _array_stats(self, arr):
+        """Return basic NaN-aware statistics of an array (see _array_stats_static()).
+
+        Args:
+            arr (array-like): data.
+
+        Returns:
+            dict: {"len": int, "min", "max", "mean", "std": float} or {"len": 0}.
+        """
         return self._array_stats_static(arr)
 
     @staticmethod
     def _array_stats_static(arr):
+        """Return basic NaN-aware statistics of an array.
+
+        Args:
+            arr (array-like): data of any shape.
+
+        Returns:
+            dict: {"len": int, "min": float, "max": float, "mean": float, "std": float} (data units), or {"len": 0}
+                for empty input.
+        """
         arr = np.asarray(arr)
         if arr.size == 0:
             return {"len": 0}
@@ -3673,6 +4768,17 @@ class MicroscopeActionRunner:
         }
 
     def _jsonable(self, value):
+        """Convert a value recursively into a JSON-serializable form.
+
+        Arrays are summarized, numpy scalars converted, non-finite floats become None, tuples become lists and
+        unserializable objects their repr().
+
+        Args:
+            value (object): any value.
+
+        Returns:
+            object: JSON-serializable value.
+        """
         if isinstance(value, np.ndarray):
             return self._summarize(value)
         if isinstance(value, np.floating):
@@ -3696,6 +4802,11 @@ class MicroscopeActionRunner:
 
 
 def format_exception():
+    """Return the traceback of the exception currently being handled.
+
+    Returns:
+        str: formatted traceback text (traceback.format_exc()).
+    """
     return traceback.format_exc()
 
 
@@ -3708,11 +4819,39 @@ class THV5CoarseController:
     """
 
     def __init__(self, base_url="http://192.168.40.10/", dry_run=True, timeout_s=3.0):
+        """Create a THV5 coarse-motion HTTP client.
+
+        Args:
+            base_url (str, optional): THV5 controller URL. Defaults to "http://192.168.40.10/".
+            dry_run (bool, optional): build URLs without sending requests. Defaults to True.
+            timeout_s (float, optional): HTTP request timeout, s. Defaults to 3.0.
+
+        Returns:
+            None.
+        """
         self.base_url = str(base_url).rstrip("/") + "/"
         self.dry_run = bool(dry_run)
         self.timeout_s = float(timeout_s)
 
     def coarse_move(self, channel, direction, burstcount, period_s, voltage_V, start=True):
+        """Send (or, if start=False, stop) a coarse-motion burst request.
+
+        Args:
+            channel (str): axis "X", "Y" or "Z" (case-insensitive).
+            direction (int): -1 or +1.
+            burstcount (int): number of steps (>= 0).
+            period_s (float): step period, s (sent as ms).
+            voltage_V (float): step voltage, V (sent as int).
+            start (bool, optional): False sends a stop request (zero voltage/period/count). Defaults to True.
+
+        Returns:
+            dict: {"url": str, "status_code": int, "text": str (first 500 chars)}; in dry-run mode {"dry_run": True,
+                "url", "channel", "direction", "burstcount", "period_s", "voltage_V", "start"}.
+
+        Raises:
+            ValueError: for an invalid channel, direction or negative burstcount.
+            requests.RequestException: if the HTTP request fails.
+        """
         channel = str(channel).upper()
         if channel not in ("X", "Y", "Z"):
             raise ValueError("THV coarse channel must be X, Y, or Z.")
@@ -3751,6 +4890,14 @@ class THV5CoarseController:
         }
 
     def tip_down_app(self, burstcount):
+        """Request a Z coarse approach burst toward the sample (direction -1, 0.5 s period, 30 V).
+
+        Args:
+            burstcount (int): number of steps.
+
+        Returns:
+            dict: coarse_move() result.
+        """
         return self.coarse_move("Z", -1, burstcount, 0.5, 30.0, start=True)
 
 
@@ -3768,6 +4915,16 @@ class Level3ProtectedController:
         thv_base_url="http://192.168.40.10/",
         output_dir=".",
     ):
+        """Create the protected Level-3 controller around an action runner.
+
+        Args:
+            runner (MicroscopeActionRunner): runner used for GXSM access, records and dry-run state.
+            thv_base_url (str, optional): THV5 coarse controller URL. Defaults to "http://192.168.40.10/".
+            output_dir (str | Path, optional): report directory (created if missing). Defaults to ".".
+
+        Returns:
+            None.
+        """
         self.runner = runner
         self.thv = THV5CoarseController(
             thv_base_url,
@@ -3778,13 +4935,24 @@ class Level3ProtectedController:
         self.output_dir.mkdir(parents=True, exist_ok=True)
 
     def VZ_tip(self):
-        """Read tip Z voltage proxy from rtquery('z'), matching watchdog sign."""
+        """Read tip Z voltage proxy from rtquery('z'), matching watchdog sign.
+
+        Returns:
+            float | None: -rtquery('z')[0], the Z piezo voltage proxy in V (positive = extended toward the sample
+                in the watchdog convention); None in dry-run mode.
+        """
         if self.runner.dry_run:
             return None
         zvec = self.runner.connect().rtquery("z")
         return -float(zvec[0])
 
     def user_ok(self):
+        """Check the script-control entry that allows protected motion to continue.
+
+        Returns:
+            bool: True if gxsm.get(abort_refname) > 0 (always True in dry-run mode); False if it is <= 0 or the
+                read fails.
+        """
         if self.runner.dry_run:
             return True
         try:
@@ -3793,12 +4961,26 @@ class Level3ProtectedController:
             return False
 
     def set_script_control(self, enabled):
+        """Set the script-control entry used as the run/abort flag.
+
+        Args:
+            enabled (bool): True writes "1" (run allowed), False writes "0" (abort).
+
+        Returns:
+            ActionRecord: set_parameter() record.
+        """
         return self.runner.set_parameter(
             self.runner.abort_refname,
             "1" if enabled else "0",
         )
 
     def telemetry(self):
+        """Read a quick telemetry snapshot for protected motion.
+
+        Returns:
+            dict: {"dFreq_Hz": float | None (Hz), "dFreq_interpretation": interpret_dFreq() dict,
+                "VZ_tip_V": float | None (V), "user_ok": bool}.
+        """
         df = self.runner.dFreq()
         return {
             "dFreq_Hz": df,
@@ -3817,6 +4999,26 @@ class Level3ProtectedController:
         max_burstcount=5,
         max_voltage_V=100.0,
     ):
+        """Run one limited THV5 coarse-motion burst with telemetry before and after.
+
+        The request is remembered so emergency_stop_coarse_motion() can stop that axis first.
+
+        Args:
+            channel (str): axis "X", "Y" or "Z".
+            direction (int): -1 or +1 (Z -1 = tip toward the sample, flagged as danger).
+            burstcount (int): number of coarse steps.
+            period_s (float, optional): step period, s. Defaults to 0.5.
+            voltage_V (float, optional): step voltage, V. Defaults to 30.0.
+            max_burstcount (int, optional): largest allowed burstcount. Defaults to 5.
+            max_voltage_V (float, optional): largest allowed |voltage_V|, V. Defaults to 100.0.
+
+        Returns:
+            ActionRecord: trace record; result (also runner.data["last_level3_coarse_move"]) has "before", "after"
+                (telemetry dicts), "thv_result" (dict), "limits", "danger" (bool) and "danger_note" (str).
+
+        Raises:
+            ValueError: if burstcount or voltage exceed the limits, or THV5 rejects the arguments.
+        """
         started = time.time()
         if int(burstcount) > int(max_burstcount):
             raise ValueError(
@@ -3890,12 +5092,19 @@ class Level3ProtectedController:
         )
 
     def emergency_stop_coarse_motion(self):
-        """
-        Immediately send THV5 stop commands for coarse motion.
+        """Immediately send THV5 stop commands for coarse motion.
 
         This is intentionally not gated by Level-3 confirmation: the GUI panic
         button must be able to send zero-step, zero-volt stop commands without
         asking anything first.
+
+        Stops the last remembered axis/direction first, then fans out stop requests to X, Y and Z in both
+        directions.
+
+        Returns:
+            ActionRecord: trace record; result (also runner.data["last_level3_emergency_stop"]) has
+                "emergency_stop" (True), "before"/"after" telemetry, "last_coarse_motion_request" (dict),
+                "stop_sequence" (list of {"channel", "direction", "result" | "error"}) and "note".
         """
         started = time.time()
         before = self.telemetry()
@@ -3908,6 +5117,15 @@ class Level3ProtectedController:
         seen = set()
 
         def add_stop(channel, direction):
+            """Queue one (axis, direction) stop request unless already queued.
+
+            Args:
+                channel (str): axis "X", "Y" or "Z".
+                direction (int): -1 or +1.
+
+            Returns:
+                None.
+            """
             channel = str(channel).upper()
             direction = int(direction)
             key = (channel, direction)
@@ -3982,6 +5200,19 @@ class Level3ProtectedController:
         poll_s=0.5,
         timeout_s=60.0,
     ):
+        """Retract the tip by setting the current setpoint to 0 and wait until Z is retracted.
+
+        Polls telemetry until VZ_tip_V <= z_retract_threshold_V, script-control is cleared, or the timeout.
+
+        Args:
+            current_zero (bool, optional): write 0 to "dsp-fbs-mx0-current-set" first. Defaults to True.
+            z_retract_threshold_V (float, optional): Z voltage regarded as retracted, V. Defaults to -100.0.
+            poll_s (float, optional): poll interval, s. Defaults to 0.5.
+            timeout_s (float, optional): maximum wait, s. Defaults to 60.0.
+
+        Returns:
+            list[dict]: telemetry() snapshots, each with an added "elapsed_s" (s).
+        """
         started = time.time()
         log = []
         if current_zero:
@@ -4009,6 +5240,23 @@ class Level3ProtectedController:
         timeout_s=10.0,
         poll_s=0.5,
     ):
+        """Set a current setpoint and wait whether the Z piezo reaches the target extension.
+
+        Used in auto-approach to test if the surface is within Z range after a coarse step.
+
+        Args:
+            current_nA (float, optional): current setpoint, nA. Defaults to 0.03.
+            z_target_V (float, optional): VZ_tip_V at or above which the range counts as reached, V. Defaults to 100.0.
+            timeout_s (float, optional): maximum wait, s. Defaults to 10.0.
+            poll_s (float, optional): poll interval, s. Defaults to 0.5.
+
+        Returns:
+            dict: {"reached": bool, "log": list of telemetry dicts} plus "abort_reason" ("script-control" or
+                "timeout") when not reached on a live runner.
+
+        Raises:
+            ValueError: if the setpoint is rejected by set_live_current_setpoint().
+        """
         started = time.time()
         log = []
         self.runner.set_live_current_setpoint(
@@ -4045,6 +5293,33 @@ class Level3ProtectedController:
         poll_s=0.5,
         output_prefix=None,
     ):
+        """Protected coarse auto-approach loop: check Z range, retract, step toward the sample, repeat.
+
+        Stops when the Z range is reached, |dFreq| reaches max_abs_dFreq_Hz, script-control is cleared, or
+        max_total_steps is used up.
+
+        Args:
+            current_nA (float, optional): current setpoint for range checks, nA. Defaults to 0.013.
+            coarse_steps_per_cycle (int, optional): Z coarse steps per cycle (>= 1). Defaults to 1.
+            max_total_steps (int, optional): step budget. Defaults to 10.
+            max_abs_dFreq_Hz (float, optional): stop when |dFreq| reaches this, Hz. Defaults to 5.0.
+            check_timeout_s (float, optional): timeout of each range check and retract, s. Defaults to 30.0.
+            z_target_V (float, optional): Z voltage regarded as "in range", V. Defaults to 100.0.
+            retract_threshold_V (float, optional): Z voltage regarded as retracted, V. Defaults to -100.0.
+            thv_period_s (float, optional): recorded THV5 step period, s. Defaults to 0.5.
+            thv_voltage_V (float, optional): recorded THV5 step voltage, V. Defaults to 30.0.
+            poll_s (float, optional): poll interval, s. Defaults to 0.5.
+            output_prefix (str | None, optional): if set, writes <prefix>_level3_auto_approach.json. Defaults to None.
+
+        Returns:
+            ActionRecord: status = report status (or "dry-run"); result (also runner.data["last_level3_auto_approach"])
+                has "started_at", "parameters", "cycles" (list), "total_steps" (int), "status" (e.g.
+                "finished_range_reached", "stopped_dFreq_limit_before_step", "stopped_dFreq_limit_after_step",
+                "stopped_script_control", "stopped_max_total_steps", "dry-run"), "final_telemetry" and "elapsed_s".
+
+        Raises:
+            ValueError: if coarse_steps_per_cycle < 1 or max_total_steps < coarse_steps_per_cycle.
+        """
         started = time.time()
         report = {
             "started_at": datetime.fromtimestamp(started).isoformat(),
@@ -4152,11 +5427,31 @@ class TipImprovementActivityController:
     """
 
     def __init__(self, runner=None, output_dir="."):
+        """Create the activity controller.
+
+        Args:
+            runner (MicroscopeActionRunner | None, optional): runner to use; None creates a dry-run runner.
+                Defaults to None.
+            output_dir (str | Path, optional): directory for plots and reports. Defaults to ".".
+
+        Returns:
+            None.
+        """
         self.runner = runner or MicroscopeActionRunner(dry_run=True)
         self.output_dir = Path(output_dir)
         self.history = []
 
     def sample_dfrequency(self, count=20, delay_s=0.15):
+        """Read several live dFrequency values and summarize them.
+
+        Args:
+            count (int, optional): number of reads. Defaults to 20.
+            delay_s (float, optional): delay between reads, s. Defaults to 0.15.
+
+        Returns:
+            dict: {"values_Hz": list[float] (nan for failed reads), "stats": {"count", "mean", "std", "min", "max",
+                "median"} (Hz), "interpretation": interpret_dFreq() dict of the median}.
+        """
         values = []
         for _ in range(int(count)):
             try:
@@ -4195,6 +5490,25 @@ class TipImprovementActivityController:
         chunk_lines=80,
         output_prefix="activity_fresh_lines",
     ):
+        """Optionally start a scan, wait for fresh lines, fetch them and assess tip and step edges.
+
+        Args:
+            min_lines (int, optional): required number of scan lines. Defaults to 40.
+            timeout_s (float, optional): maximum wait for the lines, s. Defaults to 120.0.
+            start_scan (bool, optional): start a scan first. Defaults to True.
+            channel (int, optional): scan channel. Defaults to 0.
+            chunk_lines (int, optional): lines per get_slice call. Defaults to 80.
+            output_prefix (str, optional): prefix of the written PNG and assessment files.
+                Defaults to "activity_fresh_lines".
+
+        Returns:
+            dict: {"start_scan": bool, "startscan_return" (if started), "progress": list of {"t_s", "y_current"},
+                "settle_before_fetch": dict, "fetch_meta": dict, "pixel_size_A": float (A), "tip_quality":
+                assess_tip_quality() dict, "step_edges": evaluate_step_edges() dict, "plot": str (PNG path)}.
+
+        Raises:
+            ValueError: if the fetched image has too little data for assess_tip_quality().
+        """
         gxsm = self.runner.connect()
         result = {"start_scan": bool(start_scan)}
         if start_scan:
@@ -4259,7 +5573,22 @@ class TipImprovementActivityController:
         edge_percentile=99.0,
         min_edge_height_A=0.25,
     ):
-        """Estimate 10-90 step-edge widths in Angstrom."""
+        """Estimate 10-90 step-edge widths in Angstrom.
+
+        Samples the strongest gradient pixels, takes profiles along the gradient normal and measures the 10-90 % rise.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            pixel_size_A (float, optional): pixel size, A. Defaults to 1.0.
+            max_samples (int, optional): maximum number of edge samples. Defaults to 18.
+            edge_percentile (float, optional): gradient percentile for edge candidates. Defaults to 99.0.
+            min_edge_height_A (float, optional): smallest step height accepted, A. Defaults to 0.25.
+
+        Returns:
+            dict: {"count": int, "samples": list of {"px", "py", "width_10_90_A", "edge_height_A",
+                "gradient_A_per_px"}} plus "median_width_10_90_A", "p25_width_10_90_A", "p75_width_10_90_A",
+                "min_width_10_90_A", "max_width_10_90_A" (A) when count > 0; {"count": 0, "message"} for tiny images.
+        """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
         if ny < 8 or nx < 8:
@@ -4370,6 +5699,18 @@ class TipImprovementActivityController:
         output_prefix="activity_latest_probe_event",
         channel=0,
     ):
+        """Fetch the latest probe event, save it as .npz and summarize its signals.
+
+        Args:
+            output_prefix (str, optional): prefix of <prefix>_full.npz in output_dir.
+                Defaults to "activity_latest_probe_event".
+            channel (int, optional): scan channel holding the probe event. Defaults to 0.
+
+        Returns:
+            dict: {"shape": [n_signals, n_samples], "labels": list[str], "units": {label: unit}, "xyij": list,
+                "signals": {label: stats dict}} plus "zstopo" ({"pre_mean", "post_mean", "post_minus_pre_mean_A",
+                "range_A", "min_A", "max_A"}, A) when a "ZS-Topo" signal exists.
+        """
         gxsm = self.runner.connect()
         columns, labels, units, xyij = gxsm.get_probe_event(channel, -1)
         columns = np.asarray(columns, dtype=float)
@@ -4418,9 +5759,23 @@ class TipImprovementActivityController:
         wait_after_execute_s=18.0,
         output_prefix="tip_activity_bias_pulse",
     ):
-        """
-        Stop scan, load a bias pulse with explicit FB flags, execute it, and
+        """Stop scan, load a bias pulse with explicit FB flags, execute it, and
         fetch dFrequency/probe-event evidence before and after.
+
+        Args:
+            pulse_du_V (float, optional): bias pulse step, V. Defaults to -3.0.
+            dfreq_samples (int, optional): dFrequency reads before and after. Defaults to 20.
+            wait_after_execute_s (float, optional): wait after executing the GVP, s. Defaults to 18.0.
+            output_prefix (str, optional): prefix of written program/report files.
+                Defaults to "tip_activity_bias_pulse".
+
+        Returns:
+            dict: report with "timestamp", "activity", "pulse_du_V", "dfreq_before"/"dfreq_after"
+                (sample_dfrequency() dicts), "stopscan_return", "load" ({"status", "result"}), "execute_return",
+                "probe_event" (summary or {"error"}), "rtquery_s_after" (or "rtquery_s_after_error") and "elapsed_s".
+
+        Raises:
+            ValueError: if the pulse exceeds the GVP bias pulse limit.
         """
         gxsm = self.runner.connect()
         started = time.time()
@@ -4465,6 +5820,15 @@ class TipImprovementActivityController:
         return report
 
     def write_report(self, report, filename):
+        """Write a report dict as JSON into output_dir.
+
+        Args:
+            report (dict): report data (made JSON-safe).
+            filename (str): file name relative to output_dir.
+
+        Returns:
+            str: path of the written file.
+        """
         path = self.output_dir / filename
         path.write_text(json.dumps(self.runner._jsonable(report), indent=2))
         return str(path)
@@ -4493,6 +5857,16 @@ class LandscapeNavigationController:
     CURRENT_OFFSET_REACHABLE_A = 2500.0
 
     def __init__(self, runner=None, output_dir="."):
+        """Create the landscape navigation controller.
+
+        Args:
+            runner (MicroscopeActionRunner | None, optional): runner to use; None creates a dry-run runner.
+                Defaults to None.
+            output_dir (str | Path, optional): directory for plots, reports and landscape memory. Defaults to ".".
+
+        Returns:
+            None.
+        """
         self.runner = runner or MicroscopeActionRunner(dry_run=True)
         self.output_dir = Path(output_dir)
         self.visited_offsets = []
@@ -4509,7 +5883,25 @@ class LandscapeNavigationController:
         output_prefix="landscape_work_area",
         avoid_bumps=True,
     ):
-        """Fetch current scan data and rank flat work-area candidates."""
+        """Fetch current scan data and rank flat work-area candidates.
+
+        Also detects and remembers bumps, assesses the tip, writes a candidate plot and a JSON report, and appends
+        the result to work_area_history.
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+            y_current (int | None, optional): last scanned line; None reads it live. Defaults to None.
+            patch_A (float, optional): candidate patch size, A. Defaults to 80.0.
+            step_A (float, optional): candidate grid step, A. Defaults to 20.0.
+            max_candidates (int, optional): number of candidates kept. Defaults to 12.
+            output_prefix (str, optional): prefix of the written PNG/JSON/NPY files. Defaults to "landscape_work_area".
+            avoid_bumps (bool, optional): skip patches overlapping remembered bumps. Defaults to True.
+
+        Returns:
+            dict: {"timestamp": str, "settings": dict, "fetch_meta": dict, "pixel_size_A": float (A), "tip_quality":
+                dict, "major_bumps": list[dict], "candidates": list of WorkAreaCandidate dicts, "best_candidate":
+                dict | None, "plot": str}.
+        """
         started = time.time()
         settings = self.runner._scan_settings(channel)
         self.runner.remember_scan_site(settings)
@@ -4587,8 +5979,7 @@ class LandscapeNavigationController:
         memory_file="landscape_memory.json",
         avoid_bumps=True,
     ):
-        """
-        Analyze the current scan as a world-coordinate landscape map.
+        """Analyze the current scan as a world-coordinate landscape map.
 
         This is the fuller exploration-memory pass:
         - fetch the current scan image,
@@ -4602,6 +5993,30 @@ class LandscapeNavigationController:
 
         The operation is read-only with respect to the microscope.  It does not
         move ScanX/ScanY or OffsetX/OffsetY.
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+            y_current (int | None, optional): last scanned line; None reads it live. Defaults to None.
+            image (array-like | None, optional): pre-fetched image, shape (ny, nx), A; None fetches it.
+                Defaults to None.
+            meta (dict | None, optional): fetch metadata for a provided image. Defaults to None.
+            settings (dict | None, optional): scan settings; None reads them live. Defaults to None.
+            patch_A (float, optional): work-area patch size, A. Defaults to 80.0.
+            step_A (float, optional): work-area grid step, A. Defaults to 20.0.
+            max_candidates (int, optional): flat candidates kept. Defaults to 12.
+            max_hazards (int, optional): maximum bumps/pits reported. Defaults to 30.
+            max_stepped_regions (int, optional): maximum stepped regions reported. Defaults to 20.
+            max_abnormal_lines (int, optional): maximum abnormal line groups reported. Defaults to 20.
+            output_prefix (str, optional): prefix of the written PNG/JSON/NPY files.
+                Defaults to "current_landscape_world_map".
+            memory_file (str, optional): landscape memory JSON in output_dir. Defaults to "landscape_memory.json".
+            avoid_bumps (bool, optional): skip patches overlapping remembered bumps. Defaults to True.
+
+        Returns:
+            dict: result (also runner.data["last_landscape_world_map"]) with "timestamp", "analysis", "settings",
+                "scan_frame" (footprint dict), "fetch_meta", "pixel_size_A" (A), "tip_quality", "flat_candidates"
+                (list of WorkAreaCandidate dicts), "best_flat_candidate", "hazards" (bumps with world coordinates),
+                "stepped_regions", "abnormal_contrast_lines", "plot" (str) and "notes" (list[str]).
         """
         started = time.time()
         if settings is None:
@@ -4743,14 +6158,23 @@ class LandscapeNavigationController:
         return result
 
     def pixel_to_world_coordinates(self, px, py, settings=None, channel=0):
-        """
-        Convert image pixel coordinates to world OffsetX/Y coordinates.
+        """Convert image pixel coordinates to world OffsetX/Y coordinates.
 
         OffsetX/OffsetY are non-rotated world coordinates for the scan center.
         Pixel coordinates are first converted to right-handed local scan
         coordinates, then rotated by the scan Rotation around that center. The
         top/first scan line is local ScanY = +RangeY/2, the bottom line is
         ScanY = -RangeY/2, and the left image edge is ScanX = -RangeX/2.
+
+        Args:
+            px (float): pixel column (0 = left).
+            py (float): pixel row (0 = top line).
+            settings (dict | None, optional): scan settings; None reads them live. Defaults to None.
+            channel (int, optional): channel used when reading settings. Defaults to 0.
+
+        Returns:
+            dict: ScanGeometry.pixel_record() with "world_x_A", "world_y_A", "ScanX_A", "ScanY_A",
+                "local_scan_x_A", "local_scan_y_A" (float, A), offsets/rotation/pixel size, plus "coordinate_note".
         """
         if settings is None:
             settings = self.runner._scan_settings(channel)
@@ -4764,7 +6188,16 @@ class LandscapeNavigationController:
         return rec
 
     def scan_frame_world_footprint(self, settings=None, channel=0):
-        """Return scan-frame geometry and its world-coordinate corners."""
+        """Return scan-frame geometry and its world-coordinate corners.
+
+        Args:
+            settings (dict | None, optional): scan settings; None reads them live. Defaults to None.
+            channel (int, optional): channel used when reading settings. Defaults to 0.
+
+        Returns:
+            dict: ScanGeometry.footprint() keys ("OffsetX_A", "OffsetY_A", "RangeX_A", "RangeY_A" in A, "PointsX",
+                "PointsY", "Rotation_deg", "corners") plus "pixel_origin" (str) and "world_corners" (same as corners).
+        """
         if settings is None:
             settings = self.runner._scan_settings(channel)
         footprint = ScanGeometry.from_settings(settings).footprint()
@@ -4783,12 +6216,24 @@ class LandscapeNavigationController:
         edge_percentile=96.0,
         min_span_A=1.0,
     ):
-        """
-        Detect tile-scale regions dominated by strong step-edge structure.
+        """Detect tile-scale regions dominated by strong step-edge structure.
 
         The result is intended for landscape memory, not atomic metrology:
         regions with high edge fraction and topographic span are places to
         remember as major stepped/multiple-stepped terrain.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            pixel_size_A (float, optional): pixel size, A. Defaults to 1.0.
+            max_regions (int, optional): maximum regions returned. Defaults to 20.
+            tile_A (float, optional): tile size, A (at least 24 px). Defaults to 100.0.
+            edge_percentile (float, optional): gradient percentile defining edge pixels. Defaults to 96.0.
+            min_span_A (float, optional): smallest 2-98 % height span of a tile, A. Defaults to 1.0.
+
+        Returns:
+            list[dict]: non-overlapping regions sorted by score with "x0_px", "y0_px", "x1_px", "y1_px",
+                "center_px", "center_py" (int), "bbox_px_corners" (4 x [x, y]), "edge_fraction" (float),
+                "span_2_98_A" (A), "score" (float) and "note" (str).
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -4864,14 +6309,30 @@ class LandscapeNavigationController:
         diff_sigma_threshold=5.0,
         min_width_px=1,
     ):
-        """
-        Detect abnormal scan-line contrast from transient tip state changes.
+        """Detect abnormal scan-line contrast from transient tip state changes.
 
         These features are different from real steps or bumps. They often appear
         as a few scan lines with abnormal contrast or offset after a temporary
         tip change, adsorbate pickup, or molecule pickup.  The output is stored
         separately so landscape memory can ignore them as stable terrain while
         still remembering that local image evidence is suspect.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            settings (dict | None, optional): scan settings for world coordinates; None reads them live.
+                Defaults to None.
+            channel (int, optional): channel used when reading settings. Defaults to 0.
+            max_lines (int, optional): maximum groups returned. Defaults to 20.
+            line_sigma_threshold (float, optional): robust-sigma threshold of median/contrast residuals.
+                Defaults to 4.0.
+            diff_sigma_threshold (float, optional): robust-sigma threshold of the line-to-line jump. Defaults to 5.0.
+            min_width_px (int, optional): minimum group height, lines. Defaults to 1.
+
+        Returns:
+            list[dict]: line groups sorted by score with "y0_px", "y1_px", "center_py", "line_count" (int), "score",
+                "median_residual_A", "contrast_residual_A" (A), world extent "world_x_min_A" ... "world_y_max_A",
+                "center_world_x_A", "center_world_y_A" (A), "line_world_endpoints" (list of dicts), "classification"
+                and "interpretation" (str).
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -4984,13 +6445,25 @@ class LandscapeNavigationController:
         threshold_percentile=99.0,
         min_pixels=12,
     ):
-        """
-        Locate a large blob by region centroid rather than single-pixel maximum.
+        """Locate a large blob by region centroid rather than single-pixel maximum.
 
         This is useful for GVP pulse marks, where the highest pixel may be on a
         shoulder or edge while the operator-visible blob center is closer to the
         centroid of the high-contrast region.  World coordinates use the scan
         convention: line 0/top is ScanY=+RangeY/2 and left is ScanX=-RangeX/2.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            settings (dict | None, optional): scan settings; None reads them live. Defaults to None.
+            channel (int, optional): channel used when reading settings. Defaults to 0.
+            search_top_fraction (float, optional): only the top fraction of lines is searched. Defaults to 0.5.
+            threshold_percentile (float, optional): percentile defining blob pixels. Defaults to 99.0.
+            min_pixels (int, optional): minimum blob size, px. Defaults to 12.
+
+        Returns:
+            dict: {"centroid_px", "centroid_py" (float, px), "peak_px", "peak_py" (int), "pixel_count" (int),
+                "threshold" (float, A), "centroid_world", "peak_world" (pixel_to_world_coordinates() dicts),
+                "height_A_line_flat_peak" (float, A), "note" (str)}.
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -5056,12 +6529,25 @@ class LandscapeNavigationController:
         avoid_top_fraction=0.08,
         avoid_edge_fraction=0.04,
     ):
-        """
-        Rank low-slope, low-roughness, blob-free patches as work areas.
+        """Rank low-slope, low-roughness, blob-free patches as work areas.
 
         The score is unit-aware and intentionally conservative: rough patches,
         steep terraces, bright blobs, pits, and recently remembered bumps are
         penalized.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            pixel_size_A (float, optional): pixel size, A. Defaults to 1.0.
+            patch_A (float, optional): patch size, A. Defaults to 80.0.
+            step_A (float, optional): grid step, A. Defaults to 20.0.
+            max_candidates (int, optional): number of candidates returned. Defaults to 12.
+            avoid_bumps (bool, optional): skip patches overlapping remembered bumps. Defaults to True.
+            avoid_top_fraction (float, optional): fraction of top lines excluded. Defaults to 0.08.
+            avoid_edge_fraction (float, optional): fraction of left/right columns excluded. Defaults to 0.04.
+
+        Returns:
+            list[WorkAreaCandidate]: candidates sorted by ascending score (lower = flatter/cleaner); empty if the
+                image is too small.
         """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
@@ -5172,13 +6658,27 @@ class LandscapeNavigationController:
         step_A=20.0,
         max_candidates=12,
     ):
-        """
-        Select a clean patch suitable for a tip-improvement action.
+        """Select a clean patch suitable for a tip-improvement action.
 
         Tip actions must not choose from a thin partial scan or from the very
         top/edge of the image.  This protects against the failure mode where a
         restarted scan has only a few lines and the apparent best patch is not
         a meaningful clean area.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            pixel_size_A (float, optional): pixel size, A. Defaults to 1.0.
+            min_lines (int, optional): minimum number of image lines required. Defaults to 120.
+            patch_A (float, optional): patch size, A. Defaults to 70.0.
+            step_A (float, optional): grid step, A. Defaults to 20.0.
+            max_candidates (int, optional): number of candidates ranked. Defaults to 12.
+
+        Returns:
+            tuple: (best, candidates). best (WorkAreaCandidate) is the top candidate; candidates
+                (list[WorkAreaCandidate]) is the full ranked list.
+
+        Raises:
+            ValueError: if the image has fewer than min_lines lines or no candidate is found.
         """
         arr = np.asarray(image, dtype=float)
         if arr.shape[0] < int(min_lines):
@@ -5209,11 +6709,22 @@ class LandscapeNavigationController:
         include_current=False,
         current_offset=None,
     ):
-        """
-        Propose OffsetX/OffsetY targets for finding a cleaner landscape area.
+        """Propose OffsetX/OffsetY targets for finding a cleaner landscape area.
 
         The step defaults to 80% of the current RangeX so adjacent searches
         overlap enough to maintain context while avoiding known bumps.
+
+        Args:
+            step_A (float | None, optional): grid step, A; None uses 0.8 * RangeX (560 A if no settings are read).
+                Defaults to None.
+            rings (int, optional): number of square rings around the center. Defaults to 1.
+            include_current (bool, optional): include ring 0 (the current offset). Defaults to False.
+            current_offset (tuple[float, float] | None, optional): (OffsetX, OffsetY) center, A; None reads it live.
+                Defaults to None.
+
+        Returns:
+            list[dict]: targets {"OffsetX", "OffsetY" (A), "ring" (int), "step_A" (A), "reachable" (bool)} with
+                "visited": True for offsets already visited.
         """
         if current_offset is None:
             settings = self.runner._scan_settings(0)
@@ -5255,8 +6766,7 @@ class LandscapeNavigationController:
         direction="image_left_below",
         avoid_region_keys=("hazards", "stepped_regions"),
     ):
-        """
-        Propose a partially overlapping OffsetX/Y frame for exploration.
+        """Propose a partially overlapping OffsetX/Y frame for exploration.
 
         Directions named `image_*` are interpreted in the current scan display
         convention: line 0 at top, X pixel to the right, Y pixel downward.  The
@@ -5264,6 +6774,25 @@ class LandscapeNavigationController:
         OffsetX/Y coordinates using the remembered `Rotation`.
 
         This is a planning helper only; it does not move the microscope.
+
+        Args:
+            memory_file (str | Path, optional): landscape memory JSON (relative to output_dir unless absolute).
+                Defaults to "landscape_memory_latest.json".
+            new_range_A (float, optional): range of the new frame, A. Defaults to 800.0.
+            overlap_A (float, optional): requested overlap with the remembered frame, A. Defaults to 250.0.
+            direction (str, optional): shift direction, e.g. "image_left_below" (see _direction_to_local_shift()).
+                Defaults to "image_left_below".
+            avoid_region_keys (tuple[str, ...], optional): memory keys whose regions are scored as overlaps.
+                Defaults to ("hazards", "stepped_regions").
+
+        Returns:
+            dict: {"OffsetX", "OffsetY", "RangeX", "RangeY" (A), "Rotation" (deg), "direction", "requested_overlap_A",
+                "estimated_local_shift_A" and "estimated_world_shift_A" ({"dx", "dy"}, A), "reachable" (bool),
+                "footprint_reachable" (scan_frame_fits_reachable_area() dict), "avoidance_summary" (dict)}.
+
+        Raises:
+            KeyError: if the scan frame lacks range/offset values.
+            ValueError: for an unknown direction.
         """
         memory = self._load_landscape_memory_entry(memory_file)
         frame = self._normalize_memory_scan_frame(memory.get("scan_frame", {}))
@@ -5358,10 +6887,24 @@ class LandscapeNavigationController:
         rotation_deg=None,
         wait_after_s=3.0,
     ):
-        """
-        Set OffsetX/Y and scan size for an exploration frame.
+        """Set OffsetX/Y and scan size for an exploration frame.
 
         This is hardware-changing on a live runner.  It does not start scanning.
+
+        Args:
+            offset_x_A (float): OffsetX of the frame center, A (world).
+            offset_y_A (float): OffsetY of the frame center, A (world).
+            range_A (float, optional): RangeX and RangeY, A. Defaults to 800.0.
+            points (int | None, optional): PointsX/PointsY; None keeps the current values. Defaults to None.
+            rotation_deg (float | None, optional): Rotation, deg; None keeps the current value. Defaults to None.
+            wait_after_s (float, optional): wait before reading back, s. Defaults to 3.0.
+
+        Returns:
+            ActionRecord: trace record; result holds read-back "OffsetX", "OffsetY", "RangeX", "RangeY", "PointsX",
+                "PointsY", "Rotation".
+
+        Raises:
+            ValueError: if the rotated frame does not fit in the reachable area.
         """
         started = time.time()
         footprint = self.scan_frame_fits_reachable_area(
@@ -5441,14 +6984,28 @@ class LandscapeNavigationController:
         stop_on_hazard=True,
         output_prefix="exploration_scan_monitor",
     ):
-        """
-        Monitor an active scan and stop immediately if a major bump/pit appears.
+        """Monitor an active scan and stop immediately if a major bump/pit appears.
 
         Note: image-based hazard checking uses `gxsm.get_slice`. Keep these
         reads sparse and settled; GXSM can scan while image data is fetched, but
         PySHM requests should not be fired back-to-back.
 
         Returns after full scan completion, abort request, or hazard stop.
+
+        Args:
+            channel (int, optional): scan channel. Defaults to 0.
+            poll_s (float, optional): poll interval, s. Defaults to 10.0.
+            chunk_lines (int, optional): lines per get_slice call. Defaults to 80.
+            sigma_threshold (float, optional): robust-sigma bump threshold. Defaults to 7.0.
+            min_abs_height_A (float, optional): smallest |height| counted as hazard, A. Defaults to 5.0.
+            min_lines_before_check (int, optional): lines required before the first check. Defaults to 20.
+            stop_on_hazard (bool, optional): stop the scan when a hazard is found. Defaults to True.
+            output_prefix (str, optional): prefix of the JSON report. Defaults to "exploration_scan_monitor".
+
+        Returns:
+            dict: {"timestamp", "dimensions", "progress" (list of {"elapsed_s", "y_current"}), "hazard_event"
+                (dict | None with "hazards", "y_current", "fetch_meta", ...), "sigma_threshold", "min_abs_height_A",
+                "completed" (bool), "stopped_for_hazard" (bool)}; dry-run returns {"dry_run": True, ...}.
         """
         if self.runner.dry_run:
             return {
@@ -5555,8 +7112,7 @@ class LandscapeNavigationController:
         output_prefix="overlap_exploration",
         execute=True,
     ):
-        """
-        Plan and optionally run a complete overlapping exploration scan.
+        """Plan and optionally run a complete overlapping exploration scan.
 
         Live sequence when execute=True:
         1. plan a partially overlapping OffsetX/Y frame,
@@ -5564,6 +7120,28 @@ class LandscapeNavigationController:
         3. start scan,
         4. monitor for major bump/pit hazards and stop immediately if found,
         5. after completion or stop, run landscape analysis and replan targets.
+
+        Args:
+            memory_file (str | Path, optional): landscape memory JSON. Defaults to "landscape_memory_latest.json".
+            new_range_A (float, optional): range of the new frame, A. Defaults to 800.0.
+            overlap_A (float, optional): requested overlap, A. Defaults to 250.0.
+            direction (str, optional): shift direction. Defaults to "image_left_below".
+            points (int | None, optional): PointsX/PointsY; None keeps the current values. Defaults to None.
+            channel (int, optional): scan channel. Defaults to 0.
+            poll_s (float, optional): monitor poll interval, s. Defaults to 10.0.
+            hazard_sigma_threshold (float, optional): hazard robust-sigma threshold. Defaults to 7.0.
+            min_hazard_height_A (float, optional): smallest hazard |height|, A. Defaults to 5.0.
+            output_prefix (str, optional): prefix of the written reports. Defaults to "overlap_exploration".
+            execute (bool, optional): actually move and scan (ignored on a dry-run runner). Defaults to True.
+
+        Returns:
+            dict: {"timestamp", "plan", "execute", "status"} with status "planned", "blocked_unreachable",
+                "stopped_for_hazard" or "completed_and_analyzed"; live runs add "setup_record", "startscan_return",
+                "monitor", "post_scan_analysis", "next_targets" and "elapsed_s".
+
+        Raises:
+            KeyError: if the remembered scan frame is incomplete.
+            ValueError: if the frame does not fit the reachable area.
         """
         started = time.time()
         plan = self.propose_overlapping_exploration_frame(
@@ -5626,12 +7204,22 @@ class LandscapeNavigationController:
         return result
 
     def move_to_offset(self, offset_x_A, offset_y_A, wait_after_s=3.0):
-        """
-        Move the scan frame center in non-rotated world coordinates.
+        """Move the scan frame center in non-rotated world coordinates.
 
         OffsetX/OffsetY relocate the scan area within the current world
         coordinate system.  The scan view is centered at this position and may
         be rotated around that center by the Rotation parameter.
+
+        Args:
+            offset_x_A (float): target OffsetX, A (world).
+            offset_y_A (float): target OffsetY, A (world).
+            wait_after_s (float, optional): wait before reading back, s. Defaults to 3.0.
+
+        Returns:
+            ActionRecord: trace record; result holds the read-back {"OffsetX", "OffsetY"}.
+
+        Raises:
+            ValueError: if the target exceeds CURRENT_OFFSET_REACHABLE_A.
         """
         started = time.time()
         if not self.offset_is_reachable(offset_x_A, offset_y_A):
@@ -5670,7 +7258,15 @@ class LandscapeNavigationController:
         )
 
     def offset_is_reachable(self, offset_x_A, offset_y_A):
-        """Return whether OffsetX/Y is inside the current reachable world range."""
+        """Return whether OffsetX/Y is inside the current reachable world range.
+
+        Args:
+            offset_x_A (float): OffsetX, A.
+            offset_y_A (float): OffsetY, A.
+
+        Returns:
+            bool: True if both |OffsetX| and |OffsetY| <= CURRENT_OFFSET_REACHABLE_A.
+        """
         return (
             abs(float(offset_x_A)) <= self.CURRENT_OFFSET_REACHABLE_A
             and abs(float(offset_y_A)) <= self.CURRENT_OFFSET_REACHABLE_A
@@ -5685,13 +7281,25 @@ class LandscapeNavigationController:
         rotation_deg=0.0,
         limit_A=None,
     ):
-        """
-        Check whether the full scan footprint fits into reachable OffsetX/Y area.
+        """Check whether the full scan footprint fits into reachable OffsetX/Y area.
 
         The simple center check is not enough for exploration planning: GXSM may
         accept a center OffsetX/Y while the requested scan range would extend
         outside the current XY reachable area.  This checks the rotated world
         coordinates of all four scan-frame corners against +/-limit_A.
+
+        Args:
+            offset_x_A (float): frame center OffsetX, A.
+            offset_y_A (float): frame center OffsetY, A.
+            range_x_A (float): RangeX, A.
+            range_y_A (float | None, optional): RangeY, A; None uses range_x_A. Defaults to None.
+            rotation_deg (float, optional): scan rotation, deg. Defaults to 0.0.
+            limit_A (float | None, optional): reachable half-width, A; None uses CURRENT_OFFSET_REACHABLE_A.
+                Defaults to None.
+
+        Returns:
+            dict: {"fits": bool, "limit_A", "center_reachable" (bool), "max_abs_corner_x_A", "max_abs_corner_y_A",
+                "margin_x_A", "margin_y_A" (A), "corners" (list of {"world_x_A", "world_y_A"}), "reason", "rule"}.
         """
         limit = float(limit_A or self.CURRENT_OFFSET_REACHABLE_A)
         ox = float(offset_x_A)
@@ -5738,12 +7346,22 @@ class LandscapeNavigationController:
         }
 
     def move_tip_to_best_local_work_area(self, analysis=None, wait_after_s=2.0):
-        """
-        Move the tip locally via ScanX/ScanY to the best candidate.
+        """Move the tip locally via ScanX/ScanY to the best candidate.
 
         This stays inside the current scan area and coordinate system; it does
         not move the landscape frame.  Use move_to_offset() for OffsetX/Y
         landscape exploration.
+
+        Args:
+            analysis (dict | None, optional): analyze_current_scan_for_work_area() result with "best_candidate";
+                None uses the last entry of work_area_history. Defaults to None.
+            wait_after_s (float, optional): wait before reading back, s. Defaults to 2.0.
+
+        Returns:
+            ActionRecord: MicroscopeActionRunner.move_to_scan_xy_fields() record.
+
+        Raises:
+            ValueError: if no analysis or no best candidate is available.
         """
         if analysis is None:
             if not self.work_area_history:
@@ -5759,13 +7377,33 @@ class LandscapeNavigationController:
         )
 
     def move_to_best_work_area(self, analysis=None, wait_after_s=2.0):
-        """Backward-compatible alias for local ScanX/ScanY tip positioning."""
+        """Backward-compatible alias for local ScanX/ScanY tip positioning.
+
+        Args:
+            analysis (dict | None, optional): work-area analysis; None uses the latest. Defaults to None.
+            wait_after_s (float, optional): wait before reading back, s. Defaults to 2.0.
+
+        Returns:
+            ActionRecord: move_tip_to_best_local_work_area() record.
+
+        Raises:
+            ValueError: if no analysis or no best candidate is available.
+        """
         return self.move_tip_to_best_local_work_area(
             analysis=analysis,
             wait_after_s=wait_after_s,
         )
 
     def _nearest_recent_bump_px(self, px, py):
+        """Return the pixel distance to the nearest of the last 100 remembered bumps.
+
+        Args:
+            px (float): pixel column.
+            py (float): pixel row.
+
+        Returns:
+            float | None: distance in px, or None if no bump with pixel coordinates is remembered.
+        """
         distances = []
         for bump in self.runner.bump_history[-100:]:
             bx = bump.get("px")
@@ -5775,6 +7413,16 @@ class LandscapeNavigationController:
         return min(distances) if distances else None
 
     def _offset_was_visited(self, offset_x_A, offset_y_A, radius_A):
+        """Check whether an offset lies within radius_A of a previously visited offset.
+
+        Args:
+            offset_x_A (float): OffsetX, A.
+            offset_y_A (float): OffsetY, A.
+            radius_A (float): match radius, A.
+
+        Returns:
+            bool: True if a visited offset is within radius_A.
+        """
         for site in self.visited_offsets:
             try:
                 dist = np.hypot(
@@ -5788,6 +7436,21 @@ class LandscapeNavigationController:
         return False
 
     def _load_landscape_memory_entry(self, memory_file):
+        """Load the most recent landscape memory entry.
+
+        Looks for output_dir / memory_file, then memory_file as given; falls back to the last work_area_history
+        entry if neither exists.
+
+        Args:
+            memory_file (str | Path): memory JSON (a list of entries, {"entries": [...]}, or a single entry dict).
+
+        Returns:
+            dict: the latest memory entry.
+
+        Raises:
+            FileNotFoundError: if no file exists and work_area_history is empty.
+            ValueError: if the memory file holds no entries.
+        """
         path = self.output_dir / memory_file
         if not path.exists():
             path = Path(memory_file)
@@ -5808,6 +7471,17 @@ class LandscapeNavigationController:
         return data
 
     def _normalize_memory_scan_frame(self, frame):
+        """Normalize a remembered scan frame to canonical keys.
+
+        Fills "RangeX_A", "RangeY_A", "OffsetX_A", "OffsetY_A" (A) and "Rotation_deg" (deg) from known aliases, and
+        builds "world_corners" from a "world_footprint_corners" list when needed.
+
+        Args:
+            frame (dict | None): scan frame dict from memory or scan_frame_world_footprint().
+
+        Returns:
+            dict: normalized copy of the frame.
+        """
         normalized = dict(frame or {})
         aliases = {
             "RangeX_A": ("RangeX_A", "RangeX", "range_x_A"),
@@ -5838,6 +7512,21 @@ class LandscapeNavigationController:
         return normalized
 
     def _direction_to_local_shift(self, direction, shift_x, shift_y):
+        """Map an image-direction name to a local scan shift.
+
+        Args:
+            direction (str): e.g. "image_left", "image_down", "image_left_below", "image_right_up"
+                (case-insensitive, "-" allowed for "_").
+            shift_x (float): shift magnitude along local X, A.
+            shift_y (float): shift magnitude along image rows, A.
+
+        Returns:
+            tuple[float, float]: (dx, dy) local shift, A, as listed in the direction mapping (image-down gives
+                positive dy).
+
+        Raises:
+            ValueError: for an unknown direction.
+        """
         direction = str(direction).lower().replace("-", "_")
         mapping = {
             "image_left": (-shift_x, 0.0),
@@ -5866,6 +7555,20 @@ class LandscapeNavigationController:
         new_range_A,
         avoid_region_keys=("hazards", "stepped_regions"),
     ):
+        """Count remembered avoid-regions inside or near a planned exploration frame.
+
+        Args:
+            target (dict): planned frame with "OffsetX", "OffsetY" (A).
+            memory (dict): landscape memory entry.
+            new_range_A (float): range of the planned frame, A.
+            avoid_region_keys (tuple[str, ...], optional): memory keys to check.
+                Defaults to ("hazards", "stepped_regions").
+
+        Returns:
+            dict: {"known_avoid_regions_inside_new_frame": list, "known_avoid_regions_near_new_frame": list (within
+                150 A of the frame), "inside_count": int, "near_count": int, "note": str}; each region record has
+                "source", "world_x_A", "world_y_A" and "distance_to_center_A" (A).
+        """
         center_x = float(target["OffsetX"])
         center_y = float(target["OffsetY"])
         half = float(new_range_A) / 2.0
@@ -5900,6 +7603,15 @@ class LandscapeNavigationController:
         }
 
     def _memory_item_world_center(self, item):
+        """Extract a world-coordinate center from a memory item.
+
+        Args:
+            item (dict): hazard/region record with world_x_A/world_y_A, center_world_x_A/center_world_y_A, or
+                bbox_world_corners.
+
+        Returns:
+            tuple[float | None, float | None]: (world_x_A, world_y_A) in A, or (None, None) if unavailable.
+        """
         for x_key, y_key in (
             ("world_x_A", "world_y_A"),
             ("center_world_x_A", "center_world_y_A"),
@@ -5924,7 +7636,18 @@ class LandscapeNavigationController:
         memory_file="landscape_memory.json",
         latest_file="landscape_memory_latest.json",
     ):
-        """Append a compact world-map entry to persistent exploration memory."""
+        """Append a compact world-map entry to persistent exploration memory.
+
+        Also overwrites the latest_file with the new entry.
+
+        Args:
+            analysis (dict): analyze_current_scan_landscape_map() result.
+            memory_file (str, optional): memory JSON in output_dir. Defaults to "landscape_memory.json".
+            latest_file (str, optional): latest-entry JSON in output_dir. Defaults to "landscape_memory_latest.json".
+
+        Returns:
+            str: path of the memory file.
+        """
         path = self.output_dir / memory_file
         latest_path = self.output_dir / latest_file
         if path.exists():
@@ -5961,12 +7684,20 @@ class LandscapeNavigationController:
         archive_existing=True,
         reason="operator requested clean world map",
     ):
-        """
-        Reset landscape exploration memory for a new hyper-space/coarse area.
+        """Reset landscape exploration memory for a new hyper-space/coarse area.
 
         This is file/in-memory bookkeeping only. It does not move the
         microscope.  When archive_existing=True, the previous memory files are
         renamed with a timestamp before the clean files are created.
+
+        Args:
+            memory_file (str, optional): memory JSON in output_dir. Defaults to "landscape_memory.json".
+            latest_file (str, optional): latest-entry JSON in output_dir. Defaults to "landscape_memory_latest.json".
+            archive_existing (bool, optional): rename existing files with a timestamp first. Defaults to True.
+            reason (str, optional): reason stored in the new memory. Defaults to "operator requested clean world map".
+
+        Returns:
+            dict: {"timestamp", "reason", "memory_file", "latest_file", "archived" (list[str]), "status": "reset"}.
         """
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         paths = [self.output_dir / memory_file, self.output_dir / latest_file]
@@ -6020,12 +7751,21 @@ class LandscapeNavigationController:
         memory_file="landscape_memory.json",
         latest_file="landscape_memory_latest.json",
     ):
-        """
-        Mark the current scan frame as rejected/hazardous in landscape memory.
+        """Mark the current scan frame as rejected/hazardous in landscape memory.
 
         Use this when operator vision or live microscope context is more
         reliable than a thin partial scan.  It is read-only with respect to the
         microscope: it only reads current geometry and writes memory files.
+
+        Args:
+            reason (str, optional): rejection reason. Defaults to "operator observed unexpected huge bumps".
+            channel (int, optional): channel used to read settings. Defaults to 0.
+            memory_file (str, optional): memory JSON in output_dir. Defaults to "landscape_memory.json".
+            latest_file (str, optional): latest-entry JSON in output_dir. Defaults to "landscape_memory_latest.json".
+
+        Returns:
+            dict: entry {"timestamp", "type": "rejected_landscape_frame", "reason", "scan_frame" (footprint dict),
+                "status": "avoid_for_future_exploration"}.
         """
         settings = self.runner._scan_settings(channel)
         frame = self.scan_frame_world_footprint(settings=settings, channel=channel)
@@ -6071,6 +7811,18 @@ class LandscapeNavigationController:
         output_path="landscape_candidates.png",
         title="Landscape candidates",
     ):
+        """Plot the scan image with bump markers and the top 8 numbered work-area candidates.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            candidates (list[WorkAreaCandidate]): ranked candidates (px/py attributes).
+            bumps (list[dict] | None, optional): bumps with "px"/"py". Defaults to None.
+            output_path (str | Path, optional): PNG file. Defaults to "landscape_candidates.png".
+            title (str, optional): plot title. Defaults to "Landscape candidates".
+
+        Returns:
+            str: path of the written PNG.
+        """
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -6117,7 +7869,21 @@ class LandscapeNavigationController:
         output_path="landscape_world_map.png",
         title="Landscape world map",
     ):
-        """Plot flat candidates, hazards, and stepped regions on scan pixels."""
+        """Plot flat candidates, hazards, and stepped regions on scan pixels.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+            candidates (list[WorkAreaCandidate] | None, optional): flat candidates; top 10 are numbered.
+                Defaults to None.
+            hazards (list[dict] | None, optional): hazards with "px"/"py". Defaults to None.
+            stepped_regions (list[dict] | None, optional): regions with x0_px/y0_px/x1_px/y1_px boxes. Defaults to None.
+            abnormal_lines (list[dict] | None, optional): line groups with y0_px/y1_px/center_py. Defaults to None.
+            output_path (str | Path, optional): PNG file. Defaults to "landscape_world_map.png".
+            title (str, optional): plot title. Defaults to "Landscape world map".
+
+        Returns:
+            str: path of the written PNG.
+        """
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
@@ -6191,10 +7957,26 @@ class LandscapeNavigationController:
         return str(output_path)
 
     def _leveled_line_flattened(self, image):
+        """Plane-level an image, then subtract each line's median.
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+
+        Returns:
+            np.ndarray, shape (ny, nx), float: leveled and line-flattened image, A.
+        """
         plane = self._plane_leveled(image)
         return plane - np.nanmedian(plane, axis=1, keepdims=True)
 
     def _plane_leveled(self, image):
+        """Subtract a least-squares plane from an image (median only if < 3 finite pixels).
+
+        Args:
+            image (array-like, shape (ny, nx), float): topography, A.
+
+        Returns:
+            np.ndarray, shape (ny, nx), float: plane-leveled image, A.
+        """
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
         y_grid, x_grid = np.mgrid[:ny, :nx]
@@ -6212,6 +7994,15 @@ class LandscapeNavigationController:
         return arr - (coeffs[0] * x_grid + coeffs[1] * y_grid + coeffs[2])
 
     def _running_median_1d(self, values, window=31):
+        """Compute a centered running median, ignoring NaN.
+
+        Args:
+            values (array-like, shape (n,), float): input samples.
+            window (int, optional): window length; forced odd and >= 3. Defaults to 31.
+
+        Returns:
+            np.ndarray, shape (n,), float: running median.
+        """
         arr = np.asarray(values, dtype=float)
         n = len(arr)
         if n == 0:
@@ -6228,6 +8019,14 @@ class LandscapeNavigationController:
         return out
 
     def _robust_sigma(self, values):
+        """Estimate a robust standard deviation (1.4826 * MAD, falling back to std).
+
+        Args:
+            values (array-like, float): samples; non-finite values are ignored.
+
+        Returns:
+            float: robust sigma in the units of values, or 0.0 if it cannot be estimated.
+        """
         arr = np.asarray(values, dtype=float)
         arr = arr[np.isfinite(arr)]
         if len(arr) == 0:
@@ -6241,6 +8040,14 @@ class LandscapeNavigationController:
         return float(std) if std > 0 and np.isfinite(std) else 0.0
 
     def _contiguous_true_groups(self, mask):
+        """Find runs of consecutive True values.
+
+        Args:
+            mask (Sequence[bool] | np.ndarray, shape (n,), bool): 1D mask.
+
+        Returns:
+            list[tuple[int, int]]: inclusive (start, end) indices of each True run.
+        """
         groups = []
         start = None
         for idx, value in enumerate(mask):
@@ -6254,6 +8061,16 @@ class LandscapeNavigationController:
         return groups
 
     def _connected_component(self, mask, seed_x, seed_y):
+        """Return the 8-connected component of a mask containing a seed pixel.
+
+        Args:
+            mask (array-like, shape (ny, nx), bool): candidate mask.
+            seed_x (int): seed column.
+            seed_y (int): seed row.
+
+        Returns:
+            np.ndarray, shape (ny, nx), bool: component mask; all False if the seed is outside or not set.
+        """
         mask = np.asarray(mask, dtype=bool)
         ny, nx = mask.shape
         if not (0 <= seed_x < nx and 0 <= seed_y < ny) or not mask[seed_y, seed_x]:
@@ -6271,6 +8088,15 @@ class LandscapeNavigationController:
         return component
 
     def _boxes_overlap_fraction(self, a, b):
+        """Return the overlap of two pixel boxes relative to the smaller box area.
+
+        Args:
+            a (dict): box with inclusive "x0_px", "y0_px", "x1_px", "y1_px".
+            b (dict): box with the same keys.
+
+        Returns:
+            float: intersection area / min(area_a, area_b), 0.0 if disjoint.
+        """
         x0 = max(a["x0_px"], b["x0_px"])
         y0 = max(a["y0_px"], b["y0_px"])
         x1 = min(a["x1_px"], b["x1_px"])
@@ -6283,6 +8109,15 @@ class LandscapeNavigationController:
         return intersection / max(min(area_a, area_b), 1.0)
 
     def write_report(self, report, filename):
+        """Write a report dict as JSON into output_dir.
+
+        Args:
+            report (dict): report data (made JSON-safe).
+            filename (str): file name relative to output_dir.
+
+        Returns:
+            str: path of the written file.
+        """
         path = self.output_dir / filename
         path.write_text(json.dumps(self.runner._jsonable(report), indent=2))
         return str(path)

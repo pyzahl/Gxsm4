@@ -1,0 +1,102 @@
+{
+  "_doc": "Recognition task table (see recognition/__init__.py). impl = 'module:function' imported from the project folder; params = keyword defaults (caller keywords win); contract = what a replacement must accept and return. Local overrides go to recognition/tasks.local.json (not versioned). key/chans = scan key and {channel name: .nc path} from spm_session_review.group_scan_files.",
+
+  "tip_state": {
+    "impl": "spm_observers:scan_tip_state",
+    "doc": "Tip state from one scan: gap, reference-gap check, base dF on flat terrace, dF steps/trend, noise and double-tip flags.",
+    "params": {},
+    "contract": {
+      "inputs": "key (str), chans (dict[str, str]), rows_done (int | None) = rows scanned so far (live scan)",
+      "returns": "dict: name, t_start, t_end, mode, bias_V, setpoint_nA, ampl_set_mV, range_A, nx, ny, rows_done, offset_A, at_ref_gap (bool), base_dF_flat_Hz, base_dF_last_Hz, dF_flat_spread_Hz, dF_step_Hz, dF_step_row, dF_trend_Hz, dF_error, unstable (bool), double_tip, z_line_residual_A, quality, flags, bad_tip_flags, fresh_window"
+    },
+    "tags": ["scan", "tip"]
+  },
+
+  "feature_map": {
+    "impl": "spm_observers:feature_map",
+    "doc": "Features of an STM topography frame (islands, chains, molecule clusters, dots, hazards, dip mounds) in world coordinates.",
+    "params": {},
+    "contract": {
+      "inputs": "key (str | None), chans (dict | None); keywords dip_xy (list[[x, y]] A), height_thr_A (0.8), max_px (400), hazard_height_A, scan (loaded scan dict instead of key/chans), window ((r0, r1, c0, c1) px)",
+      "returns": "dict: name, coords_note, frame {offset_A, range_A, ...}, features (list of {kind, xy, local_xy, pixel, length_A, width_A, height_A, ...}), hazards, ...; or {name, error}"
+    },
+    "tags": ["scan", "features"]
+  },
+
+  "sharpness_trend": {
+    "impl": "spm_observers:scan_sharpness_blocks",
+    "doc": "In-scan tip trend from the feature PSF in sliding quarter-frame windows: blur (tip degrading) or sharpen (e.g. CO pickup).",
+    "params": {},
+    "contract": {
+      "inputs": "key (str), chans (dict), rows_done (int | None)",
+      "returns": "dict: name, blocks (list of per-window PSF dicts), block_rows (int), blur (dict | None: row, core_A, ...), sharpen (dict | None)"
+    },
+    "tags": ["scan", "tip"]
+  },
+
+  "afm_target_refine": {
+    "impl": "spm_observers:afm_target_refine",
+    "doc": "Move an AFM target position onto the molecule core in the latest STM scan.",
+    "params": {"height_thr_A": 0.8, "core_A": 3.0},
+    "contract": {
+      "inputs": "s (scan dict from spm_session_review.load_scan), center ([x, y] world A), ext_A (float target extent A)",
+      "returns": "dict {xy [x, y] A, scan, orig_on_molecule (bool), density, shift_A} or None (no molecule near the target)"
+    },
+    "tags": ["scan", "features", "afm"]
+  },
+
+  "ribbon_pairs": {
+    "impl": "spm_observers:ribbon_pairs",
+    "doc": "Ribbon pairs / contacts between ribbons (goal observer, e.g. four_ring_fusion).",
+    "params": {},
+    "contract": {
+      "inputs": "key (str), chans (dict); keywords scan, window, height_thr_A (0.8), max_pair_gap_A (45), max_angle_deg (12)",
+      "returns": "dict: name, n_ribbons, ribbon_widths_A, calibration, pairs (list), singles, hazards, pixel_A, frame; or {name, error, pairs: []}"
+    },
+    "tags": ["scan", "features", "goal_observer"]
+  },
+
+  "afm_image_quality": {
+    "impl": "recognition.adapters:afm_image_quality",
+    "doc": "Far / close / good judgement of a live constant-height dF image (afm_quality patch classifier).",
+    "params": {"stride": 8},
+    "contract": {
+      "inputs": "dF (ndarray (ny, nx) Hz), px_A (float); keyword exclude (bool ndarray (ny, nx) | None)",
+      "returns": "dict {verdict far|close|good|limited|none, molecule {far, close, good}, fractions, cls_map, img, scale} or {error}"
+    },
+    "tags": ["afm", "live"]
+  },
+
+  "psf_quality": {
+    "impl": "spm_session_review:psf_quality",
+    "doc": "Feature-PSF tip portrait of a topography patch: core diameter, tail asymmetry (shadow).",
+    "params": {},
+    "contract": {
+      "inputs": "z (ndarray (ny, nx) A), dx (float A/px)",
+      "returns": "tuple (q dict {psf_core_A, psf_asym, psf_n, ...}, P ndarray | None averaged feature profile)"
+    },
+    "tags": ["tip"]
+  },
+
+  "double_tip": {
+    "impl": "spm_session_review:double_tip_metric",
+    "doc": "Double-tip metric from the autocorrelation of a high-passed topography.",
+    "params": {},
+    "contract": {
+      "inputs": "z (ndarray (ny, nx) A), dx (float A/px), dy (float A/px)",
+      "returns": "dict {dt_peak, dt_dx_A, dt_dy_A, dt_dist_A, dt_peak2, dt_periodic} or {} (too small / flat)"
+    },
+    "tags": ["tip"]
+  },
+
+  "co_tip_vision": {
+    "impl": "recognition.adapters:vision_json",
+    "doc": "Vision-language model check of a finished scan: is the tip CO-terminated (halo / sharp features)? Shadow advice only.",
+    "params": {"model": null, "host": null, "timeout": 300},
+    "contract": {
+      "inputs": "prompt (str with the JSON schema), images (list[str] PNG paths)",
+      "returns": "dict: the model's JSON answer (spm_advisor.CO_SCHEMA keys) + _backend, _latency_s, raw"
+    },
+    "tags": ["vision", "llm", "tip"]
+  }
+}

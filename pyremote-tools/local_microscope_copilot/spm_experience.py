@@ -43,6 +43,14 @@ SUBSTRATE_RE = re.compile(r"(Au|Ag|Cu|Pt|Ir|Ni|Pd|Rh|Ru)[-_ ]?\(?(111|110|100|00
 
 
 def substrate_of(session):
+    """Guess the substrate from a session folder name.
+
+    Args:
+        session (str | None): session name, e.g. "2026-12-01-Au111-CO".
+
+    Returns:
+        str: normalised substrate such as "Au111", or the matched text (e.g. "HOPG", "NaCl"); "?" if none.
+    """
     m = SUBSTRATE_RE.search(session or "")
     if not m:
         return "?"
@@ -53,6 +61,14 @@ def substrate_of(session):
 
 
 def fnum(x):
+    """Convert a value to a finite float.
+
+    Args:
+        x (Any): value to convert.
+
+    Returns:
+        float | None: the finite float, or None if not convertible or not finite.
+    """
     try:
         x = float(x)
         return x if math.isfinite(x) else None
@@ -61,6 +77,15 @@ def fnum(x):
 
 
 def pick(d, keys):
+    """Return the subset of a dict with the given keys and non-None values.
+
+    Args:
+        d (dict | None): source dict.
+        keys (Iterable[str]): keys to keep.
+
+    Returns:
+        dict: {key: d[key]} for keys present with a non-None value.
+    """
     d = d or {}
     return {k: d[k] for k in keys if k in d and d[k] is not None}
 
@@ -69,14 +94,32 @@ REF_BIAS_V, REF_SETPOINT_NA = 0.1, 0.01     # operator's dF tip-quality referenc
 
 
 def at_ref_gap(s):
-    """dF tip-quality values are only comparable at the reference STM gap (feedback on, 100 mV / 10 pA)"""
+    """dF tip-quality values are only comparable at the reference STM gap (feedback on, 100 mV / 10 pA)
+
+    Args:
+        s (dict | None): scan record with "bias_V" (V), "setpoint_nA" (nA) and "mode".
+
+    Returns:
+        bool: True if |bias| is within 10 % of 0.1 V, the setpoint within 20 % of 0.01 nA and the mode
+        is not "CH-AFM".
+    """
     b, i = fnum((s or {}).get("bias_V")), fnum((s or {}).get("setpoint_nA"))
     return (b is not None and i is not None and abs(abs(b) - REF_BIAS_V) <= 0.1 * REF_BIAS_V
             and abs(i - REF_SETPOINT_NA) <= 0.2 * REF_SETPOINT_NA and (s or {}).get("mode") != "CH-AFM")
 
 
 def scan_state(s):
-    """compact tip/scan state of a scan record"""
+    """compact tip/scan state of a scan record
+
+    Args:
+        s (dict | None): scan record from a review timeline.json.
+
+    Returns:
+        dict | None: "name", "t_start", "t_end" (epoch s), "mode", "complete_frac", "rows_done", "frame"
+        (see frame_of()), the SCAN_KEYS parameters present (bias_V, setpoint_nA, speed_A_s, ...), "T_head_K"
+        (float | None, mean head temperature K), "quality" (dict of STATE_KEYS metrics), "flags" (list) and
+        "ref_gap" (bool); None for an empty record.
+    """
     if not s:
         return None
     return {"name": s.get("name"), "t_start": s.get("t_start"), "t_end": s.get("t_end"),
@@ -88,13 +131,32 @@ def scan_state(s):
 
 
 def frame_of(s):
+    """Extract the scan frame of a scan record.
+
+    Args:
+        s (dict): scan record with "offsetx", "offsety", "rangex", "rangey" (A), "nx", "ny", "alpha" (deg).
+
+    Returns:
+        dict: "x", "y" (float | None, frame center A), "w", "h" (float | None, frame size A),
+        "nx", "ny" (pixel counts), "alpha" (float | None, rotation deg).
+    """
     rx, ry = fnum(s.get("rangex")), fnum(s.get("rangey"))
     return {"x": fnum(s.get("offsetx")), "y": fnum(s.get("offsety")), "w": rx, "h": ry,
             "nx": s.get("nx"), "ny": s.get("ny"), "alpha": fnum(s.get("alpha"))}
 
 
 def relation(prev, cur):
-    """exploration move from frame prev to frame cur"""
+    """exploration move from frame prev to frame cur
+
+    Classification by frame size ratio and center distance.
+
+    Args:
+        prev (dict | None): previous frame (see frame_of()); None for the first scan.
+        cur (dict): current frame.
+
+    Returns:
+        str: "start", "repeat", "zoom_in", "zoom_out", "mosaic", "pan", "new", or "?" if data is missing.
+    """
     if not prev:
         return "start"
     a, b = prev, cur
@@ -116,6 +178,16 @@ def relation(prev, cur):
 
 
 def load_sessions(root, users=None):
+    """Iterate over all reviewed sessions (timeline.json files) below the data root.
+
+    Args:
+        root (str): BNLBox root folder containing <user>/_spm-review/<session>/timeline.json.
+        users (Iterable[str] | None, optional): only these user folders; None for all. Defaults to None.
+
+    Yields:
+        tuple: (user, session, timeline) -- user (str), session (str), timeline (dict, parsed JSON with
+        "scans" and "interventions"). Unreadable files are skipped with a warning on stderr.
+    """
     for tl in sorted(glob.glob(os.path.join(root, "*", "_spm-review", "*", "timeline.json"))):
         user = tl.split(os.sep)[-4]
         if users and user not in users:
@@ -130,6 +202,14 @@ def load_sessions(root, users=None):
 
 
 def action_kind(v):
+    """Classify a GVP record of an intervention as a tip-shaping action.
+
+    Args:
+        v (dict): GVP record with "kind" (str) and "z_action" (dict with "type").
+
+    Returns:
+        str | None: "z_dip", "bias_pulse", "dF_z", or None for non tip-shaping (STS, time spectra, ...).
+    """
     zt = v.get("z_action") or {}
     k = v.get("kind") or ""
     if zt.get("type") == "crash" or "Z-dip" in k:
@@ -142,6 +222,13 @@ def action_kind(v):
 
 
 def main():
+    """Command line entry point: write tip_actions.jsonl, scan_sequences.jsonl and summary.md.
+
+    Options: --root, --out, --users, --followup-min (see the module docstring).
+
+    Returns:
+        None.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=BNL_ROOT)
     ap.add_argument("--out", default=DEFAULT_OUT)
@@ -263,6 +350,16 @@ def main():
     LAB = ("improved", "improved?", "unchanged", "mixed", "worse?", "worse", "unknown")
 
     def table(title, d, first="bin"):
+        """Render a Markdown table of outcome label counts per bin.
+
+        Args:
+            title (str): table heading.
+            d (dict): bin -> collections.Counter of outcome labels.
+            first (str, optional): header of the first column. Defaults to "bin".
+
+        Returns:
+            list[str]: Markdown lines including a trailing empty line.
+        """
         rows = [f"### {title}", "", f"| {first} | n | " + " | ".join(LAB) + " | improved share |",
                 "|---|---|" + "---|" * len(LAB) + "---|"]
         for k in sorted(d, key=lambda k: -sum(d[k].values())):

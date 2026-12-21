@@ -20,12 +20,37 @@ POINTS_MAX = 4096
 
 
 def fine_enough(pixel_A):
-    """a 'fine STM zoom' in the sense of the plan tests"""
+    """a 'fine STM zoom' in the sense of the plan tests
+
+    Args:
+        pixel_A (float | None): pixel size in A.
+
+    Returns:
+        bool: True if pixel_A <= FINE_STM_PX + 0.05 (0.75 A); False for None.
+    """
     return pixel_A is not None and float(pixel_A) <= FINE_STM_PX + 0.05
 
 
 def scan_setup(range_A, pixel_A=None, mode="stm", quality="quick", lines_per_s=None):
-    """quality: 'quick' (check, overview, map, tip check) or 'quality' (zoom images to judge); AFM: quick/nice/best"""
+    """quality: 'quick' (check, overview, map, tip check) or 'quality' (zoom images to judge); AFM: quick/nice/best
+
+    Compute the clamped scan geometry and speed for an agent scan. STM: range <= 4000 A, pixel >= 0.7 A
+    (default range/400), speed = range * lines/s (clamped to 0.5..3 lines/s and <= 700 A/s). AFM: pixel
+    0.08..0.2 A, speed from AFM_SPEED. Points are capped at POINTS_MAX and at least 32.
+
+    Args:
+        range_A (float): requested frame size in A.
+        pixel_A (float | None, optional): requested pixel size in A; None for the policy default. Defaults to None.
+        mode (str, optional): "stm" or "afm". Defaults to "stm".
+        quality (str, optional): STM "quick" or "quality"; AFM "quick", "nice", "best" (or "noisy" speed).
+            Defaults to "quick".
+        lines_per_s (float | None, optional): STM line rate override in lines/s. Defaults to None.
+
+    Returns:
+        dict: "range_A" (float, A), "pixel_A" (float, A), "points" (int), "speed_A_s" (float, A/s),
+        "line_time_s" (float, s, forward line), "total_min" (float, min, forward + return for all lines),
+        "mode" (str), "notes" (list[str], clamping notes).
+    """
     """-> {range_A, pixel_A, points, speed_A_s, line_time_s, total_min, notes}"""
     notes = []
     r = float(range_A)
@@ -66,11 +91,19 @@ if __name__ == "__main__":
 # ---- CO pick (procedures/co_tip.md, ```co_pick block): hard limits, enforced in code (operator, 2026-12-09) ----
 CO_PICK_LIMITS = {"bias_mV_abs": (20.0, 400.0), "current_pA": (0.5, 50.0), "speed_A_s": (10.0, 700.0)}
 CO_PICK_DEFAULTS = {"bias_mV": 100.0, "current_pA": 10.0, "speed_A_s": 380.0, "range_A": 400.0, "pixel_A": 1.0,
-                    "scans_before_asking": 6}
+                    "scans_before_asking": 6, "repeats_per_area": 3}
 
 
 def parse_co_pick(md_text):
-    """the ```co_pick block(s) of co_tip.md text -> dict (key: value per line, '#' comments)"""
+    """the ```co_pick block(s) of co_tip.md text -> dict (key: value per line, '#' comments)
+
+    Args:
+        md_text (str | None): Markdown text of procedures/co_tip.md.
+
+    Returns:
+        dict: key -> value (float if numeric, else str), e.g. "bias_mV", "current_pA", "speed_A_s",
+        "range_A", "pixel_A", "scans_before_asking", "repeats_per_area".
+    """
     out = {}
     blk = False
     for ln in (md_text or "").splitlines():
@@ -89,7 +122,18 @@ def parse_co_pick(md_text):
 
 
 def check_co_pick(P):
-    """hard limits -- returns a list of violations (empty = ok). Values are never clamped silently."""
+    """hard limits -- returns a list of violations (empty = ok). Values are never clamped silently.
+
+    Args:
+        P (dict): CO pick parameters with "bias_mV" (mV), "current_pA" (pA), "speed_A_s" (A/s),
+            "pixel_A" (A) and "range_A" (A).
+
+    Returns:
+        list[str]: human-readable limit violations; empty if all values are within CO_PICK_LIMITS.
+
+    Raises:
+        KeyError: if a required parameter is missing.
+    """
     L, bad = CO_PICK_LIMITS, []
     b, c, v = abs(float(P["bias_mV"])), float(P["current_pA"]), float(P["speed_A_s"])
     if not L["bias_mV_abs"][0] <= b <= L["bias_mV_abs"][1]:
@@ -121,6 +165,20 @@ CO_AFM_TEST_DF_RANGE = (0.5, 5.0)
 
 
 def parse_co_rules(md_text):
+    """Parse the ```co_pick_if_no_pickup escalation rules of co_tip.md.
+
+    Rule syntax per line: "every|after <n> scans: <action>", actions tip_tune, bias, current, pulse, afm_test,
+    ask_operator (see the comment block above).
+
+    Args:
+        md_text (str | None): Markdown text of procedures/co_tip.md.
+
+    Returns:
+        tuple: (rules, bad) -- rules (list[dict]): "when" ("every"/"after"), "n" (int >= 1), "text" (str),
+        "action" (str) plus action fields "depth_A" (A) and "bias_mV" (mV) for tip_tune, "value" (mV or pA)
+        for bias/current, "pulse_V" (V) for pulse, "df_max_Hz" (Hz) for afm_test; bad (list[str]):
+        lines that were not understood.
+    """
     import re
     rules, bad, blk = [], [], False
     for ln in (md_text or "").splitlines():
@@ -159,7 +217,15 @@ def parse_co_rules(md_text):
 
 
 def check_co_rule(r):
-    """hard limits for a rule; [] = ok"""
+    """hard limits for a rule; [] = ok
+
+    Args:
+        r (dict): rule from parse_co_rules().
+
+    Returns:
+        list[str]: limit violations (dip depth, dip bias, pulse voltage, afm_test dF limit, bias, current);
+        empty if ok.
+    """
     L = CO_PICK_LIMITS
     if r["action"] == "tip_tune":
         out = []

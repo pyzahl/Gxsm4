@@ -1,0 +1,74 @@
+\chapter{Reference}
+\label{ch:reference}
+
+\section{Files of the copilot}
+\begin{longtable}{@{}p{0.42\linewidth} p{0.54\linewidth}@{}}
+  \toprule
+  \textbf{File} & \textbf{Content} \\
+  \midrule
+  \endhead
+  \file{microscope\_gradio\_gui.py} & the browser GUI; start it through \file{copilot\_services.sh} \\
+  \file{copilot\_agent/} & the \tab{SPM Agent}: \file{loop.py} (the agentic loop: watch, think, decide, execute, record), \file{tasks/} (plan builders), \file{skills/} (step implementations), \file{live\_view.py} (live picture and analysis), \file{gui/} (tabs); \file{microscope\_gradio\_agent.py} remains as a compatibility import \\
+  \file{recognition/} & image and feature recognition looked up by task name in \file{tasks.json}; \file{tasks.local.json} swaps a detector or model without code changes \\
+  \file{microscope\_actions.py} & the controller: scans, navigation, tip analysis, GVP programs \\
+  \file{microscope\_coordinates.py} & conversions between scan pixels, local \AA, world offsets and monitor volts \\
+  \file{spm\_goals.py} & goals, the playbook, the ledger, the discussion, the knowledge loader \\
+  \file{spm\_scan\_policy.py} & the procedure blocks (\cmd{co\_pick}, rules) and their hard limits \\
+  \file{spm\_observers.py}, \file{spm\_agent.py} & the feature map of a scan and the scoring of candidates \\
+  \file{spm\_scan\_watch.py} & the live scan reader \\
+  \file{spm\_advisor.py} & the shadow advisor \\
+  \file{spm\_session\_review.py} & the session review: scans, GVP actions and the tip over a session \\
+  \file{gxsm4process.py} & the PyRemote shared-memory bridge to GXSM4 \\
+  \file{agent/} & instructions, memory, knowledge, goals \\
+  \file{logs/} & the advisor's log and images (not published) \\
+  \file{*\_config.json} & model, controller and GUI settings \\
+  \bottomrule
+\end{longtable}
+
+\section{Steer commands}
+See section~\ref{sec:steer}. In short:
+\begin{lstlisting}
+#3 zoom [len] | #3 afm | #2 avoid        objects of the live scan picture
+P12 zoom | P12 afm | P12 focus           candidates of the goal
+zoom x y [len] | afm x y                 world coordinates in Angstrom
+co on | co off | co reset                CO tip seen / lost / count again
+advisor good | advisor bad               rate the last advice
+new site [scan#]                         coarse move done
+anything else                            advice for the planner
+\end{lstlisting}
+
+\section{Limits and defaults}
+\begin{longtable}{@{}p{0.52\linewidth} p{0.44\linewidth}@{}}
+  \toprule
+  \textbf{Setting} & \textbf{Value} \\
+  \midrule
+  \endhead
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}CO pickup}}} \\
+  bias, current & $|$bias$|$ 20--400\,mV, current $\le$ 50\,pA \\
+  speed, pixel, range & 10--700\,\AA/s, $\ge$ 0.7\,\AA, $\le$ 4000\,\AA \\
+  \cmd{tip\_tune} depth & auto up to 7\,\AA, at most 20\,\AA \\
+  \cmd{pulse} & auto up to $\pm$2\,V, at most $\pm$4\,V \\
+  \cmd{afm\_test} tip limit & base dF better than $-3.5$\,Hz (0.5--5\,Hz allowed) \\
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Constant-height AFM}}} \\
+  scan speed & 15\,\AA/s normal, 20\,\AA/s fast, 8\,\AA/s for noise \\
+  pixel & 0.125\,\AA; stays in the STM frame up to 256\,\AA \\
+  SLS windows & Z adjust: 60\,\% of the object (at least 30\,\AA), 20\,\AA/s; test: object + border,
+    20\,\AA/s; final: same window, 15\,\AA/s \\
+  current safety level & starts at 100\,pA; 0.25\,nA on request, only at $|$bias$|$ $\le$ 5\,mV \\
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Shadow advisor}}} \\
+  model calls & at most one per 10\,min, 300\,s timeout \\
+  GPU memory & in use + model (9.5\,GB) $\le$ 15\,GB \\
+  host memory & at least 4\,GB available \\
+  \bottomrule
+\end{longtable}
+
+\section{Further notes}
+The developer documents in \file{docs/} go deeper:
+\begin{itemize}
+  \item \file{codebase-overview.md}: the modules and how they work together;
+  \item \file{coordinate\_system\_reference.md}: scan, local and world coordinates;
+  \item \file{gxsm4process\_reference.md}, \file{pyremote\_cpp\_reference.md}: the bridge to GXSM4;
+  \item \file{gvp\_tip\_improvement\_plan.md}: the GVP tip programs;
+  \item \file{spm\_agent\_plan.md}: the design of the agent;
+  \item \file{microscope\_actions\_console\_manual.md}: the controller from the console.
+\end{itemize}

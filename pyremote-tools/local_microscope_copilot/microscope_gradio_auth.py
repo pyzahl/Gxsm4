@@ -16,12 +16,27 @@ def resolve_gradio_auth(
     password_file=DEFAULT_AUTH_PASSWORD_FILE,
     require_auth=False,
 ):
-    """
-    Resolve optional Gradio basic login credentials.
+    """Resolve optional Gradio basic login credentials.
 
     Password precedence:
     1. environment variable, default MICROSCOPE_COPILOT_PASSWORD
     2. local password file, default .microscope_gui_password
+
+    Args:
+        username (str, optional): login user name. Defaults to DEFAULT_AUTH_USER ("microscope").
+        password_env (str, optional): name of the password environment variable.
+            Defaults to DEFAULT_AUTH_PASSWORD_ENV.
+        password_file (str | Path, optional): password file; its first line is the password.
+            Defaults to DEFAULT_AUTH_PASSWORD_FILE.
+        require_auth (bool, optional): exit if no password is found. Defaults to False.
+
+    Returns:
+        tuple: (auth, info) -- auth (tuple[str, str] | None): (username, password) for gradio launch(auth=...),
+        or None when authentication is disabled; info (dict): "enabled" (bool), "username" (str),
+        "password_source" (str, "environment:<var>", "file:<path>" or ""), "note" (str).
+
+    Raises:
+        SystemExit: if require_auth is set and no password was found.
     """
     username = str(username or DEFAULT_AUTH_USER)
     password_env = str(password_env or DEFAULT_AUTH_PASSWORD_ENV)

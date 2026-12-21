@@ -11,6 +11,19 @@ class GvpGuiMixin:
     """Load, execute, plot, and summarize GVP programs from the GUI."""
 
     def load_bias_pulse(self, pulse_du_V, arm):
+        """Gradio handler: load (not execute) a bias-pulse GVP program.
+
+        Requires Control Level >= 1 and the arm box; runs under the microscope operation lock.
+
+        Args:
+            pulse_du_V (float): bias pulse amplitude (du) in V.
+            arm (bool): state of the arm checkbox.
+
+        Returns:
+            dict: on refusal {"blocked": ...} (control level too low), {"cancelled": ...} (arm box not
+            checked) or the operation-lock refusal; otherwise the JSON-able action record of
+            runner.load_gvp_bias_pulse(), or {"error", "traceback"} on failure.
+        """
         blocked = self.require_control_level(1, "load bias-pulse GVP")
         if blocked:
             return blocked
@@ -23,6 +36,14 @@ class GvpGuiMixin:
         )
 
     def _load_bias_pulse_unlocked(self, pulse_du_V):
+        """Load the bias-pulse GVP program (caller holds the operation lock).
+
+        Args:
+            pulse_du_V (float): bias pulse amplitude (du) in V.
+
+        Returns:
+            dict: JSON-able action record fields, or {"error": str, "traceback": str} on failure.
+        """
         try:
             rec = self.runner.load_gvp_bias_pulse(float(pulse_du_V))
             return self.jsonable(rec.__dict__)
@@ -30,6 +51,21 @@ class GvpGuiMixin:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def load_tip_tune_gvp(self, contact_bias_V, dip_depth_A, ramp_time_s, arm):
+        """Gradio handler: load (not execute) the tip-tune Z-dip GVP program.
+
+        Requires Control Level >= 1 and the arm box; runs under the microscope operation lock.
+
+        Args:
+            contact_bias_V (float): bias applied during the dip in V.
+            dip_depth_A (float): Z dip depth in A (applied as -abs(value)).
+            ramp_time_s (float): ramp time of the down/up vectors in s.
+            arm (bool): state of the arm checkbox.
+
+        Returns:
+            dict: on refusal {"blocked": ...} (control level too low), {"cancelled": ...} (arm box not
+            checked) or the operation-lock refusal; otherwise the JSON-able action record of
+            the loaded Z-dip program with a "parameters" summary, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "load tip-tune Z-dip GVP")
         if blocked:
             return blocked
@@ -42,6 +78,20 @@ class GvpGuiMixin:
         )
 
     def _load_tip_tune_gvp_unlocked(self, contact_bias_V, dip_depth_A, ramp_time_s):
+        """Load the tip-tune Z-dip GVP program (caller holds the operation lock).
+
+        Reads the current scan bias ("dsp-fbs-bias") to build the bias du vectors.
+
+        Args:
+            contact_bias_V (float): bias applied during the dip in V.
+            dip_depth_A (float): Z dip depth in A (applied as -abs(value)).
+            ramp_time_s (float): ramp time of the down/up vectors in s.
+
+        Returns:
+            dict: JSON-able action record plus "parameters" (dict with "contact_bias_V", "dip_depth_A",
+            "ramp_time_s", "scan_bias_V_used_for_du", "dt_mapping", "du_mapping", "template_file", "note"),
+            or {"error": str, "traceback": str} on failure.
+        """
         try:
             current_scan_bias = self.read_float_parameter("dsp-fbs-bias", fallback=0.1)
             rec = self.runner.load_gvp_tip_dip(
@@ -79,6 +129,11 @@ class GvpGuiMixin:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def emergency_stop_gvp(self):
+        """Gradio handler: emergency-stop a running GVP program (no gating).
+
+        Returns:
+            dict: JSON-able action record of runner.emergency_stop_gvp(), or {"error", "traceback"} on failure.
+        """
         try:
             rec = self.runner.emergency_stop_gvp()
             return self.jsonable(rec.__dict__)
@@ -86,6 +141,19 @@ class GvpGuiMixin:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def execute_loaded_gvp(self, confirm_text, arm):
+        """Gradio handler: execute the currently loaded GVP program.
+
+        Requires Control Level >= 1, the arm box and the exact extra confirmation phrase.
+
+        Args:
+            confirm_text (str): typed confirmation; must equal safety_limits()["gvp_execute_extra_confirmation"].
+            arm (bool): state of the arm checkbox.
+
+        Returns:
+            dict: on refusal {"blocked": ...} (control level too low), {"cancelled": ...} (arm box not
+            checked) or the operation-lock refusal; otherwise the JSON-able action record of
+            the DSP_VP_VP_EXECUTE action, or {"error", "traceback"}.
+        """
         blocked = self.require_control_level(1, "execute loaded GVP")
         if blocked:
             return blocked
@@ -101,6 +169,11 @@ class GvpGuiMixin:
         )
 
     def _execute_loaded_gvp_unlocked(self):
+        """Send DSP_VP_VP_EXECUTE (caller holds the operation lock).
+
+        Returns:
+            dict: JSON-able action record, or {"error": str, "traceback": str} on failure.
+        """
         try:
             rec = self.runner.action("DSP_VP_VP_EXECUTE")
             return self.jsonable(rec.__dict__)
@@ -108,6 +181,19 @@ class GvpGuiMixin:
             return {"error": str(exc), "traceback": traceback.format_exc()}
 
     def wait_for_gvp_completion_report(self, max_wait_s=180.0, poll_s=1.0):
+        """Poll the scan/GVP status until the GVP program has finished or a timeout.
+
+        Completion = status "ready" after having seen "busy" (or Sgvp == 5).
+
+        Args:
+            max_wait_s (float, optional): maximum wait in s. Defaults to 180.0.
+            poll_s (float, optional): poll interval in s (min 0.1). Defaults to 1.0.
+
+        Returns:
+            dict: "completed" (bool), "elapsed_s" (float, s), "samples" (list of status dicts, last 20), and
+            "saw_busy" (bool), "final_status" (dict); "timeout": True on timeout or "error" (str) on a status
+            read failure.
+        """
         started = time.monotonic()
         max_wait_s = max(0.0, float(max_wait_s))
         poll_s = max(0.1, float(poll_s))
@@ -148,6 +234,22 @@ class GvpGuiMixin:
             time.sleep(poll_s)
 
     def execute_loaded_gvp_with_plot(self, confirm_text, max_wait_s, arm):
+        """Gradio handler: execute the loaded GVP, wait for completion, fetch and plot the VP trace.
+
+        Gated like execute_loaded_gvp(); holds the operation lock for the whole sequence.
+
+        Args:
+            confirm_text (str): typed confirmation phrase.
+            max_wait_s (float): maximum wait for completion in s.
+            arm (bool): state of the arm checkbox.
+
+        Returns:
+            tuple: (figure, report) -- figure (matplotlib.figure.Figure): ZS/Current/dFreq trace plot or a
+            message figure; report (dict): "command_order", "max_wait_s", "execute_record", "completion",
+            "rtquery_s_after_action", "fetch_vpdata_record", "analysis" (see analyze_gvp_vpdata(), plus
+            "rt_dFreq_before_Hz", "rt_dFreq_after_Hz", "rt_dFreq_delta_Hz"), "*_error" entries on partial
+            failures; or a blocked/cancelled/error dict.
+        """
         blocked = self.require_control_level(1, "execute loaded GVP")
         if blocked:
             return self.gvp_trace_figure(None, blocked), blocked
@@ -225,6 +327,17 @@ class GvpGuiMixin:
             return self.gvp_trace_figure(None, report), report
 
     def find_vpdata_signal(self, vpdata, candidates):
+        """Find a VP data signal key by candidate names.
+
+        Tries case-insensitive exact matches first, then substring matches, in candidate order.
+
+        Args:
+            vpdata (dict | None): mapping signal name -> sample array.
+            candidates (Iterable[str]): candidate signal names in priority order.
+
+        Returns:
+            str | None: the matching key of vpdata, or None.
+        """
         if not vpdata:
             return None
         keys = list(vpdata.keys())
@@ -240,6 +353,14 @@ class GvpGuiMixin:
         return None
 
     def gvp_signal_keys(self, data):
+        """Locate the standard GVP signals in fetched VP data.
+
+        Args:
+            data (dict | None): fetched VP data record with a "vpdata" dict (signal -> array).
+
+        Returns:
+            dict: keys "time", "zs", "current", "dfreq", each the matching vpdata key (str) or None.
+        """
         vpdata = (data or {}).get("vpdata") or {}
         return {
             "time": self.find_vpdata_signal(vpdata, ("Time-Mon", "Time", "time")),
@@ -249,6 +370,16 @@ class GvpGuiMixin:
         }
 
     def window_delta(self, values, fraction=0.1):
+        """Compare the mean of the first and last fraction of a trace.
+
+        Args:
+            values (array-like, shape (n,), float): signal samples; non-finite values are dropped.
+            fraction (float, optional): fraction of the samples used for each window. Defaults to 0.1.
+
+        Returns:
+            dict: "pre_mean", "post_mean", "post_minus_pre" (float | None, signal units) and "window_points"
+            (int, missing for empty input).
+        """
         arr = np.asarray(values, dtype=float)
         arr = arr[np.isfinite(arr)]
         if arr.size == 0:
@@ -264,6 +395,18 @@ class GvpGuiMixin:
         }
 
     def analyze_gvp_vpdata(self, data):
+        """Summarise ZS, dFreq and current changes over a GVP trace.
+
+        Args:
+            data (dict | None): fetched VP data record with "vpdata" (signal -> array), "vpunits"
+                (signal -> unit str) and "labels".
+
+        Returns:
+            dict: "available" (bool) and, if available, "labels", "signal_keys" (see gvp_signal_keys()),
+            "units"; per found signal "ZS"/"dFreq"/"current" (window_delta() dicts) and
+            "dZ_before_after_A" (float, A), "dFreq_before_after_delta_Hz" (float, Hz),
+            "current_before_after_delta" (float, current units). When unavailable: "message" (str).
+        """
         if not data:
             return {"available": False, "message": "No GVP VP data available."}
         vpdata = data.get("vpdata") or {}
@@ -290,6 +433,16 @@ class GvpGuiMixin:
         return result
 
     def gvp_trace_figure(self, data, report=None):
+        """Plot ZS, Current and dFreq of a GVP trace on three stacked axes.
+
+        Args:
+            data (dict | None): fetched VP data record ("vpdata", "vpunits"); None draws a message figure.
+            report (dict | None, optional): report whose "error"/"cancelled"/"blocked" text is shown when there
+                is no data and whose "analysis" (if present) annotates the title. Defaults to None.
+
+        Returns:
+            matplotlib.figure.Figure: the figure.
+        """
         fig, axes = plt.subplots(3, 1, figsize=(7, 6), sharex=True, constrained_layout=True)
         report = report or {}
         if not data:

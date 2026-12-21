@@ -89,13 +89,19 @@ after 8 scans: ask_operator
 - CO on Au(111): with a metal tip only a very faint small dark spot (hardly visible); with a CO tip a tiny spot with
   a halo.
 - Before HR-AFM: level the scan (fast X) -- important for constant height.
+- Typical workflow, not a fixed recipe (operator, 2026-12-19): scan the SAME area several times at ~380 A/s (each
+  pass is a new pickup chance), frames a bit larger, up to ~700 A, at 1 A/px or finer; then move on to NEW ground
+  (fresh, less-coordinated CO) -- the agent goes to the adjacent tile, never re-using a tile of this CO hunt. Watch
+  every scan for CO signatures (sudden sharpening, Z/dF step, halo on the CO spots) and for a slowly degrading tip
+  (obstacles): stop when it gets blurry and fine-tune at a clean spot nearby, then continue the hunt.
 
 ```co_pick
 bias_mV: 100
 current_pA: 10
 speed_A_s: 380
-range_A: 400
+range_A: 600                 # up to ~700 A; pixel 1 A or finer
 pixel_A: 1.0
+repeats_per_area: 3          # passes over the same area before moving to the adjacent new tile
 scans_before_asking: 10      # fallback; the rules below normally ask first
 ```
 

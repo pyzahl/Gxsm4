@@ -1,0 +1,93 @@
+\chapter{Teaching the agent}
+\label{ch:knowledge}
+
+The agent knows only what is written down. What you teach it goes into Markdown files that you can read, correct
+and keep under version control. There is no hidden learning: a model's suggestion becomes knowledge only when you
+move it into a file.
+
+\section{Where the knowledge lives}
+\begin{tabularx}{\linewidth}{@{}l l L@{}}
+  \toprule
+  \textbf{File} & \textbf{Written by} & \textbf{Purpose} \\
+  \midrule
+  \file{agent/instructions.md} & operator & binding rules: safety, limits, output. In every prompt. \\
+  \file{agent/memory.md} & agent proposes, operator approves & learned facts and statistics, dated. In every
+    prompt. \\
+  \file{agent/knowledge/*.md} & operator, curated & know-how: operator practice, tip diagnostics, the instrument,
+    the data conventions, hyperjumps \\
+  \file{knowledge/procedures/*.md} & operator & procedures, such as the CO tip; one \cmd{\#\# Substrate: <name>}
+    section per substrate \\
+  \file{knowledge/samples/*.md} & operator & facts of one sample, included when a goal lists it; not published \\
+  \file{knowledge/proposed.md} & the models & candidates; you move the good ones into a topic file and delete the
+    rest \\
+  \bottomrule
+\end{tabularx}
+
+The files are read at the moment they are needed, so an edit works for the next decision without a restart. They
+can be edited in the GUI too: \gui{Agent knowledge files (agent/*.md)}, \gui{Load}, edit, \gui{Save}.
+
+\begin{weadvise}[One fact per bullet]
+  Write one fact per bullet, with its date and its source (operator, measured, literature). Correct or delete a
+  wrong fact instead of adding a contradiction next to it. Never put passwords, tokens or personal data into these
+  files: their text can be sent to an online model when you enable one.
+\end{weadvise}
+
+A topic file with \key{compact: true} in its front matter gives only its \emph{Key points} section to the local
+model, which has a small context; the large model gets all files in full.
+
+\section{Procedure blocks the code executes}
+\label{sec:corules}
+Some parts of the procedure files are not only read by the models but executed by the agent. They are fenced
+blocks with a name. The block of the goal's substrate section wins over the general one.
+
+\subsection{The CO pickup: \cmd{co\_pick}}
+The gap and frame of the pickup scans:
+\begin{lstlisting}
+```co_pick
+bias_mV: 100              # sign = sample bias as in GXSM
+current_pA: 10
+speed_A_s: 380
+range_A: 400
+pixel_A: 1.0
+scans_before_asking: 10
+```
+\end{lstlisting}
+Hard limits in the code: $|$bias$|$ 20--400\,mV, current up to 50\,pA, speed 10--700\,\AA/s, pixel at least
+0.7\,\AA, range up to 4000\,\AA. A block outside them is refused.
+
+\subsection{When no CO is picked up: \cmd{co\_pick\_if\_no\_pickup}}
+Rules counted in pickup scans since the last \cmd{co on} or \cmd{co reset}, one per line, in the form
+\cmd{every|after <n> scans: <action>}:
+\begin{lstlisting}
+```co_pick_if_no_pickup
+every 3 scans: tip_tune 5 A at 0 mV
+after 5 scans: afm_test 3.5 Hz
+after 8 scans: ask_operator
+```
+\end{lstlisting}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Action} & \textbf{What the agent does} \\
+  \midrule
+  \cmd{tip\_tune <d> A [at <b> mV]} & a Z-dip of $d$\,\AA{} on clean ground far from the candidates, to
+    reconfigure the apex. Deeper than 7\,\AA: your click; at most 20\,\AA. \\
+  \cmd{pulse <V> V} & a bias pulse on clean ground. Up to $\pm$2\,V with auto-approve, above that your click; at
+    most $\pm$4\,V. \\
+  \cmd{bias <mV> mV}, \cmd{current <pA> pA} & a new pickup gap for the following scans \\
+  \cmd{afm\_test [<x> Hz]} & a short constant-height AFM test over a good-looking, isolated molecule on clean flat
+    ground. Only when the base dF is better than $-x$\,Hz (default 3.5) and the tip is stable; skipped otherwise.
+    Bond contrast means a CO tip: type \cmd{co on}. \\
+  \cmd{ask\_operator} & stop and ask \\
+  \bottomrule
+\end{tabularx}
+
+\begin{tip}[A good tip does not always pick up CO]
+  Even a sharp tip (base dF $-1$ to $-2$\,Hz) may need several small touch-ups before CO sticks, and the halo of a
+  CO tip can be faint in STM. When it stays unclear for a while and the tip is good, the AFM test settles it.
+\end{tip}
+
+\section{Your judgement as data}
+Everything you tell the agent is kept with the goal: steer commands and advice in the discussion, verdicts and
+tip states in the ledger, ratings of the advisor in its log. Together they are the record from which new rules are
+written: by you, or proposed by a model for you to accept.

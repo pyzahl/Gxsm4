@@ -19,6 +19,9 @@ import os
 import threading
 import time
 
+import recognition as REC
+import recognition.adapters as RA
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOG = os.path.join(HERE, "logs", "advisor.jsonl")
 IMG_DIR = os.path.join(HERE, "logs", "advisor_img")
@@ -39,6 +42,11 @@ CO_SCHEMA = {
 
 
 def _mem_avail_gb():
+    """Host RAM currently available, from /proc/meminfo.
+
+    Returns:
+        float | None: MemAvailable in GB (GiB, kB / 1048576); None if /proc/meminfo cannot be read.
+    """
     try:
         for ln in open("/proc/meminfo"):
             if ln.startswith("MemAvailable:"):
@@ -49,6 +57,14 @@ def _mem_avail_gb():
 
 
 def _log(rec):
+    """Append one record to the advisor log (logs/advisor.jsonl), stamped with the local time.
+
+    Args:
+        rec (dict): record to log (JSON-serialisable; other values are written with str()).
+
+    Returns:
+        dict: a copy of rec with "t" (str, "YYYY-mm-dd HH:MM:SS") added, as written.
+    """
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     rec = dict(rec, t=time.strftime("%Y-%m-%d %H:%M:%S"))
     with open(LOG, "a") as f:
@@ -57,7 +73,22 @@ def _log(rec):
 
 
 def scan_png(folder, key_name=None, maxpix=600):
-    """PNG of the newest (or the named) scan in folder: fresh rows only, dF for constant-height AFM, else topo"""
+    """PNG of the newest (or the named) scan in folder.
+
+    Fresh rows only, dF for constant-height AFM, else topo. Only scans of the last 6 h are considered. The image is
+    clipped to its 1..99 % percentiles and saved in grey scale to logs/advisor_img/.
+
+    Args:
+        folder (str): session data folder (autosaved .nc scans).
+        key_name (str | None, optional): scan name (basename of the scan key) to use; falls back to the newest scan
+            if not found. Defaults to None.
+        maxpix (int, optional): maximum image size per axis after subsampling (pixels). Defaults to 600.
+
+    Returns:
+        tuple: (png, info) -- png (str): path of the written PNG; info (dict): "scan" (str, name), "mode" (str,
+        e.g. "STM topo"), "range_A" (float, X range A), "bias_mV" (float, mV), "current_pA" (float, setpoint pA),
+        "dF_median_Hz" (float | None, Hz). (None, None) if there is no scan, no fresh image or an empty image.
+    """
     import numpy as np
     import matplotlib
     matplotlib.use("Agg")
@@ -91,6 +122,14 @@ def scan_png(folder, key_name=None, maxpix=600):
 
 class ShadowAdvisor:
     def __init__(self, vram_fn=None, vram_need_mb=9500, vram_limit_mb=15000):
+        """Create the advisor (idle, enabled, no worker thread yet).
+
+        Args:
+            vram_fn (Callable[[], int | None] | None, optional): returns the GPU VRAM in use in MB (None if unknown);
+                without it every call is skipped by the resource guard. Defaults to None.
+            vram_need_mb (int, optional): VRAM the vision model needs in MB. Defaults to 9500.
+            vram_limit_mb (int, optional): VRAM in use + model must stay at or below this (MB). Defaults to 15000.
+        """
         self.enabled = True
         self.vram_fn, self.vram_need_mb, self.vram_limit_mb = vram_fn, vram_need_mb, vram_limit_mb
         self._lock = threading.Lock()
@@ -102,6 +141,23 @@ class ShadowAdvisor:
 
     # ---- intake (called from the GUI thread; never blocks) ----
     def submit(self, kind, goal, folder, det, prev_plan=None):
+        """Queue a decision for a second opinion (called from the GUI thread; never blocks).
+
+        There is one decision slot: a newer decision replaces a waiting one, except that a waiting co_check is not
+        replaced by another kind. For co_check the newest scan name is pinned now, since the next scan may have started
+        when the call runs. Starts the worker thread if it is not running. Does nothing if disabled or without a goal.
+
+        Args:
+            kind (str): "co_check" (is the tip CO-terminated? image attached) or "next_step" (playbook next move).
+            goal (str): goal name (spm_goals); "(none)" or empty means no goal.
+            folder (str): session data folder with the autosaved scans.
+            det (dict): the deterministic decision that will run, e.g. {"plan" (str | None), "steps" (list[str]),
+                "action" (dict), "msg" (str), optional "note" (str)}; logged and shown to the model.
+            prev_plan (str | None, optional): kind of the previous plan (e.g. "co_pick", "zoom"). Defaults to None.
+
+        Returns:
+            None.
+        """
         if not self.enabled or not goal or goal == "(none)":
             return
         scan = None
@@ -122,7 +178,19 @@ class ShadowAdvisor:
                 self._thread.start()
 
     def label(self, goal, label, note=""):
-        """operator outcome for the last advice ('co_on', 'co_off', 'co_reset', 'good', 'bad')"""
+        """Record the operator outcome for the last advice ('co_on', 'co_off', 'co_reset', 'good', 'bad').
+
+        For a co_check advice labelled co_on / co_off, a hit/miss evaluation is logged as well (kind "label_eval").
+
+        Args:
+            goal (str): goal name.
+            label (str): operator label: "co_on", "co_off", "co_reset", "good" or "bad".
+            note (str, optional): free-text note. Defaults to "".
+
+        Returns:
+            dict: the logged label record: "kind" ("label"), "goal", "label", "ref" (str | None, id of the last
+            advice), "note", "t" (str); plus "hit" (bool | None) for a co_on / co_off label on a co_check advice.
+        """
         ref = (self.last or {}).get("id")
         rec = _log({"kind": "label", "goal": goal, "label": label, "ref": ref, "note": note})
         if self.last and self.last.get("kind") == "co_check" and label in ("co_on", "co_off"):
@@ -133,6 +201,15 @@ class ShadowAdvisor:
 
     # ---- worker ----
     def _run(self):
+        """Worker thread: process the pending decision until the slot is empty.
+
+        Applies the rate limit (one model call per MIN_INTERVAL_S, waiting in steps of at most 30 s), the enabled
+        flag and the resource guards, runs the decision, logs the result (sets self.last) and publishes it to the goal
+        ledger. Updates self.state for the display; sets "idle" and returns when nothing is pending.
+
+        Returns:
+            None.
+        """
         while True:
             with self._lock:
                 job = self._pending
@@ -148,7 +225,10 @@ class ShadowAdvisor:
                 job, self._pending = self._pending, None
             if not self.enabled:
                 continue
-            why = self._resources_ok()
+            # a CO check whose vision model runs on another host (recognition task co_tip_vision, param host)
+            # does not load the local GPU: the local VRAM / memory guard does not apply
+            remote = job["kind"] == "co_check" and RA.is_remote(REC.get("co_tip_vision").params)
+            why = None if remote else self._resources_ok()
             if why:
                 self.last = _log({"kind": job["kind"], "goal": job["goal"], "skipped": why})
                 continue
@@ -163,6 +243,12 @@ class ShadowAdvisor:
             self._publish(rec)
 
     def _resources_ok(self):
+        """Check the resource guards before a model call (the live gxsm4 has priority).
+
+        Returns:
+            str: "" if the call may run; otherwise the reason to skip it (host RAM available below MIN_MEM_AVAIL_GB,
+            or VRAM in use unknown / VRAM in use + vram_need_mb above vram_limit_mb).
+        """
         m = _mem_avail_gb()
         if m is not None and m < MIN_MEM_AVAIL_GB:
             return f"host RAM available {m:.1f} GB < {MIN_MEM_AVAIL_GB} GB"
@@ -173,6 +259,21 @@ class ShadowAdvisor:
 
     # ---- decisions ----
     def _co_check(self, job):
+        """Vision-LLM CO-tip check of the pinned scan (recognition task "co_tip_vision").
+
+        Builds a prompt with the compact goal knowledge, the scan info, the tip state of the goal and the deterministic
+        decision, and attaches the scan PNG.
+
+        Args:
+            job (dict): pending job from submit(): "kind", "goal" (str), "folder" (str), "det" (dict), "prev_plan"
+                (str | None), "scan" (str | None, pinned scan name), "t_submit" (float, epoch s).
+
+        Returns:
+            dict: "kind" ("co_check"), "goal", "scan" (str), "image" (str, PNG path), "det" (dict), "advice" (dict
+            with the CO_SCHEMA keys: co_tip, confidence, evidence, next, why, agree_with_deterministic; values as the
+            model gave them or None), "backend" (str), "latency_s" (float, s), "raw" (str | None); or {"kind",
+            "goal", "error": "no scan image"}.
+        """
         import spm_goals as G
         goal, folder, det = job["goal"], job["folder"], job["det"]
         png, info = scan_png(folder, job.get("scan"))
@@ -196,12 +297,24 @@ class ShadowAdvisor:
                 ("base_dF_flat_Hz", "at_ref_gap", "unstable", "jump_Hz", "name")}),
             "", "## Deterministic decision (what will run)", json.dumps(det, default=str)[:1500],
             "", "## Answer", "One JSON object with exactly these keys:", json.dumps(CO_SCHEMA, indent=1)])
-        out = G._ollama(prompt, images=[png], cpu_only=False, timeout=CALL_TIMEOUT_S)
+        out = REC.run("co_tip_vision", prompt, images=[png])
         return {"kind": "co_check", "goal": goal, "scan": info.get("scan"), "image": png, "det": det,
                 "advice": {k: out.get(k) for k in CO_SCHEMA}, "backend": out.get("_backend"),
                 "latency_s": out.get("_latency_s"), "raw": out.get("raw")}
 
     def _next_step(self, job):
+        """LLM opinion on the goal playbook's next move (spm_goals prompt, GPU allowed).
+
+        The model may only pick one of the offered moves; the choice is checked with spm_goals.validate_choice.
+
+        Args:
+            job (dict): pending job from submit(): "goal" (str), "det" (dict), ... (see _co_check).
+
+        Returns:
+            dict: "kind" ("next_step"), "goal", "det", "valid" (bool), "invalid_why" (str), "advice" (dict: "choice"
+            (dict, e.g. action / candidate / why), "agree_with_deterministic", "confidence", "assessment",
+            "question_for_operator"), "backend" (str), "latency_s" (float, s), "raw".
+        """
         import spm_goals as G
         goal, det = job["goal"], job["det"]
         A = G.assess(goal)
@@ -223,6 +336,16 @@ class ShadowAdvisor:
                 "backend": out.get("_backend"), "latency_s": out.get("_latency_s"), "raw": out.get("raw")}
 
     def _publish(self, rec):
+        """Add an advice record to the goal ledger; post disagreements to the goal discussion.
+
+        Records without a goal or with an error are not published. Failures are ignored.
+
+        Args:
+            rec (dict): advice record from _co_check / _next_step with "id", "kind", "goal", "advice", "det", "backend".
+
+        Returns:
+            None.
+        """
         import spm_goals as G
         g = rec.get("goal")
         if not g or rec.get("error"):
@@ -240,6 +363,12 @@ class ShadowAdvisor:
 
     # ---- display ----
     def summary_md(self):
+        """Markdown status line of the advisor for the scan-watch panel.
+
+        Returns:
+            str: "off" note if disabled; else the state and, if any, the last advice (CO verdict or next step with
+            confidence, why, agree / disagree tag) or why the last call was skipped / failed.
+        """
         if not self.enabled:
             return "**LLM advisor:** off"
         s = f"**LLM advisor (shadow, no authority):** {self.state}"

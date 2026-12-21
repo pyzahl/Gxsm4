@@ -36,3 +36,6 @@ slides/spm-agent-slide.pptx
 agent/knowledge/samples/*
 !agent/knowledge/samples/README.md
 agent/knowledge/proposed.md
+
+# recognition registry: local detector / model overrides (e.g. a remote AI box host)
+recognition/tasks.local.json

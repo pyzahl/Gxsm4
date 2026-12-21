@@ -219,6 +219,16 @@ GVP_EXECUTE_TOOLS = {"execute_loaded_gvp"}
 
 class LocalMicroscopeCopilot:
     def __init__(self, config, assume_yes=False):
+        """Create the copilot with an action runner, navigation and activity controllers.
+
+        Args:
+            config (dict): copilot configuration ("default_live", "ollama_host", "model", "temperature",
+                "confirm_hardware_actions", "confirm_gvp_execute", "max_bias_auto_V", "max_current_auto_nA").
+            assume_yes (bool, optional): skip interactive confirmations. Defaults to False.
+
+        Returns:
+            None.
+        """
         self.config = config
         self.assume_yes = assume_yes
         self.runner = MicroscopeActionRunner(
@@ -230,6 +240,19 @@ class LocalMicroscopeCopilot:
         self.messages = [{"role": "system", "content": SYSTEM_PROMPT}]
 
     def chat_once(self, text):
+        """Send one user message and run the tool-call loop until the model answers in text.
+
+        Args:
+            text (str): user message.
+
+        Returns:
+            str: final assistant reply content.
+
+        Raises:
+            requests.RequestException: on Ollama connection/HTTP errors.
+            RuntimeError: if the user cancels a confirmed tool.
+            ValueError: if the model requests an unknown tool.
+        """
         self.messages.append({"role": "user", "content": text})
         while True:
             response = self._ollama_chat(self.messages)
@@ -251,6 +274,17 @@ class LocalMicroscopeCopilot:
                 )
 
     def _ollama_chat(self, messages):
+        """Call the Ollama /api/chat endpoint (non-streaming) with the tool list.
+
+        Args:
+            messages (list[dict]): chat history ({"role", "content", ...} dicts).
+
+        Returns:
+            dict: Ollama response JSON; "message" holds the assistant message with optional "tool_calls".
+
+        Raises:
+            requests.RequestException: on connection errors, timeout (180 s) or HTTP error status.
+        """
         url = self.config.get("ollama_host", "http://127.0.0.1:11434") + "/api/chat"
         payload = {
             "model": self.config.get("model", "qwen3:4b"),
@@ -266,6 +300,21 @@ class LocalMicroscopeCopilot:
         return reply.json()
 
     def call_tool(self, name, args):
+        """Execute a named tool requested by the model, with confirmation for hardware tools.
+
+        Args:
+            name (str): tool name from TOOLS (e.g. "read_live_monitors", "set_bias", "move_offset").
+            args (dict): tool arguments as defined in the TOOLS JSON schema (bias in V, current in nA/pA,
+                offsets in world A, speed in A/s).
+
+        Returns:
+            dict | Any: tool result -- live monitor dict, dFrequency samples, analysis report, or the action
+            record fields (rec.__dict__) for hardware-changing tools.
+
+        Raises:
+            RuntimeError: if a required confirmation is refused.
+            ValueError: for an unknown tool name.
+        """
         if name in HARDWARE_TOOLS and self.config.get("confirm_hardware_actions", True):
             self._confirm(name, args)
         if name in GVP_EXECUTE_TOOLS and self.config.get("confirm_gvp_execute", True):
@@ -328,6 +377,19 @@ class LocalMicroscopeCopilot:
         raise ValueError("Unknown tool: {}".format(name))
 
     def _confirm(self, name, args, phrase="yes"):
+        """Ask on the terminal for confirmation of a tool call (no-op with assume_yes).
+
+        Args:
+            name (str): tool name.
+            args (dict): tool arguments (printed as JSON).
+            phrase (str, optional): text the user must type. Defaults to "yes".
+
+        Returns:
+            None.
+
+        Raises:
+            RuntimeError: if the typed answer differs from phrase.
+        """
         if self.assume_yes:
             return
         print("\nTool requires confirmation:", name)
@@ -337,15 +399,40 @@ class LocalMicroscopeCopilot:
             raise RuntimeError("Cancelled tool: {}".format(name))
 
     def _jsonable(self, value):
+        """Convert a value to a JSON-serialisable structure (delegates to the runner).
+
+        Args:
+            value (Any): value, e.g. numpy arrays/scalars, dataclasses, nested dicts.
+
+        Returns:
+            Any: JSON-serialisable equivalent.
+        """
         return self.runner._jsonable(value)
 
 
 def load_config(path):
+    """Load the JSON copilot configuration.
+
+    Args:
+        path (str | Path): config file path.
+
+    Returns:
+        dict: parsed configuration.
+    """
     with open(path, "r") as file:
         return json.load(file)
 
 
 def main(argv=None):
+    """Command line entry point: run the interactive terminal chat loop.
+
+    Args:
+        argv (list[str] | None, optional): command line arguments (--config, --model, --assume-yes);
+            None uses sys.argv. Defaults to None.
+
+    Returns:
+        None.
+    """
     os.chdir(PROJECT_ROOT)
     parser = argparse.ArgumentParser()
     parser.add_argument(

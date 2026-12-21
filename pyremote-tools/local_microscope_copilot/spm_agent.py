@@ -28,6 +28,7 @@ import time
 import urllib.request
 
 import spm_observers as O
+import recognition as REC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 AGENT_DIR = os.path.join(HERE, "agent")
@@ -51,6 +52,14 @@ LIMITS = {                                   # defaults; override in microscope_
 
 
 def load_limits():
+    """Agent safety limits: LIMITS defaults updated by microscope_controller_config.json -> "agent" -> "limits".
+
+    Returns:
+        dict: limit name -> value, e.g. "dip_max_A" (A), "dip_step_max_A" (A), "cleanup_dip_A" ([min, max] A),
+        "cleanup_pulse_V" (V), "cleanup_per_day" (int), "pulse_max_V" (V), "spacing_dips_A" (A), "target_dF_Hz"
+        (Hz), "thermal_margin_K" (K), "tip_state_max_age_min" (min); optional config keys such as
+        "gentle_dip_max_A" (A) or "allow_deep_ladder" (bool). Defaults only if the config is missing or unreadable.
+    """
     p = os.path.join(HERE, "microscope_controller_config.json")
     lim = dict(LIMITS)
     try:
@@ -61,6 +70,14 @@ def load_limits():
 
 
 def read_text(*parts):
+    """Text of a file in the agent folder (agent/...).
+
+    Args:
+        *parts (str): path components below agent/, e.g. ("scenarios", "tip_tune_metal.md").
+
+    Returns:
+        str: the file content (UTF-8), or "" if the file does not exist.
+    """
     p = os.path.join(AGENT_DIR, *parts)
     return open(p, encoding="utf-8").read() if os.path.exists(p) else ""
 
@@ -70,7 +87,22 @@ _EXP = None
 
 
 def similar_cases(dF_now, substrate="Au111", k_hz=1.5):
-    """summary of past operator Z-dips whose 'before' scan was at the reference gap with a similar base dF"""
+    """Summary of past operator Z-dips whose 'before' scan was at the reference gap with a similar base dF.
+
+    The experience file (~/spm-copilot-experience/tip_actions.jsonl) is read once per process and cached; only
+    manual z_dip records with reference-gap scans before and after are used. Same-substrate cases are preferred
+    when there are at least 5 of them.
+
+    Args:
+        dF_now (float | None): current base dF at the reference gap in Hz.
+        substrate (str | None, optional): substrate name to prefer, e.g. "Au111". Defaults to "Au111".
+        k_hz (float, optional): half width of the base-dF window in Hz. Defaults to 1.5.
+
+    Returns:
+        dict | None: "base_dF" (Hz), "window_Hz" (Hz), "n" (int, matching cases), "by_depth" (dict: depth bin
+        "<=5A" / "5-10A" / "10-20A" / ">20A" -> {"n", "improved", "worse" (int, |dF| gain >= 0.5 / <= -0.5 Hz),
+        "median_gain_Hz" (Hz)}); None if dF_now is None.
+    """
     global _EXP
     if _EXP is None:
         _EXP = []
@@ -115,7 +147,37 @@ def similar_cases(dF_now, substrate="Au111", k_hz=1.5):
 # --------------------------------------------------------------------------------------------- context builder
 def build_context(folder, t_now, scenario="tip_tune_metal", scans=None, gvps=None, mode="shadow", with_thermal=True,
                   live=False):
-    """bounded JSON context for one decision at time t_now (only data saved before t_now is used)"""
+    """Bounded JSON context for one decision at time t_now (only data saved before t_now is used).
+
+    Analysis results are cached in the scan dicts ("_state", "_fmap", "_frame"), so passing the same scans list
+    again (replay) avoids repeating them.
+
+    Args:
+        folder (str): session data folder (autosaved .nc scans, *-VP.vpdata GVP files).
+        t_now (float): decision time in epoch s.
+        scenario (str, optional): scenario name (agent/scenarios/<scenario>.md), e.g. "tip_tune_metal",
+            "survey_sparse", "co_tip_hrafm". Defaults to "tip_tune_metal".
+        scans (list[dict] | None, optional): scan entries from spm_observers.session_index(); read from folder
+            (last 12 h) if scans or gvps is None. Defaults to None.
+        gvps (list[dict] | None, optional): GVP result dicts from spm_observers.session_index(). Defaults to None.
+        mode (str, optional): label stored in the context ("shadow", "replay", "propose", "advisor", ...).
+            Defaults to "shadow".
+        with_thermal (bool, optional): add the head temperature (InfluxDB). Defaults to True.
+        live (bool, optional): add live monitor values (read-only SHM read, ~2.5 s). Defaults to False.
+
+    Returns:
+        dict: "time" (str), "scenario", "mode", "tip_state" (dict | None: "scan", "base_dF_Hz" (Hz),
+        "ampl_set_mV" (mV), "base_dF_whole_scan_Hz", "in_scan_trend_Hz", "in_scan_step_Hz", "spread_Hz" (Hz),
+        "double_tip", "unstable", "bad_flags", "measured_after_last_action" (bool), "age_min" (min)),
+        "tip_history" (list of {"scan", "base_dF_Hz", "ampl_set_mV"}, oldest first, up to 3),
+        "actions_this_session" (list, last 8 z_dip / bias_pulse GVP summaries of the last 6 h), "last_action"
+        (dict | None), "playground" ({"dip_sites" (last 12 {"name", "xy" world A, "depth_A"}), "n_dips_session"}),
+        "budget" ({"major_cleanups_today" (int)}), "similar_past_cases" (see similar_cases()), "limits" (see
+        load_limits()), "sample_map" (feature_map() dict of the newest usable scan, or an error dict, or None),
+        "explored_frames" (list of {"name", "offset_A", "range_A"} of the last 6 h), "objects" (see
+        number_objects()), "gnr_candidates" (up to 3 objects with score > 0, not at the edge), "thermal"
+        (dict | None, if with_thermal), "live" (dict, if live), "hard_facts" (see hard_facts()).
+    """
     if scans is None or gvps is None:
         scans, gvps = O.session_index(folder, since_t=t_now - 12 * 3600, until_t=t_now)
     hist_window_s = 6 * 3600                    # "this session": actions in the last 6 h only
@@ -127,7 +189,7 @@ def build_context(folder, t_now, scenario="tip_tune_metal", scans=None, gvps=Non
         st = s.get("_state")
         if st is None:
             try:
-                st = O.scan_tip_state(s["key"], s["chans"])
+                st = REC.run("tip_state", s["key"], s["chans"])
             except Exception as e:
                 st = {"name": s["name"], "error": str(e)[:100]}
             s["_state"] = st
@@ -172,7 +234,7 @@ def build_context(folder, t_now, scenario="tip_tune_metal", scans=None, gvps=Non
     ctx["sample_map"] = None
     for last in reversed(past_s[-6:]):          # newest scan with enough freshly scanned topography
         try:
-            fm = last.get("_fmap") or O.feature_map(last["key"], last["chans"], dip_xy=[d["xy"] for d in sites])
+            fm = last.get("_fmap") or REC.run("feature_map", last["key"], last["chans"], dip_xy=[d["xy"] for d in sites])
         except Exception as e:
             fm = {"name": last["name"], "error": str(e)[:100]}
         last["_fmap"] = fm
@@ -205,7 +267,19 @@ TIP_ACTIONS = ("z_dip", "bias_pulse", "major_cleanup")
 
 
 def hard_facts(ctx):
-    """conditions that block tip actions regardless of what any model proposes. Each: (code, message, safe action)"""
+    """Conditions that block tip actions regardless of what any model proposes.
+
+    Each fact is (code, message, safe action). Checked: PLL unlocked (dF frozen), dF zero off, head warm, no tip
+    measurement, stale tip measurement, last tip action not re-measured. A live reading at the reference gap (or
+    closer with dF already at the target) counts as a tip measurement.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+
+    Returns:
+        list[dict]: each {"code" (str: "pll_unlocked", "df_zero_off", "head_warm", "no_tip_state",
+        "tip_state_stale" or "not_remeasured"), "message" (str), "safe_action" (str, one of ACTIONS)}.
+    """
     lim, f = ctx["limits"], []
     la, ts, th, lv = ctx.get("last_action") or {}, ctx.get("tip_state"), ctx.get("thermal") or {}, ctx.get("live") or {}
     if la.get("pll_frozen") or lv.get("dF_frozen"):
@@ -228,7 +302,17 @@ def hard_facts(ctx):
 
 # --------------------------------------------------------------------------------------------- policies
 def _box_hits_hazard(center, size, hazards, margin_A=20.0):
-    """True if a square patch (center, size) overlaps any hazard (center +- half length + margin)"""
+    """True if a square patch (center, size) overlaps any hazard (center +- half length + margin).
+
+    Args:
+        center (Sequence[float]): patch centre [x, y] in world A.
+        size (float): patch edge length in A.
+        hazards (list[dict]): hazard features with "xy" ([x, y] world A) and "length_A" (A).
+        margin_A (float, optional): extra clearance around each hazard in A. Defaults to 20.0.
+
+    Returns:
+        bool: True on overlap.
+    """
     for h in hazards:
         r = h["length_A"] / 2 + margin_A
         if abs(h["xy"][0] - center[0]) <= size / 2 + r and abs(h["xy"][1] - center[1]) <= size / 2 + r:
@@ -237,7 +321,18 @@ def _box_hits_hazard(center, size, hazards, margin_A=20.0):
 
 
 def _covered_by_zoom(xy, frames, below_range_A):
-    """True if some explored frame smaller than below_range_A already contains point xy"""
+    """True if some explored frame smaller than below_range_A already contains point xy.
+
+    Rotation of the frames is ignored (axis-aligned check).
+
+    Args:
+        xy (Sequence[float]): point [x, y] in world A.
+        frames (list[dict]): explored frames with "offset_A" ([x, y] A, centre) and "range_A" ([x, y] A).
+        below_range_A (float): only frames with an X range below this count (A).
+
+    Returns:
+        bool: True if covered.
+    """
     for f in frames:
         (ox, oy), (rx, ry) = f["offset_A"], f["range_A"]
         if rx and rx < below_range_A and abs(xy[0] - ox) <= rx / 2 and abs(xy[1] - oy) <= ry / 2:
@@ -246,6 +341,18 @@ def _covered_by_zoom(xy, frames, below_range_A):
 
 
 def _patch(xy, size_A, px_A=0.5, why=""):
+    """Parameters of a rescan patch around a point (size clamped to 60..400 A, 128..512 points per line).
+
+    Args:
+        xy (Sequence[float]): patch centre [x, y] in world A.
+        size_A (float): requested patch size in A.
+        px_A (float, optional): requested pixel size in A. Defaults to 0.5.
+        why (str, optional): note stored with the patch. Defaults to "".
+
+    Returns:
+        dict: "center_xy_A" ([x, y] A, 0.1 A rounded), "range_A" (int, A), "points" (int, pixels per line),
+        "note" (str).
+    """
     size = float(min(max(size_A, 60.0), 400.0))
     pts = int(min(512, max(128, round(size / px_A))))
     return {"center_xy_A": [round(xy[0], 1), round(xy[1], 1)], "range_A": round(size), "points": pts,
@@ -253,7 +360,19 @@ def _patch(xy, size_A, px_A=0.5, why=""):
 
 
 def explore_policy(ctx):
-    """survey_sparse: zoom onto features not yet looked at; otherwise move to an unexplored neighbour frame"""
+    """survey_sparse: zoom onto features not yet looked at; otherwise move to an unexplored neighbour frame.
+
+    Order: an operator target from the goal text; then the first chain / molecule cluster / island / dot that no
+    smaller explored frame covers (patch shrunk or skipped near hazards); then the neighbour frame right / below /
+    left / above that is not explored and has no hazard near that edge; else ask the operator.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+
+    Returns:
+        dict: proposal {"action" (str, one of ACTIONS), "parameters" (dict), "reason" (str)}.
+        "rescan_patch" carries center_xy_A, range_A, points, note; otherwise "ask_operator".
+    """
     P = lambda action, reason, **par: {"action": action, "parameters": par, "reason": reason}
     frames = ctx.get("explored_frames") or []
     sm = ctx.get("sample_map") or {}
@@ -294,7 +413,19 @@ def explore_policy(ctx):
 
 
 def number_objects(sm, goal="", n=15):
-    """all selectable objects (no hazards / dip mounds), best clean-GNR score first, numbered 1..n"""
+    """All selectable objects (no hazards / dip mounds), best clean-GNR score first, numbered 1..n.
+
+    Args:
+        sm (dict): feature_map() result ("features" list of feature dicts, "hazards").
+        goal (str, optional): goal text (passed to gnr_candidates; "step" in it keeps step-edge chains).
+            Defaults to "".
+        n (int, optional): maximum number of objects. Defaults to 15.
+
+    Returns:
+        list[dict]: copies of the feature dicts ("kind", "xy" world A, "length_A", "width_A", "height_A", "area_A2",
+        "at_edge", ...) with "score" (float; 0.0 for islands / dots) and "rank" (int, 1..n); ranked chains /
+        clusters also carry "gap_A".
+    """
     ranked = gnr_candidates(sm, n=99, goal=goal, include_edge=True)
     rest = [dict(f, score=0.0) for f in sm.get("features") or []
             if f["kind"] in ("island", "dot") and f["xy"] not in [r["xy"] for r in ranked]]
@@ -306,8 +437,22 @@ def number_objects(sm, goal="", n=15):
 
 
 def gnr_candidates(sm, n=3, goal="", include_edge=False):
-    """rank chains as HR-AFM targets: a 'clean GNR' is a chain, fully imaged, evenly high, straight-ish,
-    40-250 A long, isolated (no other feature within 40 A), away from hazards"""
+    """Rank chains as HR-AFM targets.
+
+    A 'clean GNR' is a chain, fully imaged, evenly high, straight-ish, 40-250 A long, isolated (no other feature
+    within 40 A), away from hazards. The score multiplies these factors (chains 1.0, clusters 0.5; near a step edge
+    and at the frame edge 0.3 each). Candidates whose patch touches a hazard (50 A margin) are dropped.
+
+    Args:
+        sm (dict): feature_map() result ("features", "hazards").
+        n (int, optional): number of candidates returned. Defaults to 3.
+        goal (str, optional): goal text; "step" in it disables the step-edge penalty. Defaults to "".
+        include_edge (bool, optional): also rank features cut by the frame edge. Defaults to False.
+
+    Returns:
+        list[dict]: up to n copies of the feature dicts, best first, with "score" (float, 0..1), "gap_A" (float,
+        A, edge-to-edge distance to the nearest other feature) and "rank" (int, 1..n).
+    """
     feats = sm.get("features") or []
     hz = sm.get("hazards") or []
     out = []
@@ -337,7 +482,16 @@ def gnr_candidates(sm, n=3, goal="", include_edge=False):
 
 
 def operator_target(ctx):
-    """operator hint in the goal text: 'target X Y' (absolute world A, as on GXSM mouse-over) or 'candidate N'"""
+    """Operator hint in the goal text: 'target X Y' (absolute world A, as on GXSM mouse-over) or 'candidate N'.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+            Uses "operator_goal" and "objects".
+
+    Returns:
+        dict | None: {"xy" ([x, y] world A), "source" (str)} for a target, plus "length_A" (A) for a numbered
+        object; None if there is no hint or the object number is unknown.
+    """
     import re as _re
     g = (ctx.get("operator_goal") or "").lower()
     m = _re.search(r"target\s*\(?\s*(-?\d+(?:\.\d+)?)\s*[, ]\s*(-?\d+(?:\.\d+)?)", g)
@@ -353,7 +507,17 @@ def operator_target(ctx):
 
 
 def hrafm_policy(ctx, tip_prop):
-    """co_tip_hrafm: needs a good tip first; then choose an isolated target molecule for constant-height AFM"""
+    """co_tip_hrafm: needs a good tip first; then choose an isolated target molecule for constant-height AFM.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+        tip_prop (dict): tip_policy() proposal; returned (reason prefixed, modified in place) unless "no_action".
+
+    Returns:
+        dict: proposal {"action" (str, one of ACTIONS), "parameters" (dict), "reason" (str)}.
+        A target "rescan_patch" (0.3 A pixels, with an "alternatives" list for the other ranked candidates), the
+        tip proposal, or explore_policy() without candidates.
+    """
     P = lambda action, reason, **par: {"action": action, "parameters": par, "reason": reason}
     if tip_prop["action"] != "no_action":
         tip_prop["reason"] = "tip first (HR-AFM needs a tip better than the target): " + tip_prop["reason"]
@@ -379,7 +543,14 @@ def hrafm_policy(ctx, tip_prop):
 
 
 def baseline_policy(ctx):
-    """scenario dispatch: tip rules first (all scenarios), then exploration / target choice"""
+    """Scenario dispatch: tip rules first (all scenarios), then exploration / target choice.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+
+    Returns:
+        dict: proposal {"action" (str, one of ACTIONS), "parameters" (dict), "reason" (str)}.
+    """
     tip = tip_policy(ctx)
     sc = ctx.get("scenario")
     hard_tip = tip["action"] in ("ask_operator", "wait_thermal")
@@ -391,7 +562,20 @@ def baseline_policy(ctx):
 
 
 def tip_policy(ctx):
-    """deterministic version of the operator's rules (agent/instructions.md) -- reference and fallback"""
+    """Deterministic version of the operator's rules (agent/instructions.md) -- reference and fallback.
+
+    Order: PLL / dF-zero / thermal blockers; live reading at or closer than the reference gap; tip measurement
+    missing, stale or not re-measured; target dF reached; then the gentle dip ladder (5 A, same depth again after a
+    gain, up to gentle_dip_max_A, pulse train after two dips at the cap without gain), optional deep ladder and major
+    clean-up (only with allow_deep_ladder), else ask the operator.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+
+    Returns:
+        dict: proposal {"action" (str, one of ACTIONS), "parameters" (dict), "reason" (str)}.
+        Parameters: "dip_depth_A" (A, positive), "contact_bias_V" (V), "pulse_V" (V) as applicable.
+    """
     lim = ctx["limits"]
     la, ts, th = ctx.get("last_action") or {}, ctx.get("tip_state"), ctx.get("thermal") or {}
     P = lambda action, reason, **par: {"action": action, "parameters": par, "reason": reason}
@@ -420,18 +604,44 @@ def tip_policy(ctx):
     if dF is not None and dF >= lim["target_dF_Hz"] and not ts.get("double_tip"):
         src = " (live reading, location unknown -- confirm on flat terrace in the next scan)" if ts.get("source") == "live" else ""
         return P("no_action", f"base dF {dF} Hz meets the target ({lim['target_dF_Hz']} Hz){src}.")
-    dips = [a for a in ctx.get("actions_this_session") or [] if a.get("kind") == "z_dip"]
+    acts = ctx.get("actions_this_session") or []
+    dips = [a for a in acts if a.get("kind") == "z_dip"]
+    shadow = any("shadow" in str(f) for f in (ts.get("bad_flags") or []))
+    # Operator's gentle ladder (learned from the manual tunes 12-18/12-19, Au(111), A = 5 mV, ref gap 100 mV/10 pA):
+    # one 5..7 A dip at 0 V per check scan, each at a fresh clean spot; gains are small (0.2..0.5 Hz) but add up
+    # (-4.5 -> -4.3 -> -4.1 -> -3.96 Hz, PSF 12.5 -> 10.8 A); a 6.9 A dip once gave -4.8 -> -2.2 Hz. A blurred,
+    # shadowed or clearly blunt tip (worse than -5 Hz) got a -3.4 V / 10 ms pulse train at Z -1 A first, then a
+    # 5 A dip (-5.4 -> -4.4 Hz, PSF 19 -> 13.7 A). Touch-ups never went deeper than ~7 A.
+    gentle_cap = lim.get("gentle_dip_max_A", 7.0)
     if not dips:
-        if ts.get("unstable") and not ts.get("double_tip"):
-            return P("bias_pulse", "unstable tip: gentle pulse first.", pulse_V=2.0)
-        return P("z_dip", "start the dip ladder with a fine-tune dip.", dip_depth_A=5.0, contact_bias_V=0.0)
+        if (ts.get("unstable") or shadow or (dF is not None and dF < -5.0)) and not ts.get("double_tip"):
+            if not any(a.get("kind") == "bias_pulse" for a in acts):
+                return P("bias_pulse", "blunt/unstable/shadowed tip: operator's pulse train first (-3.4 V, 10 ms, "
+                         "Z -1 A), then a 5 A dip.", pulse_V=-3.4)
+        return P("z_dip", "start the gentle ladder with a 5 A dip at 0 V on clean Au.", dip_depth_A=5.0,
+                 contact_bias_V=0.0)
     last_depth = abs(dips[-1].get("depth_A") or 5.0)
     # did the last dip help? compare the last two reference-gap measurements
     hist = [h["base_dF_Hz"] for h in ctx.get("tip_history") or [] if h.get("base_dF_Hz") is not None]
     gain = (abs(hist[-2]) - abs(hist[-1])) if len(hist) >= 2 else 0.0
-    if gain >= 0.5:
-        return P("z_dip", f"last {last_depth:.0f} A dip improved dF by {gain:.1f} Hz: repeat at a fresh spot.",
-                 dip_depth_A=round(last_depth, 1), contact_bias_V=0.0)
+    if gain >= 0.15:
+        return P("z_dip", f"last {last_depth:.0f} A dip improved dF by {gain:.2f} Hz: same depth again at a fresh spot "
+                 "(small steps add up).", dip_depth_A=round(min(last_depth, gentle_cap), 1), contact_bias_V=0.0)
+    if last_depth < gentle_cap - 0.1:
+        return P("z_dip", f"no gain from {last_depth:.0f} A: one step deeper ({gentle_cap:.0f} A, the operator's "
+                 "touch-up maximum).", dip_depth_A=gentle_cap, contact_bias_V=0.0)
+    # at the gentle cap without gain: count the no-gain dips at the cap, then pulse train once, then ask
+    at_cap = [a for a in dips[-3:] if abs(a.get("depth_A") or 0) >= gentle_cap - 0.3]
+    recent_pulse = any(a.get("kind") == "bias_pulse" for a in acts[-4:])
+    if len(at_cap) < 2:
+        return P("z_dip", f"no gain yet at {gentle_cap:.0f} A: one more at a fresh spot (single dips are a random walk "
+                 "at this level).", dip_depth_A=gentle_cap, contact_bias_V=0.0)
+    if not recent_pulse:
+        return P("bias_pulse", f"two {gentle_cap:.0f} A dips without gain: operator's pulse train (-3.4 V, 10 ms) to "
+                 "reshape the apex, then dips again.", pulse_V=-3.4)
+    if not lim.get("allow_deep_ladder", False):
+        return P("ask_operator", f"gentle ladder (5..{gentle_cap:.0f} A + pulse train) gives no more gain at "
+                 f"{dF} Hz: deeper dips or a clean-up are the operator's call.")
     if last_depth < lim["dip_max_A"] - 0.1:
         nxt = min(lim["dip_max_A"], last_depth + (2.0 if last_depth < 7 else lim["dip_step_max_A"]))
         return P("z_dip", f"no clear gain from {last_depth:.0f} A: escalate one step.", dip_depth_A=round(nxt, 1),
@@ -456,6 +666,14 @@ SCHEMA_HINT = {
 
 
 def build_prompt(ctx):
+    """LLM prompt: instructions, memory, background knowledge, scenario, context JSON and answer schema.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+
+    Returns:
+        str: the full prompt text (asks for one JSON object with the SCHEMA_HINT keys).
+    """
     sc = read_text("scenarios", ctx["scenario"] + ".md")
     try:
         import spm_goals
@@ -470,6 +688,28 @@ def build_prompt(ctx):
 
 
 def ollama_policy(ctx, model=None, host=None, timeout=600, cpu_only=True, threads=6, num_ctx=8192):
+    """Proposal from a local Ollama model (one /api/chat call, JSON format, model unloaded afterwards).
+
+    Without a model name the first installed one of config "agent_model", "gemma3:12b", config "model" is used.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+        model (str | None, optional): Ollama model name. Defaults to None (auto, see above).
+        host (str | None, optional): Ollama base URL; default from the config or http://127.0.0.1:11434.
+            Defaults to None.
+        timeout (float, optional): request timeout in s. Defaults to 600.
+        cpu_only (bool, optional): keep the model off the GPU (num_gpu 0; the GPU renders gxsm4's GL views).
+            Defaults to True.
+        threads (int, optional): CPU threads (num_thread). Defaults to 6.
+        num_ctx (int, optional): context window in tokens. Defaults to 8192.
+
+    Returns:
+        dict: the model's JSON answer (keys of SCHEMA_HINT, as given) or {"action": "invalid", "raw": str} if
+        it is not JSON; plus "_backend" (str, "ollama:<model>") and "_latency_s" (float, s).
+
+    Raises:
+        RuntimeError: no suitable model installed, or the request failed.
+    """
     cfg = {}
     try:
         cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
@@ -516,6 +756,22 @@ def ollama_policy(ctx, model=None, host=None, timeout=600, cpu_only=True, thread
 
 
 def propose(ctx, backend="baseline", **kw):
+    """One proposal from the chosen backend.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+        backend (str, optional): "baseline" (deterministic rules), "ollama" (local model) or "online"
+            (placeholder). Defaults to "baseline".
+        **kw: passed to ollama_policy() (model, host, timeout, cpu_only, threads, num_ctx).
+
+    Returns:
+        dict: proposal ("action", "parameters", "reason", ...) with "_backend" (str); "online" returns
+        {"action": "invalid", "reason", "_backend"}.
+
+    Raises:
+        ValueError: unknown backend.
+        RuntimeError: from ollama_policy().
+    """
     if backend == "baseline":
         p = baseline_policy(ctx)
         p["_backend"] = "baseline"
@@ -530,6 +786,14 @@ def propose(ctx, backend="baseline", **kw):
 
 # --------------------------------------------------------------------------------------------- validation
 def scenario_actions(scenario):
+    """Actions allowed in a scenario (line '- allowed actions: a, b, ...' in agent/scenarios/<scenario>.md).
+
+    Args:
+        scenario (str): scenario name.
+
+    Returns:
+        list[str]: allowed action names; all ACTIONS if the file or the line is missing.
+    """
     txt = read_text("scenarios", scenario + ".md")
     for l in txt.splitlines():
         if l.strip().lower().startswith("- allowed actions:"):
@@ -538,7 +802,21 @@ def scenario_actions(scenario):
 
 
 def validate(prop, ctx, site_xy=None):
-    """returns (ok, problems, needs_operator_approval). site_xy: planned dip position (world A) if known."""
+    """Check a proposal against schema, scenario, limits and hard facts.
+
+    Returns (ok, problems, needs_operator_approval). site_xy: planned dip position (world A) if known.
+
+    Args:
+        prop (dict): proposal with "action" (str) and "parameters" (dict).
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+        site_xy (Sequence[float] | None, optional): planned dip position [x, y] in world A, for the spacing check.
+            Defaults to None.
+
+    Returns:
+        tuple: (ok, problems, approval) -- ok (bool): no problems except approval notes; problems (list[str]),
+        hard-fact problems start with "HARD:"; approval (bool): operator approval needed (depth jump, major
+        clean-up, unknown action).
+    """
     lim, problems, approval = ctx["limits"], [], False
     a = prop.get("action")
     par = prop.get("parameters") or {}
@@ -587,8 +865,20 @@ def validate(prop, ctx, site_xy=None):
 
 
 def enforce(prop, ctx, site_xy=None):
-    """validate; if a hard fact blocks the proposal, return the required safe action instead (the original model
-    proposal is kept under 'overridden' for the training log)"""
+    """Validate; if a hard fact blocks the proposal, return the required safe action instead.
+
+    The original model proposal is kept under 'overridden' for the training log.
+
+    Args:
+        prop (dict): proposal from propose().
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+        site_xy (Sequence[float] | None, optional): planned dip position [x, y] in world A. Defaults to None.
+
+    Returns:
+        tuple: (final, ok, problems, approval) -- final (dict): prop, or the safe action {"action", "parameters",
+        "reason", "_backend": "enforced", "overridden"}; ok (bool), problems (list[str]), approval (bool) as in
+        validate() (problems of both checks if overridden).
+    """
     ok, probs, appr = validate(prop, ctx, site_xy)
     hard = [p for p in probs if p.startswith("HARD:")]
     if hard:
@@ -601,7 +891,19 @@ def enforce(prop, ctx, site_xy=None):
 
 
 def summary(ctx, prop, ok, probs, appr):
-    """short human-readable report of one decision"""
+    """Short human-readable report of one decision.
+
+    Args:
+        ctx (dict): decision context from build_context() (plus optional "operator_goal" str).
+        prop (dict): final proposal.
+        ok (bool): validation result.
+        probs (list[str]): validation problems.
+        appr (bool): operator approval needed.
+
+    Returns:
+        str: multi-line text: tip state, live values, head temperature, recent actions, similar cases, map,
+        objects, hard facts, proposal (with the target in world and local scan coordinates), validity.
+    """
     L = [f"SPM agent  {ctx['time']}  scenario {ctx['scenario']}"]
     ts, lv, th = ctx.get("tip_state"), ctx.get("live") or {}, ctx.get("thermal") or {}
     if ts:
@@ -663,6 +965,23 @@ def summary(ctx, prop, ok, probs, appr):
 
 # --------------------------------------------------------------------------------------------- replay
 def replay(folder, since=None, until=None, backend="baseline", scenario="tip_tune_metal", out=None, **kw):
+    """Replay a session: the agent's proposal just before each operator tip action, compared with what was done.
+
+    Args:
+        folder (str): session data folder.
+        since (float | None, optional): start time in epoch s. Defaults to None.
+        until (float | None, optional): end time in epoch s. Defaults to None.
+        backend (str, optional): "baseline", "ollama" or "online". Defaults to "baseline".
+        scenario (str, optional): scenario name. Defaults to "tip_tune_metal".
+        out (str | None, optional): JSON file to write the rows to. Defaults to None.
+        **kw: passed to propose() (ollama options).
+
+    Returns:
+        list[dict]: one row per operator z_dip / bias_pulse: "t" (str), "operator" (GVP name), "operator_did"
+        ({"action", "depth_A", "contact_bias_V", "pll_frozen"}), "tip_dF_before" (Hz | None), "agent" ({"action",
+        "parameters", "reason", "_backend"}), "agree_kind" (bool), "valid" (bool), "problems" (list[str]),
+        "site_min_dist_A" (A | None, distance to the nearest earlier dip).
+    """
     scans, gvps = O.session_index(folder, since_t=since, until_t=until)
     acts = [g for g in gvps if g.get("kind") in ("z_dip", "bias_pulse") and (not since or g["t"] >= since)
             and (not until or g["t"] <= until)]
@@ -687,10 +1006,26 @@ def replay(folder, since=None, until=None, backend="baseline", scenario="tip_tun
 
 
 def _ts(s):
+    """Parse a CLI time 'YYYY-MM-DD HH:MM' (local time).
+
+    Args:
+        s (str | None): time string.
+
+    Returns:
+        float | None: epoch s, or None if s is empty / None.
+
+    Raises:
+        ValueError: s does not match the format.
+    """
     return dt.datetime.strptime(s, "%Y-%m-%d %H:%M").timestamp() if s else None
 
 
 def main():
+    """Command line: replay / propose / prompt on a session folder (see the module docstring).
+
+    Returns:
+        None.
+    """
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("cmd", choices=["replay", "propose", "prompt"])
     ap.add_argument("folder")

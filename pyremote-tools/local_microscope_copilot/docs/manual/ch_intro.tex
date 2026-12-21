@@ -1,0 +1,104 @@
+\chapter{What the copilot does}
+\label{ch:intro}
+
+The Local Microscope Copilot sits next to a running GXSM4 session and helps with the repetitive part of scanning
+probe work: it watches every scan as it comes in, keeps a map of where the tip has been and what it found, tunes the
+tip on clean ground, and plans the next scan toward a goal you set. It runs on the microscope computer, in a
+browser page, and it uses a local language model (Ollama) only where a model helps: in the discussion with you, and
+as a second opinion in the background.
+
+The copilot never takes the microscope away from you. Every step that moves the tip or changes a setting goes
+through the same gates: a control level, an arm checkbox, and for larger actions your click. One button,
+\gui{PAUSE -- I take over}, stops it at once.
+
+\section{A few terms first}
+
+\begin{description}[style=nextline,leftmargin=0pt,itemsep=4pt,font=\sffamily\bfseries\color{accent}]
+  \item[Goal]
+    What you want from the session, in a short file \file{goal.md}: the substrate, the targets, what counts as
+    success. A goal has its discussion, its plan, its ledger of what was done, and your verdicts.
+  \item[Playbook and plan]
+    The \emph{playbook} is the fixed, rule-based logic that decides the next move for a goal: survey, zoom, tip
+    tune, CO pickup, AFM on a target. A \emph{plan} is the short list of steps it produces for that move, which the
+    agent then executes one by one.
+  \item[Scan watch]
+    While a scan runs, the agent reads it line by line, draws what it sees (hazards, chains, islands, dots, dip
+    mounds) and reports tip changes, current spikes, Z jumps and noise. When the scan ends it continues with the
+    plan.
+  \item[Tip tune, dip, pulse]
+    Small GVP programs that reshape the tip on clean metal: a \emph{dip} pushes the tip a few \AA{} into the
+    surface at 0\,V, a \emph{pulse} applies a short bias pulse. The base frequency shift (dF) at the reference gap
+    tells how sharp the metal apex is.
+  \item[CO tip]
+    A tip that has picked up a single CO molecule. It gives the bond contrast of high-resolution AFM. In STM it
+    shows itself by a halo around the CO spots on the surface.
+  \item[Knowledge base]
+    Markdown files in \file{agent/knowledge/}: what the operator taught the agent about the instrument, the tip,
+    the data and the procedures. The agent reads them fresh each time it needs them.
+  \item[Shadow advisor]
+    A local language model that looks at the major decisions in the background and gives its own opinion. It has
+    no authority; chapter~\ref{ch:advisor} describes it.
+\end{description}
+
+\section{The workflow at a glance}
+
+\begin{center}
+\begin{tikzpicture}[
+  node distance=7mm and 6mm,
+  box/.style={rectangle,rounded corners=3pt,draw=accent,line width=0.9pt,fill=accentlight,
+    minimum width=25mm,minimum height=13mm,align=center,font=\sffamily\small},
+  opt/.style={box,draw=rule!80!ink,fill=guibg},
+  arr/.style={-{Stealth[length=2.4mm]},line width=0.9pt,color=accent}]
+  \node[box] (goal) {\textbf{Goal}\\[-1pt]\footnotesize what you want};
+  \node[box,right=of goal] (plan) {\textbf{Plan}\\[-1pt]\footnotesize playbook picks\\[-2pt]\footnotesize the next move};
+  \node[box,right=of plan] (exec) {\textbf{Execute}\\[-1pt]\footnotesize gated steps};
+  \node[box,right=of exec] (watch) {\textbf{Watch}\\[-1pt]\footnotesize the scan\\[-2pt]\footnotesize line by line};
+  \node[opt,below=of plan] (adv) {\textbf{Advisor}\\[-1pt]\footnotesize second opinion};
+  \node[opt,below=of watch] (you) {\textbf{You}\\[-1pt]\footnotesize steer, verdicts};
+  \draw[arr] (goal) -- (plan);
+  \draw[arr] (plan) -- (exec);
+  \draw[arr] (exec) -- (watch);
+  \draw[arr] (watch.north) to[bend right=25] node[above,font=\sffamily\footnotesize]{scan ends} (plan.north);
+  \draw[arr,dashed] (plan) -- (adv);
+  \draw[arr,dashed] (you) -- (watch);
+  \draw[arr,dashed] (you.south west) to[bend left=20] (plan.south east);
+\end{tikzpicture}
+\end{center}
+
+\begin{enumerate}
+  \item \textbf{Goal} (once per project): create it in \gui{Job planning}, write what you want, and set the tip
+    state.
+  \item \textbf{Start}: \gui{Start / continue plan} arms the agent, turns on the scan watch and starts the next
+    step.
+  \item \textbf{Watch and continue}: each scan is watched; when it ends the playbook chooses the next move and the
+    agent carries on, within the limits you allowed.
+  \item \textbf{Steer}: type short commands or plain advice in \gui{Steer the agent}; answer its questions; record
+    your verdicts. The agent learns from them only through files you can read.
+\end{enumerate}
+
+\section{Safety first}
+
+\begin{caution}[The microscope has priority]
+  The live GXSM4 instance always comes first. The copilot reads its state through the PyRemote bridge, never in
+  bursts, and never while an action is running. Its own background work (the advisor, reviews) gives way when the
+  host runs short of memory or GPU memory.
+\end{caution}
+
+The control levels gate what the copilot may do:
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Level} & \textbf{Allowed} \\
+  \midrule
+  0 & monitoring only: readbacks, dF, scans read from disk \\
+  1 & basic operation within the default safety margins: start and stop scans, set bias and current, fine
+      tip-tune dips \\
+  2 & advanced GVP and more aggressive tip tuning (reserved) \\
+  3 & coarse motion, hyperjumps, auto approach: an extra arm checkbox and a typed confirmation; XY coarse motion
+      also needs the hardware switch \\
+  \bottomrule
+\end{tabularx}
+
+On top of the level, agent steps need \gui{Arm agent actions}. \gui{Auto-confirm Level-1 steps} lets the agent run
+the plain Level-1 steps without your click; \gui{Auto-approve fine-tune dips (<= 7 A, 0 V)} does the same for small
+dips. Deeper dips and everything else always wait for you.
