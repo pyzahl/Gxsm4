@@ -1,0 +1,18 @@
+\chapter{Plug-in reference}
+\label{ch:plugins}
+
+One entry per plug-in, generated from the documentation block in the plug-in's source
+(\cmd{\% BeginPlugInDocuSection} \ldots{} \cmd{\% EndPlugInDocuSection}) by \file{docs/manual/tools/plugin\_docs.py}.
+To change an entry, edit the plug-in source, not the generated file. \cmd{make check-docs} lists what is missing
+or out of date. Plug-ins that are not built (not in a \file{meson.build} plug-in list) are left out.
+
+\begin{note}[Review status]
+  Each entry shows its \gui{Status}: \pistatus{current} (reviewed for GXSM4), \pistatus{needs-review},
+  \pistatus{experimental} (demo / test code, not maintained), \pistatus{legacy} (kept for older hardware or formats) or \pistatus{unreviewed} (not yet looked at since the
+  Gxsm-3 manual). Set it with \cmd{\% PlugInStatus:} and \cmd{\% PlugInReviewed:} in the source.
+\end{note}
+
+\IfFileExists{generated/plugins.tex}{\input{generated/plugins}}{%
+  \begin{planned}[Not generated yet]
+    Run \cmd{make plugins} (or \cmd{make}) to extract the plug-in documentation.
+  \end{planned}}

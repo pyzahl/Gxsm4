@@ -1,0 +1,71 @@
+% Plug-in reference: layout of the generated pages and the compatibility macros of the Gxsm-2/3 manuals that the
+% documentation blocks in the plug-in sources still use. New text: prefer \gui{}, \cmd{}, \file{} and the
+% tip / note / caution boxes of this manual.
+
+% --- layout of one plug-in entry (used by tools/plugin_docs.py)
+\newenvironment{plugininfo}{\par\smallskip\noindent\small\sffamily
+  \tabularx{\linewidth}{@{}>{\color{accent}\bfseries}l L@{}}\toprule}{\bottomrule\endtabularx\par\medskip}
+\newcommand{\pistatus}[1]{\ifstrequal{#1}{current}{\textcolor{accent}{current}}{%
+  \ifstrequal{#1}{legacy}{\textcolor{amber}{legacy}}{\ifstrequal{#1}{experimental}{\textcolor{amber}{experimental (demo / test)}}{\textcolor{amber}{#1}}}}}
+\newcommand{\pifield}[1]{\par\smallskip\noindent{\sffamily\bfseries\small\color{accent}#1}\par\nobreak\smallskip}
+\usepackage{etoolbox}
+\usepackage{alltt}
+\usepackage{ctable}
+% old docs call \includegraphics directly: keep the build going when a figure is not (yet) in figures/
+\let\pioriginalincludegraphics\includegraphics
+\renewcommand{\includegraphics}[2][]{\IfFileExists{figures/#2}{\pioriginalincludegraphics[#1]{#2}}{%
+  \IfFileExists{figures/#2.pdf}{\pioriginalincludegraphics[#1]{#2}}{%
+  \IfFileExists{figures/#2.png}{\pioriginalincludegraphics[#1]{#2}}{%
+  \IfFileExists{figures/plugins/#2.png}{\pioriginalincludegraphics[#1]{plugins/#2}}{%
+  {\sffamily\footnotesize\color{rule!60!ink}[figure \texttt{\detokenize{#2}} missing]}}}}}}
+
+% --- Gxsm-2/3 manual macros (compatibility)
+\newcommand{\Gxsm}{GXSM}
+\newcommand{\Gxsmx}{GXSM\ }
+\newcommand{\GxsmMenu}[1]{\gui{#1}}
+\newcommand{\GxsmPref}[2]{\gui{Preferences\then #1\then #2}}
+\newcommand{\GxsmToolbar}[1]{\gui{Toolbar\then #1}}
+\newcommand{\GxsmPopup}[2]{\gui{#1 popup\then #2}}
+\newcommand{\GxsmEntry}[2]{\gui{#1: #2}}
+\newcommand{\GxsmRadio}[2]{\gui{#1: #2}}
+\newcommand{\GxsmButton}[2]{\gui{#1: #2}}
+\newcommand{\GxsmMouse}[2]{mouse button #1 in the #2 window}
+\newcommand{\GxsmFile}[1]{\file{#1}}
+\newcommand{\GxsmDir}[1]{\file{#1}}
+\newcommand{\GxsmSymbol}[1]{\cmd{#1}}
+\newcommand{\GxsmCmd}[1]{\cmd{\$ #1}}
+\newcommand{\GxsmTT}[1]{\texttt{#1}}
+\newcommand{\GxsmEmail}[1]{\texttt{#1}}
+\newcommand{\GxsmEmph}[1]{\emph{#1}}
+\newcommand{\GxsmNA}{-- not yet available --}
+\newcommand{\GxsmKey}[1]{\fbox{\texttt{#1}}}
+\newcommand{\GxsmURL}[1]{\url{http://#1}}
+\newcommand{\GxsmVideoURL}[1]{Video: \url{https://#1}}
+\newcommand{\GxsmWebLink}[1]{\url{http://#1}}
+\newcommand{\GxsmWWW}[1]{\url{http://#1}}
+\newcommand{\GxsmWWWs}[1]{\url{https://#1}}
+\newcommand{\GxsmWWWx}[2]{\href{#2}{#1}}
+\newcommand{\GxsmHint}[1]{\begin{tip}[Hint]#1\end{tip}\leavevmode}
+\newcommand{\GxsmNote}[1]{\begin{note}#1\end{note}\leavevmode}
+\newcommand{\GxsmWarning}[1]{\begin{caution}#1\end{caution}\leavevmode}
+\newcommand{\GxsmClearpage}{}
+\newcommand{\filename}[1]{\file{#1}}
+\newcommand{\menuentry}[1]{\gui{#1}}
+\providecommand{\degree}{\ensuremath{^\circ}}
+\providecommand{\danger}{\faExclamationTriangle}
+
+% screenshots: shown when the file is in figures/plugins/, else a small placeholder with the caption
+\newcommand{\pishot}[3]{\IfFileExists{figures/plugins/#1.png}{\begin{figure}[htbp]\centering
+    \pioriginalincludegraphics[#3]{plugins/#1}\caption{#2}\end{figure}}{%
+    \IfFileExists{figures/plugins/#1.pdf}{\begin{figure}[htbp]\centering
+    \pioriginalincludegraphics[#3]{plugins/#1}\caption{#2}\end{figure}}{%
+    \par\noindent{\sffamily\footnotesize\color{rule!60!ink}[screenshot \texttt{\detokenize{#1}}: #2]}\par}}}
+\newcommand{\GxsmScreenShot}[2]{\pishot{#1}{#2}{width=0.6\linewidth}}
+\newcommand{\GxsmScreenShotS}[3]{\pishot{#1}{#2}{width=0.6\linewidth}}
+\newcommand{\GxsmScreenShotW}[3]{\pishot{#1}{#2}{width=#3}}
+\newcommand{\GxsmScreenShotDual}[4]{\pishot{#1}{#2}{width=0.45\linewidth}\pishot{#3}{#4}{width=0.45\linewidth}}
+\newcommand{\GxsmScreenShotDualN}[4]{\GxsmScreenShotDual{#1}{#2}{#3}{#4}}
+\newcommand{\GxsmGraphic}[3]{\pishot{#1}{#3}{width=0.8\linewidth}}
+\newcommand{\figfull}[1]{\pishot{#1}{}{width=0.9\linewidth}}
+\newcommand{\fighalf}[1]{\pishot{#1}{}{width=0.45\linewidth}}
+\newcommand{\figorig}[1]{\pishot{#1}{}{scale=0.5}}

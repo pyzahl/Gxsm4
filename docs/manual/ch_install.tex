@@ -1,0 +1,34 @@
+\chapter{Building and installing}
+\label{ch:install}
+
+GXSM4 is built with Meson and Ninja and must be installed to run: plug-ins and GSettings schemas are loaded from the install location.
+
+\section{Dependencies}
+
+\begin{planned}
+  Debian 12/13/testing packages; optional dependencies per plug-in (e.g. gsl, libsoup-3, websocketpp for RPSPMC PAC-PLL).
+\end{planned}
+
+\section{Build}
+
+\begin{planned}
+  \cmd{meson setup builddir}, \cmd{ninja -C builddir}; the schema test (\cmd{meson test}).
+\end{planned}
+
+\section{Install}
+
+\begin{planned}
+  \cmd{sudo ninja -C builddir install}; why the installed binary is the one to run; never install while an instance runs.
+\end{planned}
+
+\section{Command line}
+
+\begin{planned}
+  Options such as \cmd{-D} (core debug level), \cmd{-P} (plug-in debug level), \cmd{-s} (new instance); running two instances; storing, restoring and deleting settings (Gxsm3 quick start and tips).
+\end{planned}
+
+\section{Platforms}
+
+\begin{planned}
+  Debian on x86\_64 (NVIDIA, AMD, Mesa); ARM / Raspberry Pi (GLES, 3D view optional).
+\end{planned}

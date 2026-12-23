@@ -1,0 +1,8 @@
+{
+  "comment": "Automatic screenshots for the GXSM4 manual: docs/manual/tools/take_screenshots.py. Run on a separate system with the SPM simulator HwI (Hardware/Card = SPM-SIM:SPM), never on an instrument. 'name' = the image name used in \\GxsmScreenShot{name}{...} or \\shot{auto/name}{...}; 'dir' = figures sub folder; 'window' = regex of the window title; 'setup' = steps before the capture: {\"action\": id} (gxsm.action), {\"set\": [id, value]} (gxsm.set), {\"load\": [ch, file]} (gxsm.load, file relative to docs/manual/demo-data), {\"sleep\": s}.",
+  "defaults": {"dir": "auto", "scale": 1.0, "settle_s": 1.0},
+  "shots": [
+    {"name": "spm-simulator-window", "window": "^SPM Simulator$", "setup": []},
+    {"name": "channel-selector", "window": "^Channel Selector$", "setup": []}
+  ]
+}
