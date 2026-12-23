@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
 """Take the GXSM4 manual screenshots automatically (run before each release).
 
-Run on a SEPARATE system (or with the instrument gxsm4 stopped), with gxsm4 started on the SPM simulator hardware
-interface (Preferences Hardware/Card = SPM-SIM:SPM). Talks to that gxsm4 over the PySHM bridge
-(pyremote-tools/local_microscope_copilot/gxsm4process.py) and uses the read-only gxsm.screenshot_window() /
-gxsm.list_windows() calls (gxsm4 from 2026-12-22 on).
+Talks to a running gxsm4 over the PySHM bridge (pyremote-tools/local_microscope_copilot/gxsm4process.py) and
+uses the read-only gxsm.screenshot_window() / gxsm.list_windows() calls (gxsm4 from 2026-12-22 on). Capturing
+only renders a window's widgets into a PNG: it changes no instrument or GUI state, so shots WITHOUT setup steps
+may run on a live instrument gxsm4 (real data makes the best examples).
+
+Shots whose setup contains acting steps (action / set / load) change gxsm4 state. They run only when the
+connected gxsm4 uses the SPM simulator HwI (Hardware/Card = SPM-SIM:SPM), or with --force on a system without an
+instrument; otherwise they are skipped and reported.
 
 Usage:
     take_screenshots.py [--list screenshots.json] [--only NAME ...] [--force]
+    take_screenshots.py --windows        # print the visible window titles (to write new shot entries)
+    take_screenshots.py --all-visible    # capture every visible window into figures/live/ (read-only)
 Writes docs/manual/figures/<dir>/<name>.png, figures/screenshots_manifest.json (sha256 per image) and
 figures/contact_sheet.html; prints which images are new or changed since the last run.
+Calls are paced (--pause, default 1 s between captures), never a burst.
 """
 import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
@@ -52,33 +60,64 @@ def run_setup(gx, steps):
             time.sleep(float(st["sleep"]))
 
 
+ACTING_STEPS = ("action", "set", "load")
+
+
+def acts(shot):
+    """True if the shot's setup changes gxsm4 state (anything but sleep)."""
+    return any(k in st for st in shot.get("setup") or [] for k in ACTING_STEPS)
+
+
+def slug(title):
+    """File name for a window title."""
+    return re.sub(r"[^A-Za-z0-9]+", "-", title).strip("-").lower() or "window"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--list", default=os.path.join(MAN, "screenshots.json"))
     ap.add_argument("--only", nargs="*", help="take only these shot names")
-    ap.add_argument("--force", action="store_true", help="run even if the gxsm4 does not look like the simulator")
+    ap.add_argument("--force", action="store_true",
+                    help="run acting setup steps even if the gxsm4 does not look like the simulator (no instrument!)")
+    ap.add_argument("--windows", action="store_true", help="only print the visible window titles")
+    ap.add_argument("--all-visible", action="store_true", help="capture every visible window into figures/live/")
+    ap.add_argument("--pause", type=float, default=1.0, help="seconds between captures (default 1)")
     a = ap.parse_args()
     cfg = json.load(open(a.list))
     d = cfg.get("defaults", {})
     import gxsm4process
     gx = gxsm4process.gxsm_process()
-    if not a.force and not is_simulator(gx):
-        sys.exit("refusing: the connected gxsm4 does not run the SPM simulator HwI (start a scan once, or use --force "
-                 "on a system without an instrument)")
-    print("visible windows:", gx.list_windows())
+    titles = gx.list_windows()
+    if titles is None:
+        sys.exit("this gxsm4 has no gxsm.list_windows / screenshot_window (needs gxsm4 from 2026-12-22 on)")
+    if a.windows:
+        print("\n".join(titles))
+        return
+    print("visible windows:", titles)
+
+    if a.all_visible:
+        shots = [{"name": slug(t), "dir": "live", "window": "^" + re.escape(t) + "$", "setup": []} for t in titles]
+    else:
+        shots = [s for s in cfg["shots"] if not a.only or s["name"] in a.only]
+    sim = None
+    if any(acts(s) for s in shots):
+        time.sleep(a.pause)
+        sim = a.force or is_simulator(gx)
+
     man_path = os.path.join(MAN, "figures", "screenshots_manifest.json")
     old = json.load(open(man_path)) if os.path.exists(man_path) else {}
     new, report = {}, []
-    for shot in cfg["shots"]:
-        if a.only and shot["name"] not in a.only:
-            continue
+    for shot in shots:
         sub = shot.get("dir", d.get("dir", "auto"))
+        key = f"{sub}/{shot['name']}"
+        if acts(shot) and not sim:
+            report.append(f"SKIPPED {key}: setup acts on gxsm4, runs only on the simulator (or --force without instrument)")
+            continue
         out = os.path.join(MAN, "figures", sub, shot["name"] + ".png")
         os.makedirs(os.path.dirname(out), exist_ok=True)
         run_setup(gx, shot.get("setup"))
-        time.sleep(float(shot.get("settle_s", d.get("settle_s", 1.0))))
+        time.sleep(max(a.pause, float(shot.get("settle_s", d.get("settle_s", 1.0)))))
         r = gx.screenshot_window(shot["window"], out, float(shot.get("scale", d.get("scale", 1.0))))
-        key = f"{sub}/{shot['name']}"
         if r != 0:
             report.append(f"FAILED  {key}: screenshot_window returned {r}")
             continue

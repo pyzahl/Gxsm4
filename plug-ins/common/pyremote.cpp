@@ -2904,6 +2904,94 @@ static GtkWindow* find_window_by_title_regex (const gchar *pattern){
         return found;
 }
 
+// Render a window into a PNG. Must run when the window has a valid allocation (after a frame was painted):
+// windows whose labels are updated by timers (HUD, Pan View, RP-SPM / PACPLL readings) are almost always
+// waiting for a relayout, and GTK does not snapshot a widget without a current allocation.
+static gint screenshot_widget_to_png (GtkWidget *w, const gchar *pattern, const gchar *path, double scale){
+        gint ret;
+        int wd = gtk_widget_get_width (w);
+        int ht = gtk_widget_get_height (w);
+        if (scale <= 0.) scale = gtk_widget_get_scale_factor (w);
+        // return codes: -3 window has no size, -4 empty snapshot, -5 render failed, -6 PNG save failed
+        ret = -3;
+        if (wd > 0 && ht > 0){
+                GdkPaintable *paintable = gtk_widget_paintable_new (w);
+                GtkSnapshot *snap = gtk_snapshot_new ();
+                gtk_snapshot_scale (snap, scale, scale);
+                gdk_paintable_snapshot (paintable, GDK_SNAPSHOT (snap), wd, ht);
+                GskRenderNode *node = gtk_snapshot_free_to_node (snap);
+                ret = -4;
+                if (node){
+                        graphene_rect_t vp = GRAPHENE_RECT_INIT (0.f, 0.f, (float)(wd*scale), (float)(ht*scale));
+                        GdkTexture *tex = NULL;
+                        GskRenderer *renderer = gtk_native_get_renderer (GTK_NATIVE (w));
+                        if (renderer)
+                                tex = gsk_renderer_render_texture (renderer, node, &vp);
+                        if (!tex){
+                                // fallback: own CPU (cairo) renderer -- independent of the window's GPU renderer state
+                                GskRenderer *cr = gsk_cairo_renderer_new ();
+#if GTK_CHECK_VERSION(4,14,0)
+                                gboolean ok = gsk_renderer_realize_for_display (cr, gtk_widget_get_display (w), NULL);
+#else
+                                gboolean ok = gsk_renderer_realize (cr, NULL, NULL);
+#endif
+                                if (ok){
+                                        tex = gsk_renderer_render_texture (cr, node, &vp);
+                                        gsk_renderer_unrealize (cr);
+                                }
+                                g_object_unref (cr);
+                                if (tex)
+                                        g_message ("pyremote screenshot_window: GPU render failed for '%s', used cairo fallback", pattern);
+                        }
+                        ret = -5;
+                        if (tex){
+                                ret = gdk_texture_save_to_png (tex, path) ? 0 : -6;
+                                g_object_unref (tex);
+                        }
+                        gsk_render_node_unref (node);
+                }
+                g_object_unref (paintable);
+        }
+        return ret;
+}
+
+typedef struct {
+        IDLE_from_thread_data *idle_data;
+        GtkWidget *w;
+        GdkFrameClock *clock;
+        gulong paint_handler;
+        guint timeout_id;
+        gchar *pattern, *path;
+        double scale;
+} ScreenshotJob;
+
+static void screenshot_job_finish (ScreenshotJob *job){
+        if (job->paint_handler) g_signal_handler_disconnect (job->clock, job->paint_handler);
+        if (job->timeout_id) g_source_remove (job->timeout_id);
+        job->idle_data->ret = screenshot_widget_to_png (job->w, job->pattern, job->path, job->scale);
+        IDLE_from_thread_data *idle_data = job->idle_data;
+        g_object_unref (job->clock);
+        g_object_unref (job->w);
+        g_free (job->pattern); g_free (job->path);
+        g_free (job);
+        UNSET_WAIT_JOIN_MAIN;
+}
+
+static void screenshot_after_paint (GdkFrameClock *clock, gpointer data){
+        ScreenshotJob *job = (ScreenshotJob*) data;
+        job->paint_handler = 0; // disconnected in finish
+        g_signal_handlers_disconnect_by_func (clock, (gpointer) screenshot_after_paint, data);
+        screenshot_job_finish (job);
+}
+
+static gboolean screenshot_timeout (gpointer data){
+        // no frame painted in time (e.g. the compositor throttles a fully hidden window): try anyway
+        ScreenshotJob *job = (ScreenshotJob*) data;
+        job->timeout_id = 0;
+        screenshot_job_finish (job);
+        return G_SOURCE_REMOVE;
+}
+
 static gboolean main_context_screenshot_window_from_thread (gpointer user_data){
         IDLE_from_thread_data *idle_data = (IDLE_from_thread_data *) user_data;
         const gchar *pattern = NULL;
@@ -2921,30 +3009,23 @@ static gboolean main_context_screenshot_window_from_thread (gpointer user_data){
                 return G_SOURCE_REMOVE;
         }
         GtkWidget *w = GTK_WIDGET (win);
-        int wd = gtk_widget_get_width (w);
-        int ht = gtk_widget_get_height (w);
-        if (scale <= 0.) scale = gtk_widget_get_scale_factor (w);
-        GskRenderer *renderer = gtk_native_get_renderer (GTK_NATIVE (w));
-        idle_data->ret = -3;
-        if (wd > 0 && ht > 0 && renderer){
-                GdkPaintable *paintable = gtk_widget_paintable_new (w);
-                GtkSnapshot *snap = gtk_snapshot_new ();
-                gtk_snapshot_scale (snap, scale, scale);
-                gdk_paintable_snapshot (paintable, GDK_SNAPSHOT (snap), wd, ht);
-                GskRenderNode *node = gtk_snapshot_free_to_node (snap);
-                if (node){
-                        graphene_rect_t vp = GRAPHENE_RECT_INIT (0.f, 0.f, (float)(wd*scale), (float)(ht*scale));
-                        GdkTexture *tex = gsk_renderer_render_texture (renderer, node, &vp);
-                        if (tex){
-                                if (gdk_texture_save_to_png (tex, path))
-                                        idle_data->ret = 0;
-                                g_object_unref (tex);
-                        }
-                        gsk_render_node_unref (node);
-                }
-                g_object_unref (paintable);
+        GdkFrameClock *clock = gtk_widget_get_frame_clock (w);
+        if (!clock){ // not realized: render right away
+                idle_data->ret = screenshot_widget_to_png (w, pattern, path, scale);
+                UNSET_WAIT_JOIN_MAIN;
+                return G_SOURCE_REMOVE;
         }
-        UNSET_WAIT_JOIN_MAIN;
+        // capture right after the next painted frame: layout is valid then
+        ScreenshotJob *job = g_new0 (ScreenshotJob, 1);
+        job->idle_data = idle_data;
+        job->w = GTK_WIDGET (g_object_ref (w));
+        job->clock = GDK_FRAME_CLOCK (g_object_ref (clock));
+        job->pattern = g_strdup (pattern);
+        job->path = g_strdup (path);
+        job->scale = scale;
+        job->paint_handler = g_signal_connect (clock, "after-paint", G_CALLBACK (screenshot_after_paint), job);
+        job->timeout_id = g_timeout_add (1000, screenshot_timeout, job);
+        gtk_widget_queue_draw (w); // make sure a frame is requested
         return G_SOURCE_REMOVE;
 }
 
@@ -3765,7 +3846,7 @@ static PyMethodDef GxsmPyMethods[] = {
 	{"export", remote_export, METH_VARARGS, "Export scan: gxsm.export (ch, 'path/fname.nc')"},
 	{"import", remote_import, METH_VARARGS, "Import scan: gxsm.import (ch, 'path/fname.nc')"},
 	{"save_drawing", remote_save_drawing, METH_VARARGS, "Save Drawing to file: gxsm.save_drawing (ch, time, layer, 'path/fname.png|pdf|svg')"},
-	{"screenshot_window", remote_screenshot_window, METH_VARARGS, "Save a PNG of a window's content (read-only, for the manual): ret = gxsm.screenshot_window ('window title regex', 'path/file.png' [, scale]); 0 ok, -1 args, -2 no visible window matches, -3 render/save failed"},
+	{"screenshot_window", remote_screenshot_window, METH_VARARGS, "Save a PNG of a window's content (read-only, for the manual): ret = gxsm.screenshot_window ('window title regex', 'path/file.png' [, scale]); 0 ok, -1 args, -2 no visible window matches, -3 window has no size, -4 empty snapshot, -5 render failed, -6 PNG save failed"},
 	{"list_windows", remote_list_windows, METH_VARARGS, "List the titles of all visible windows, one per line (read-only): titles = gxsm.list_windows ()"},
 
 	// BLOCK IV
