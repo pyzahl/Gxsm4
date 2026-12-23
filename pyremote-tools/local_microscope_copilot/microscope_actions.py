@@ -14,6 +14,7 @@ import json
 import os
 from pathlib import Path
 import requests
+import sys
 import time
 import traceback
 
@@ -227,6 +228,26 @@ class MicroscopeActionRunner:
             },
         )
 
+    ROLE_INFO_FROM = {"topo": 0, "current": 1, "df": 2, "excitation": 4, "amplitude": 5, "phase": 6, "time": 7}
+
+    def role_info(self, channel):
+        """Channel conventions by ROLE (role map), not by fixed channel number.
+
+        Args:
+            channel (int | None): scan channel index; None = topography channel.
+
+        Returns:
+            dict: SCAN_CHANNELS-style info ("name", "signal", "unit", "use", ...) of the role this channel has in the
+                role map, plus "channel" (int) and "role" (str | None). Unknown channels get the placeholder."""
+        ch = self._ch(channel)
+        roles = self.channel_roles()["roles"]
+        role = next((r for r, c in roles.items() if c == ch), None)
+        info = dict(self.SCAN_CHANNELS.get(self.ROLE_INFO_FROM.get(role, -1)) or self.scan_channel_info(ch))
+        if role == "time":
+            info.update(name="time", signal="pixel time since scan GVP start (FPGA, ns precision)", unit="s")
+        info.update(channel=ch, role=role)
+        return info
+
     @classmethod
     def topography_z_safety(cls, image):
         """Summarize absolute Z/topography values against operator range guidance.
@@ -290,6 +311,113 @@ class MicroscopeActionRunner:
         if self.gxsm is None and not self.dry_run:
             self.gxsm = gxsm4.gxsm_process(verbose=self.verbose)
         return self.gxsm
+
+    # ------------------------------------------------------------------ channel role map (2026-12-22)
+
+    CH_ROLES_RETRY_S = 30.0      # an unresolved map (no scan yet) is retried at most this often
+
+    def invalidate_channel_roles(self):
+        """Mark the channel role map stale (call at every scan start: the HwI sets the channels up then).
+
+        Returns:
+            None."""
+        if getattr(self, "_ch_roles", None) is not None:
+            self._ch_roles["stale"] = True
+
+    def channel_roles(self, refresh=False):
+        """Role map of the scan channels (topo, current, df, excitation, amplitude, phase, time -> channel #).
+
+        Built lazily (read-only PySHM: one gxsm.chinfo() call, or gxsm.chfname(ch) per channel on an older gxsm4)
+        after invalidate_channel_roles() or on first use. Valid only once a scan has started; before that (or in
+        dry run) the operator default set B is used and 'valid' is False.
+
+        Args:
+            refresh (bool, optional): rebuild now. Defaults to False.
+
+        Returns:
+            dict: 'roles' ({role: ch}), 'stored' ({role: AS flag or None}), 'valid' (bool), 'source'
+            ('chinfo' | 'chfname' | 'default'), 'unmatched' (list), 'warnings' (list[str]), 't' (float), 'stale'
+            (bool)."""
+        import channel_roles as CR
+        m = getattr(self, "_ch_roles", None)
+        now = time.time()
+        if m is not None and not refresh and not m.get("stale") and \
+                (m["valid"] or now - m["t"] < self.CH_ROLES_RETRY_S):
+            return m
+        entries, source = [], "default"
+        if not self.dry_run:
+            try:
+                gx = self.connect()
+                info = gx.chinfo(-1) if hasattr(gx, "chinfo") and getattr(self, "_chinfo_ok", None) is not False else None
+                if isinstance(info, list) and info:
+                    self._chinfo_ok = True
+                    source = "chinfo"
+                    for d in info:
+                        if d.get("has_scan") and d.get("source"):
+                            entries.append({"ch": int(d["ch"]), "source_key": CR.name_key(d["source"]),
+                                            "dir": d.get("dir"), "as": d.get("as"), "title": d.get("title")})
+                else:
+                    self._chinfo_ok = False           # older gxsm4 (unknown method -> None): use chfname
+                    source = "chfname"
+                    for ch in range(16):
+                        p = CR.parse_chfname(str(gx.chfname(ch) or ""))
+                        if p is None and ch >= 8:
+                            break
+                        if p:
+                            p.update(ch=ch, title=None, **{"as": None})
+                            entries.append(p)
+                        time.sleep(0.1)               # gentle: no PySHM call burst
+            except Exception as exc:
+                entries, source = [], "default (error: {})".format(exc)
+        res = CR.resolve(entries) if entries else {"roles": {}, "stored": {}, "unmatched": []}
+        warn = []
+        valid = bool(entries) and "topo" in res["roles"]
+        if not valid:
+            res["roles"] = dict(CR.DEFAULT_ROLES)
+            res["stored"] = {}
+            source = source if not entries else source + " (no topography match)"
+            warn.append("channel roles unknown ({}): using the default set B (0 topo, 1 current, 2 dF)".format(source))
+        else:
+            for r in ("current", "df"):
+                if r not in res["roles"]:
+                    warn.append("no {} channel found".format(r))
+            for r, s in res["stored"].items():
+                if s == 0 and r in ("topo", "current", "df"):
+                    warn.append("{} channel {} is not stored (AS off)".format(r, res["roles"][r]))
+        m = dict(res, valid=valid, source=source, warnings=warn, t=now, stale=False)
+        old = getattr(self, "_ch_roles", None) or {}
+        if (m["roles"], warn) != (old.get("roles"), old.get("warnings")):      # report changes only
+            print("{} channel roles ({}): {}".format(time.strftime("%Y-%m-%d %H:%M:%S"), source, m["roles"]) +
+                  (" | " + "; ".join(warn) if warn else ""), file=sys.stderr, flush=True)
+        self._ch_roles = m
+        return m
+
+    def role_channel(self, role, fallback=True):
+        """Scan channel number of a role.
+
+        Args:
+            role (str): 'topo', 'current', 'df', 'excitation', 'amplitude', 'phase' or 'time'.
+            fallback (bool, optional): if the role is not in the map, return the default set B channel instead of
+                None. Defaults to True.
+
+        Returns:
+            int | None: channel index (0-based)."""
+        import channel_roles as CR
+        ch = self.channel_roles()["roles"].get(role)
+        if ch is None and fallback:
+            ch = CR.DEFAULT_ROLES.get(role)
+        return ch
+
+    def _ch(self, channel, role="topo"):
+        """Resolve a channel argument: None -> the channel of the role (topography by default).
+
+        Args:
+            channel (int | None): explicit channel or None.
+            role (str, optional): role used for None. Defaults to "topo".
+
+        Returns:
+            int: channel index."""
+        return int(channel) if channel is not None else int(self.role_channel(role))
 
     def run_plan(self, steps, stop_on_error=True):
         """Execute ActionStep objects or dictionaries in order.
@@ -1239,7 +1367,7 @@ class MicroscopeActionRunner:
 
     def scan_watch_assess_tip(
         self,
-        channel=0,
+        channel=None,
         min_lines=100,
         start_scan=True,
         setup_scan=True,
@@ -1290,6 +1418,7 @@ class MicroscopeActionRunner:
                 "scan_channels"), "poor_tip" (bool), "scan_site_history", "bump_history", "clean_patch" (dict | None)
                 and "move_record" (dict | None).
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         started = time.time()
 
         if self.dry_run:
@@ -1360,7 +1489,7 @@ class MicroscopeActionRunner:
         quality["dFrequency"] = dFreq_report
         quality["major_bumps"] = bumps
         quality["scan_channels"] = {
-            "primary": self.scan_channel_info(channel),
+            "primary": self.role_info(channel),
             "auxiliary": auxiliary_channels,
         }
 
@@ -1695,7 +1824,7 @@ class MicroscopeActionRunner:
         self,
         image,
         settings=None,
-        channel=0,
+        channel=None,
     ):
         """Estimate world X/Y leveling slope from an image plane fit.
 
@@ -1716,6 +1845,7 @@ class MicroscopeActionRunner:
         Raises:
             ValueError: if fewer than 3 finite pixels are available.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
         if settings is None and not self.dry_run:
@@ -1752,7 +1882,7 @@ class MicroscopeActionRunner:
 
     def measure_recent_fast_axis_slope(
         self,
-        channel=0,
+        channel=None,
         line_count=64,
         y_current=None,
         output_prefix=None,
@@ -1780,6 +1910,7 @@ class MicroscopeActionRunner:
         Raises:
             ValueError: if fewer than 3 finite profile points exist.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.dry_run:
             return {"dry_run": True}
         gxsm = self.connect()
@@ -1857,13 +1988,14 @@ class MicroscopeActionRunner:
         Returns:
             np.ndarray, shape (yn, nx), float64: C-contiguous copy of the slice (channel units, A for topography).
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         raw = gxsm.get_slice(channel, v, t, yi, yn)
         arr = np.array(raw, dtype=np.float64, copy=True, order="C")
         return arr
 
     def auto_correct_scan_slope_from_recent_lines(
         self,
-        channel=0,
+        channel=None,
         line_count=64,
         rotation=None,
         correction_sign=-1.0,
@@ -1910,6 +2042,7 @@ class MicroscopeActionRunner:
         Raises:
             ValueError: on rotation mismatch, unsupported rotation, or a delta/slope beyond the limits.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.dry_run:
             return {"dry_run": True, "would_correct_rotation": rotation}
         pre = self.measure_recent_fast_axis_slope(
@@ -2052,7 +2185,7 @@ class MicroscopeActionRunner:
 
     def fetch_scan_image_to_line(
         self,
-        channel=0,
+        channel=None,
         y_current=None,
         chunk_lines=1024,
         store_last=True,
@@ -2088,6 +2221,7 @@ class MicroscopeActionRunner:
         Raises:
             RuntimeError: if get_slice returns a non-2D block.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.dry_run:
             return None, {"dry_run": True}
 
@@ -2159,7 +2293,7 @@ class MicroscopeActionRunner:
 
     def fetch_scan_auxiliary_channels_to_line(
         self,
-        channels=(1, 2),
+        channels=None,
         y_current=None,
         chunk_lines=60,
         store_arrays=False,
@@ -2171,7 +2305,8 @@ class MicroscopeActionRunner:
         amplitude, phase, and optional per-pixel timing.
 
         Args:
-            channels (Iterable[int], optional): auxiliary channel indices. Defaults to (1, 2).
+            channels (Iterable[int] | None, optional): auxiliary channel indices; None = the current and dF
+                channels of the role map. Defaults to None.
             y_current (int | None, optional): last scanned line; None reads it live. Defaults to None.
             chunk_lines (int, optional): lines per get_slice call. Defaults to 60.
             store_arrays (bool, optional): also store each image in self.data["last_scan_channel_<ch>"].
@@ -2181,11 +2316,13 @@ class MicroscopeActionRunner:
             dict: {channel (int): summary}. summary has "available" (bool), "channel_info" (dict) and either "meta" and
                 "stats" (dict) or "error" (str). Dry-run entries contain {"dry_run": True, "channel_info"}.
         """
+        if channels is None:
+            channels = [c for c in (self.role_channel("current", False), self.role_channel("df", False)) if c is not None]
         if self.dry_run:
             return {
                 int(ch): {
                     "dry_run": True,
-                    "channel_info": self.scan_channel_info(ch),
+                    "channel_info": self.role_info(ch),
                 }
                 for ch in channels
             }
@@ -2202,7 +2339,7 @@ class MicroscopeActionRunner:
                 )
                 summaries[ch] = {
                     "available": True,
-                    "channel_info": self.scan_channel_info(ch),
+                    "channel_info": self.role_info(ch),
                     "meta": meta,
                     "stats": self._array_stats(image),
                 }
@@ -2211,7 +2348,7 @@ class MicroscopeActionRunner:
             except Exception as exc:
                 summaries[ch] = {
                     "available": False,
-                    "channel_info": self.scan_channel_info(ch),
+                    "channel_info": self.role_info(ch),
                     "error": "{}: {}".format(type(exc).__name__, exc),
                 }
         self.data["last_scan_auxiliary_channels"] = summaries
@@ -2532,7 +2669,7 @@ class MicroscopeActionRunner:
             "image": {
                 "shape": [int(ny), int(nx)],
                 "approx_pixel_size_A": float(pixel_size_A),
-                "channel": self.scan_channel_info(0),
+                "channel": self.role_info(None),
                 "absolute_z": self.topography_z_safety(arr),
             },
             "plane_coefficients": {
@@ -3082,7 +3219,7 @@ class MicroscopeActionRunner:
                 return True
         return False
 
-    def pixel_to_scan_xy(self, px, py, channel=0):
+    def pixel_to_scan_xy(self, px, py, channel=None):
         """Convert image pixel coordinates to centered ScanX/ScanY Angstroms.
 
         Pixel row indices count down from line 0 at the image top, but the
@@ -3100,6 +3237,7 @@ class MicroscopeActionRunner:
                 "world_x_A", "world_y_A" (float, A), offsets/rotation/pixel size, plus "row_down_y_A" (A).
                 {"ScanX_A": None, "ScanY_A": None, "dry_run": True} in dry-run mode.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.dry_run:
             return {"ScanX_A": None, "ScanY_A": None, "dry_run": True}
         geometry = ScanGeometry.from_settings(self._scan_settings(channel))
@@ -3245,7 +3383,7 @@ class MicroscopeActionRunner:
             result=result,
         )
 
-    def _watch_scan_lines(self, channel=0, min_lines=100, poll_s=10.0, timeout_s=900.0):
+    def _watch_scan_lines(self, channel=None, min_lines=100, poll_s=10.0, timeout_s=900.0):
         """Poll gxsm.y_current() until enough scan lines exist, timeout or abort.
 
         Args:
@@ -3257,6 +3395,7 @@ class MicroscopeActionRunner:
         Returns:
             list[dict]: progress samples {"elapsed_s": float, "y_current": int}.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         gxsm = self.connect()
         dims = gxsm.get_dimensions(channel)
         ny = int(dims[1])
@@ -3274,7 +3413,7 @@ class MicroscopeActionRunner:
                 return progress
             time.sleep(poll_s)
 
-    def _scan_settings(self, channel=0):
+    def _scan_settings(self, channel=None):
         """Read the current scan geometry and feedback settings from GXSM.
 
         Also stores a copy in self.data["last_scan_settings"].
@@ -3287,6 +3426,7 @@ class MicroscopeActionRunner:
                 "Rotation" (deg), "dsp-adv-scan-slope-x/-y", "dsp-fbs-bias" (V), "dsp-fbs-mx0-current-set" (nA)
                 as returned by gxsm.get(), plus "dimensions" (list[int]). {"dry_run": True} in dry-run mode.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.dry_run:
             return {"dry_run": True}
         gxsm = self.connect()
@@ -3310,7 +3450,7 @@ class MicroscopeActionRunner:
         self.data["last_scan_settings"] = dict(settings)
         return settings
 
-    def _pixel_size_A(self, channel=0):
+    def _pixel_size_A(self, channel=None):
         """Return the fast-axis pixel size of the current scan.
 
         Args:
@@ -3319,6 +3459,7 @@ class MicroscopeActionRunner:
         Returns:
             float: pixel size along X, A (1.0 in dry-run mode).
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.dry_run:
             return 1.0
         geometry = ScanGeometry.from_settings(self._scan_settings(channel))
@@ -3949,7 +4090,7 @@ class MicroscopeActionRunner:
 
     def tip_improvement_script(
         self,
-        channel=0,
+        channel=None,
         execute_actions=False,
         pulse_sequence_V=(2.0, 3.0),
         dip_sequence_A=(5.0,),
@@ -3999,6 +4140,7 @@ class MicroscopeActionRunner:
         Raises:
             ValueError: if the nominal scan conditions exceed the auto limits.
         """
+        channel = self._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         started = time.time()
         if self.dry_run:
             result = {
@@ -5486,7 +5628,7 @@ class TipImprovementActivityController:
         min_lines=40,
         timeout_s=120.0,
         start_scan=True,
-        channel=0,
+        channel=None,
         chunk_lines=80,
         output_prefix="activity_fresh_lines",
     ):
@@ -5509,6 +5651,7 @@ class TipImprovementActivityController:
         Raises:
             ValueError: if the fetched image has too little data for assess_tip_quality().
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         gxsm = self.runner.connect()
         result = {"start_scan": bool(start_scan)}
         if start_scan:
@@ -5697,7 +5840,7 @@ class TipImprovementActivityController:
     def fetch_latest_probe_event_summary(
         self,
         output_prefix="activity_latest_probe_event",
-        channel=0,
+        channel=None,
     ):
         """Fetch the latest probe event, save it as .npz and summarize its signals.
 
@@ -5711,6 +5854,7 @@ class TipImprovementActivityController:
                 "signals": {label: stats dict}} plus "zstopo" ({"pre_mean", "post_mean", "post_minus_pre_mean_A",
                 "range_A", "min_A", "max_A"}, A) when a "ZS-Topo" signal exists.
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         gxsm = self.runner.connect()
         columns, labels, units, xyij = gxsm.get_probe_event(channel, -1)
         columns = np.asarray(columns, dtype=float)
@@ -5875,7 +6019,7 @@ class LandscapeNavigationController:
 
     def analyze_current_scan_for_work_area(
         self,
-        channel=0,
+        channel=None,
         y_current=None,
         patch_A=80.0,
         step_A=20.0,
@@ -5902,6 +6046,7 @@ class LandscapeNavigationController:
                 dict, "major_bumps": list[dict], "candidates": list of WorkAreaCandidate dicts, "best_candidate":
                 dict | None, "plot": str}.
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         started = time.time()
         settings = self.runner._scan_settings(channel)
         self.runner.remember_scan_site(settings)
@@ -5964,7 +6109,7 @@ class LandscapeNavigationController:
 
     def analyze_current_scan_landscape_map(
         self,
-        channel=0,
+        channel=None,
         y_current=None,
         image=None,
         meta=None,
@@ -6018,6 +6163,7 @@ class LandscapeNavigationController:
                 (list of WorkAreaCandidate dicts), "best_flat_candidate", "hazards" (bumps with world coordinates),
                 "stepped_regions", "abnormal_contrast_lines", "plot" (str) and "notes" (list[str]).
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         started = time.time()
         if settings is None:
             settings = self.runner._scan_settings(channel)
@@ -6157,7 +6303,7 @@ class LandscapeNavigationController:
         self.runner.data["last_landscape_world_map"] = result
         return result
 
-    def pixel_to_world_coordinates(self, px, py, settings=None, channel=0):
+    def pixel_to_world_coordinates(self, px, py, settings=None, channel=None):
         """Convert image pixel coordinates to world OffsetX/Y coordinates.
 
         OffsetX/OffsetY are non-rotated world coordinates for the scan center.
@@ -6176,6 +6322,7 @@ class LandscapeNavigationController:
             dict: ScanGeometry.pixel_record() with "world_x_A", "world_y_A", "ScanX_A", "ScanY_A",
                 "local_scan_x_A", "local_scan_y_A" (float, A), offsets/rotation/pixel size, plus "coordinate_note".
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if settings is None:
             settings = self.runner._scan_settings(channel)
         rec = ScanGeometry.from_settings(settings).pixel_record(px, py)
@@ -6187,7 +6334,7 @@ class LandscapeNavigationController:
         )
         return rec
 
-    def scan_frame_world_footprint(self, settings=None, channel=0):
+    def scan_frame_world_footprint(self, settings=None, channel=None):
         """Return scan-frame geometry and its world-coordinate corners.
 
         Args:
@@ -6198,6 +6345,7 @@ class LandscapeNavigationController:
             dict: ScanGeometry.footprint() keys ("OffsetX_A", "OffsetY_A", "RangeX_A", "RangeY_A" in A, "PointsX",
                 "PointsY", "Rotation_deg", "corners") plus "pixel_origin" (str) and "world_corners" (same as corners).
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if settings is None:
             settings = self.runner._scan_settings(channel)
         footprint = ScanGeometry.from_settings(settings).footprint()
@@ -6303,7 +6451,7 @@ class LandscapeNavigationController:
         self,
         image,
         settings=None,
-        channel=0,
+        channel=None,
         max_lines=20,
         line_sigma_threshold=4.0,
         diff_sigma_threshold=5.0,
@@ -6334,6 +6482,7 @@ class LandscapeNavigationController:
                 "center_world_x_A", "center_world_y_A" (A), "line_world_endpoints" (list of dicts), "classification"
                 and "interpretation" (str).
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
         if ny < 4 or nx < 8:
@@ -6440,7 +6589,7 @@ class LandscapeNavigationController:
         self,
         image,
         settings=None,
-        channel=0,
+        channel=None,
         search_top_fraction=0.5,
         threshold_percentile=99.0,
         min_pixels=12,
@@ -6465,6 +6614,7 @@ class LandscapeNavigationController:
                 "threshold" (float, A), "centroid_world", "peak_world" (pixel_to_world_coordinates() dicts),
                 "height_A_line_flat_peak" (float, A), "note" (str)}.
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         arr = np.asarray(image, dtype=float)
         ny, nx = arr.shape
         if settings is None:
@@ -6727,7 +6877,7 @@ class LandscapeNavigationController:
                 "visited": True for offsets already visited.
         """
         if current_offset is None:
-            settings = self.runner._scan_settings(0)
+            settings = self.runner._scan_settings(None)
             current_offset = (
                 float(settings.get("OffsetX", 0.0)),
                 float(settings.get("OffsetY", 0.0)),
@@ -6798,7 +6948,7 @@ class LandscapeNavigationController:
         frame = self._normalize_memory_scan_frame(memory.get("scan_frame", {}))
         if not frame.get("RangeX_A"):
             frame = self._normalize_memory_scan_frame(
-                self.scan_frame_world_footprint(channel=0)
+                self.scan_frame_world_footprint(channel=None)
             )
             memory = dict(memory)
             memory["scan_frame"] = frame
@@ -6975,7 +7125,7 @@ class LandscapeNavigationController:
 
     def monitor_scan_for_hazards(
         self,
-        channel=0,
+        channel=None,
         poll_s=10.0,
         chunk_lines=80,
         sigma_threshold=7.0,
@@ -7007,6 +7157,7 @@ class LandscapeNavigationController:
                 (dict | None with "hazards", "y_current", "fetch_meta", ...), "sigma_threshold", "min_abs_height_A",
                 "completed" (bool), "stopped_for_hazard" (bool)}; dry-run returns {"dry_run": True, ...}.
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         if self.runner.dry_run:
             return {
                 "dry_run": True,
@@ -7105,7 +7256,7 @@ class LandscapeNavigationController:
         overlap_A=250.0,
         direction="image_left_below",
         points=None,
-        channel=0,
+        channel=None,
         poll_s=10.0,
         hazard_sigma_threshold=7.0,
         min_hazard_height_A=5.0,
@@ -7143,6 +7294,7 @@ class LandscapeNavigationController:
             KeyError: if the remembered scan frame is incomplete.
             ValueError: if the frame does not fit the reachable area.
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         started = time.time()
         plan = self.propose_overlapping_exploration_frame(
             memory_file=memory_file,
@@ -7747,7 +7899,7 @@ class LandscapeNavigationController:
     def mark_current_frame_rejected(
         self,
         reason="operator observed unexpected huge bumps",
-        channel=0,
+        channel=None,
         memory_file="landscape_memory.json",
         latest_file="landscape_memory_latest.json",
     ):
@@ -7767,6 +7919,7 @@ class LandscapeNavigationController:
             dict: entry {"timestamp", "type": "rejected_landscape_frame", "reason", "scan_frame" (footprint dict),
                 "status": "avoid_for_future_exploration"}.
         """
+        channel = self.runner._ch(channel)   # None -> topography channel of the role map (2026-12-22)
         settings = self.runner._scan_settings(channel)
         frame = self.scan_frame_world_footprint(settings=settings, channel=channel)
         entry = {

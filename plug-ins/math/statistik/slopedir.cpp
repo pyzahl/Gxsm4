@@ -48,37 +48,38 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Calculate in plane direction of gradient
-
 % PlugInName: SlopeDir
-
 % PlugInAuthor: Percy Zahl
-
 % PlugInAuthorEmail: zahl@users.sf.net
-
 % PlugInMenuPath: Math/Statistics/Slope Dir
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-
 Calculation of the direction of the local slope (gradient) using a user
-defined facet size at each pixel as reference area.  A plane
-regression is performed at each pixel to find the best matching local
-facet of the given size. Its normal is used to find the gradients direction in plane.
+defined facet size at each pixel as reference area. A plane
+$z = b + a_x i + a_y j$ is fitted (line by line linear regressions) at
+each pixel to the facet of $(2R+1) \times (2R+1)$ pixels around it.
+The in plane direction of its gradient is the result, in degrees
+($-180^\circ \dots 180^\circ$):
+\[ \varphi = \mathrm{atan2}(a_y, a_x). \]
+$a_x$, $a_y$ are taken per pixel, so for non square pixels
+($dx \ne dy$) the angle is not the true geometric direction.
+A border of $R$ pixels is not computed.
 
 % PlugInUsage
-Activate chanel to use and call it from Menu \emph{Math/Statistics/Slope Dir}.
+Activate the channel to use and call \GxsmMenu{Math/Statistics/Slope Dir}.
+Enter the facet radius $R$ in pixels (default 2).
 
 % OptPlugInSources
 The active channel is used.
 
 % OptPlugInDest
-Existing Math channel, else newly created Math channel.
+Existing Math channel, else newly created Math channel (float, Z in
+degrees).
 
 % OptPlugInConfig
-Can set a default facet size, if set to zero it will ask at each call.
-
-% OptPlugInKnownBugs
-No bugs known.
-
+Can set a default facet radius; if set to zero it will ask at each call.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

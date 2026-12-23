@@ -83,17 +83,29 @@ there is a key like this, to be added for your new window name:
 % PlugInName: spm_template_hwi
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Tools/SPM Control Template
+% PlugInMenuPath: Windows/SPM Control Template
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \index{SPM HwI Template Code}
+This is the reference template for writing a new hardware interface (HwI) plug-in.
+It implements a complete \texttt{XSM\_Hardware} derived HwI class
+(\texttt{spm\_template\_hwi\_dev}) with scan and vector probe (GVP) handling, a control window
+(``Control Template'') and a simple built-in emulator, so it runs without any hardware.
+Its hardware name, as selected in the preferences \GxsmPref{Hardware}{Card}, is
+\texttt{SPM-TEMPL:SPM}.
 
-%% OptPlugInSources
+% PlugInUsage
+The template is not built by default. To start a new HwI, copy the files
+\GxsmFile{spm\_template\_hwi*} and the three \GxsmFile{*spm-template*.gschema.xml} files to a new
+name, replace ``spm\_template'' and ``spm-template'' by your name in all of them, add an entry
+to the \texttt{plugin\_list} in \GxsmFile{plug-ins/hard/meson.build}, and add a window geometry key
+for the control window to \GxsmFile{core-source/org.gnome.gxsm4.window-geometry.gschema.xml}.
+The comment at the top of \GxsmFile{spm\_template\_hwi.cpp} lists the steps in detail.
 
-%% OptPlugInDest
-
-% OptPlugInNote
-
+% OptPlugInNotes
+To enable the template itself, uncomment its entry in \GxsmFile{plug-ins/hard/meson.build}.
 % EndPlugInDocuSection
 * -------------------------------------------------------------------------------- 
 */

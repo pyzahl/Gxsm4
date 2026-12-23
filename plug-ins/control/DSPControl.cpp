@@ -35,14 +35,16 @@
 % PlugInModuleIgnore
 
 % BeginPlugInDocuSection
-% PlugInDocuCaption: DSP Feedback and Scan Control (OBSOLETE)
+% PlugInDocuCaption: DSP Feedback and Scan Control (obsolete)
 % PlugInName: DSPControl
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionDSP Control
+% PlugInMenuPath: Windows/DSP Control
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This the main DSP feedback control panel. Here the feedback parameters
+This was the main DSP feedback control panel. Here the feedback parameters
 and tunneling/force settings are adjusted. The feedback loop can also
 be disabled/enabled here. The second purpose of this control panel is
 the adjustment of all scan parameters of the digital vector scan
@@ -50,7 +52,9 @@ generator like speed and subsampling.
 
 \GxsmScreenShot{DSPControl}{The DSPControl window.}
 
-%% PlugInUsage
+% PlugInUsage
+Open \GxsmMenu{Windows/DSP Control}.
+
 
 % OptPlugInSubSection: Proportional Integral Feedback Loop Control
 
@@ -64,28 +68,28 @@ All control parameters of the digital vector scan generator are set in
 this dialog. In STM-mode $U$ is the tunnel voltage and $I$ the tunneling
 current setpoint. In AFM-mode the setpoint -- that is the voltage or
 corresponding force to which the z-force-signal from the PSD should
-be adjusted to -- is used for the feedback, $I$ and $U$ are without
+be adjusted -- is used for the feedback, $I$ and $U$ are without
 function in this case.
 
-The control behaviour -- \menuentry{FeedBack - Characteristics} -- is set
+The control behavior -- \menuentry{FeedBack - Characteristics} -- is set
 through \textbf{CP} (proportional part) and \textbf{CI} (integral part).
 
 Recipe if no sensible values are known:
 \begin{enumerate}
 \item Set CP to zero, CI to 0.0005. If you now change the z-offset,
   the control should follow slowly -- typical stable values are around 0.001.
-\item Increase CI slowly until the control behaviour begins to become
+\item Increase CI slowly until the control behavior begins to become
   unstable. When you abruptly change z-offset the control oscillates.
 \item Now decrease CI again until all oscillations are gone.  
 \item Set CP to 100\% to 200\% of CI to stabilize the control.
 \end{enumerate}
 You may increase CI and CP experimentally for quicker response.
 
-\textbf{CS} is a slope correction in the case, that your sample is
-tilted towards the intended optimal focus plane.  CS=1 results in the
+\textbf{CS} is a slope correction in case your sample is
+tilted with respect to the intended optimal focus plane.  CS=1 results in the
 addition of the mean slope to lighten the load off the
 z-signal-correction.  CS=0 prevents this slope correction, CS=0.5 adds
-only the half of the extrapolated height, CS$>$1 adds accordingly more
+only half of the extrapolated height, CS$>$1 adds accordingly more
 than the average slope would suggest. Usage of the slope parameter CS
 is dependent on the DSP software version.
 
@@ -102,15 +106,15 @@ The dialog allows the user to set the following scan properties:
 A 2D-Scan is defined by a parameter set: Size (range X, Y), and a
 number of points in X and Y (points x, y). With this information one
 can calculate the sample dot distance (dx, dy). This dx and dy have to
-be a integer multiple of the smallest possible stepwidth
+be an integer multiple of the smallest possible stepwidth
 (\filename{DA-unit}) and, as a consequence, the total range has to be
 a multiple of the small stepwidth (dx, resp. dy).
-\GxsmNote{In principal this is not necessary, because the integer data 
+\GxsmNote{In principle this is not necessary, because the integer data 
 acquisition position could be rounded up, but it is not really a disadvantage:
-It assures a very continous scanning with constant and precise step width.}
+It assures a very continuous scanning with constant and precise step width.}
 
-If the stepwidth is large, it leads to a smoother movement not
-to jump from sample point to sample point, but to define some intermediate
+If the step width is large, a smoother movement is achieved by not
+jumping from sample point to sample point, but by defining some intermediate
 steps (Inter-steps).
 
 Inter-steps contains the stepwidth of intermediate steps in multiples of
@@ -121,37 +125,28 @@ possible.
 During a scan for position changes the \GxsmEmph{Line} entry is used, otherwise
 the \GxsmEmph{Move} entry.
 
-Additionaly it is possible to stay for some time at any sample point.
+Additionally it is possible to stay for some time at any sample point.
 The textfield \GxsmEmph{FB-Loops} contains the number of feedback-loops which
 halts the scanhead for a limited time. The loop runs with 50 kHz. 
 
-The parameter \GxsmEmph{N} sets the how often at any position a value is sampled.
-After these values are measured. The result is their average.
+The parameter \GxsmEmph{N} sets how often a value is sampled at any position.
+The result is their average.
 
-\GxsmEmph{Pre} defined the number of steps, which are scanned before any
+\GxsmEmph{Pre} defines the number of steps, which are scanned before any
 data acquisition takes place.
 
-\GxsmEmph{DPL} (dots per line) and \GxsmEmph{dos distance} (in DA-units) cannot be set.
-They are FYI only and set at scan-start
-
-%% OptPlugInSection: replace this by the section caption
-
-%% OptPlugInSubSection: replace this line by the subsection caption
-
-% OptPlugInConfig
+\GxsmEmph{DPL} (dots per line) and \GxsmEmph{dot distance} (in DA-units) cannot be set.
+They are for information only and set at scan start.
 
 % OptPlugInKnownBugs
-Dual Mode is still beta! Be careful and prepared something worse could
-happen\dots! But testing reports are welcome!
+Dual Mode was beta.
 \GxsmScreenShot{DSPControl-Dual}{This is how the DSPControl window
 looks like in dual mode.}
 
 % OptPlugInNotes
-CS usage depends on DSP program version running.
-
-% OptPlugInHints
-I have a lot\dots
-
+CS usage depends on the DSP program version running.
+This plug-in is not built in GXSM4: the feedback and scan control is part of the
+hardware interface plug-ins (SR-MK2/MK3 DSP Control, RPSPMC Control).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

@@ -37,26 +37,32 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/PNG
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 The \GxsmEmph{png\_im\_export} plug-in allows reading and writing of images using the
-Portable Network Graphics (PNG) image format. 
+Portable Network Graphics (PNG) image format.
 
-The currently set palette is used if non is used or available a grey
-scale image is generated. The current set view mode
-(Direct/Quick/...) is used for automatic data transformation. The resulting image will
-appear like the active view but it has the size of the original scan (no zoom/quench applies).
+On export the currently set palette is used if palette view is on; if no palette is used or available, a grey
+scale image is generated. The currently set view mode
+(Direct/Quick/...) is used for the automatic data transformation. The resulting image will
+appear like the active view, but it has the size of the original scan (no zoom/quench applies).
 
-A special feature: If the scan has type "RGBA" (4 layers) the raw data of the channels is written
-without any transformation or scaling to the PNG file in RGB mode.
+A special feature: if the scan has 4 layers (e.g.\ an imported "RGBA" image), the raw data of the first three layers
+is written without any transformation or scaling to the PNG file in RGB mode.
+On import, colour images are read into an RGBA scan with 4 layers.
 
-In case of image series/movies this export filter automatically generates a series of png images: \GxsmFile{ bild0001.png \dots bild0099.png}.
-To import image series replace 0000 \dots 0099 in your file name by any valid C-format string like \GxsmFile{bild\%04d.png}.
+In case of image series/movies (several time frames) this export filter automatically generates a series of PNG
+images: the frame number is appended to the file name as \GxsmFile{name\_00000.png \dots name\_00099.png}.
+To import an image series, replace the number in your file name by any valid C-format string like
+\GxsmFile{bild\%04d.png}; a dialog then asks for the number of frames (values and times), index offset and step,
+and the start and step values for the layer and time axes.
 
-To scale (call AutoDisp function) each frame incude the string \"autodisp\" in the export filename.
+To scale each frame automatically (AutoDisp function), include the string "autodisp" in the export file name.
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/PNG} and \GxsmMenu{File/Export/PNG}.
+Call \GxsmMenu{File/Import/PNG} or \GxsmMenu{File/Export/PNG}, or open/save a file with the extension \file{.png}.
 
 %% OptPlugInKnownBugs
 

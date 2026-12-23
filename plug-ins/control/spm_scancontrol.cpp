@@ -38,77 +38,76 @@
 % PlugInName: spm_scancontrol
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionSPM Scan Control
+% PlugInMenuPath: Windows/SPM Scan Control
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Provides a SPM Scan Control Window and connects to the \Gxsm\ toolbar
-buttons \GxsmEmph{Scan, Movie, Stop} for quick access. The control
-panel offers in addition to \GxsmEmph{Scan, Movie, Stop} a
-\GxsmEmph{Pause} and \GxsmEmph{HS Capture} button. Use the
-\GxsmEmph{Pause} button to pause the scanning process and press it
-again for continuation.  (PCI32 only)
+Provides the SPM Scan Control window and connects to the \Gxsm\ toolbar
+buttons \GxsmEmph{Start, Movie, Pause, Stop} and \GxsmEmph{SLS} for quick access.
+Use the \GxsmEmph{Pause} button to pause the scanning process and press it
+again to continue.
 
-The \GxsmEmph{HS Capture} button starts a continuous (movie) high
-speed (HS) frame capturing process on the DSP, a refresh is done after
-the whole scan data is received from the DSP. The scan size is limited
-by the available memory (SRAM) on the DSP platform. The \GxsmEmph{HS
-Capture} mode assures precise real time inter line timing on DSP level
-and allows maximum frame rates due to minimized communication between
-Gxsm and the DSP. (applies to PCI32 only)
-
-Using this panel it is now possible to set the scan Y direction from
-\GxsmEmph{TopDown} (default, from Top to Bottom) to
-\GxsmEmph{TopDownBotUp} (alternating from Top to Bottom and vice
-versa) or \GxsmEmph{BotUp} (Botton to Top).
+Scan direction: \GxsmEmph{Top-Down} (default, from top to bottom),
+\GxsmEmph{Up-Down} (alternating from top to bottom and vice versa) or
+\GxsmEmph{Bot-Up} (bottom to top).
 
 If the \GxsmEmph{Repeat} option is checked, scanning will repeat until released
-(at scan end) or stop is pressed to cancel scanning at any time.
-Files are automatically saved if the  \GxsmEmph{AutoSave} check-button in the main window is checked.
+(at scan end) or \GxsmEmph{Stop} is pressed to cancel scanning at any time.
+Files are automatically saved if the \GxsmEmph{Auto Save} check button in the main window is checked.
 
 Using the \GxsmEmph{Movie} mode, no single frames are saved while
-scanning, but the whole movie is appended into the time-dimension of
-the scan (this need sufficient amount of memory, as \Gxsm keeps
-all data in memory.). Use the Movie-Control/Player window to play
-it. If stopped, the last frame will be incomplete, you can truncate it using the
-\GxsmMenu{Edit/Copy} tool and copy all but the last
+scanning, but the whole movie is appended into the time dimension of
+the scan (this needs a sufficient amount of memory, as \Gxsm\ keeps
+all data in memory). Use the Movie Control window (\GxsmMenu{Windows/Movie Control}) to play
+it. If stopped, the last frame will be incomplete; you can remove it using
+\GxsmMenu{Edit/Copy} in the scan view menu and copy all but the last
 frame. Multidimensional data is saved into the NetCDF file.
 
-This Gxsm PlugIn module actually provides not only the the scanning
-controls, it does the whole job of high-level data acquisitation/sorting itself.
+This plug-in provides not only the scan controls, it does the whole job of high-level data
+acquisition and sorting itself.
 
 % PlugInUsage
-Used for advanced SPM data acquisitation control, open the control
-panel via \GxsmMenu{windows-sectionSPM Scan Control}.  
-
-\GxsmNote{The \GxsmEmph{HS Capture} scan mode is always in
-\GxsmEmph{TopDown} mode and no \GxsmEmph{Pause} will be accepted, use
-\GxsmEmph{Stop}. This feature is implemented for the PCI32 only (old) 
-and is obsolete for all newer HWIs using direct data streaming (FIFO).}
+Open the control panel via \GxsmMenu{Windows/SPM Scan Control}.
 
 \GxsmScreenShot{SPMScanControl}{The SPM Scan Control window.}
 
-% OptPlugInRefs
-%The internal used fast fourier transform is based on the FFTW library:\\
-%\GxsmWebLink{www.fftw.org}\\
-%Especially here:\\
-%\GxsmWebLink{www.fftw.org/doc/fftw\_2.html\#SEC5}\\
-About pthreads hacking, this is object of future use:\\
-\GxsmWebLink{java.icmc.sc.usp.br/library/books/ibm\_pthreads/}
+% OptPlugInSection: Sub line scan (SLS)
+A sub scan rescans only part of the scan area into the existing scan data.
+\GxsmEmph{SLS} takes the first rectangle object of the active scan (pixel coordinates,
+extended by one pixel on each side) and sets the sub scan start and size
+(\GxsmEmph{SLS Xs, Xn, Ys, Yn}, in pixels) and enables the \GxsmEmph{SubScan} mode. The values can also be
+entered directly when \GxsmEmph{SubScan} is checked. \GxsmEmph{SLSC} (sub line scan auto
+continue) sets a sub scan over the full width that continues from the current line of the
+hardware to the end of the scan.
+Unchecking \GxsmEmph{SubScan} resets the sub scan to the full frame.
+
+% OptPlugInSection: Multi layer scan
+With \GxsmEmph{Multi Layer} checked, one full frame is recorded for each value in a list of
+values of a target parameter (default \texttt{dsp-fbs-bias}, any remote entry id can be used;
+match the unit to the target); frame $i$ is stored in layer $i$ of the scan.
+\GxsmEmph{Generate List} fills the list with \GxsmEmph{\# Values to use} values
+$v_i = v_{\mathrm{start}} + i\,(v_{\mathrm{end}}-v_{\mathrm{start}})/(N-1)$; with a non-zero
+\GxsmEmph{MV Gap} the values close to zero are moved out of the interval
+$\pm$\,MV Gap. The list entries can be edited by hand.
+
+% OptPlugInSection: RAD
+If \GxsmEmph{RAD} is checked, the available (previous) data is remapped to the new geometry
+at scan start.
 
 % OptPlugInNotes
-In \GxsmEmph{TopDownBotUp} mode always the last scan direction is
-remembered (even if the scan was stopped in between) and the opposide
-scan direction is used at next \GxsmEmph{Scan Start}.
+In \GxsmEmph{Up-Down} mode always the last scan direction is
+remembered (even if the scan was stopped in between) and the opposite
+scan direction is used at the next scan start.
 
 % OptPlugInHints
 You can switch the scan direction mode while running a movie or single
-scan, it will be used as soon as the next scan is started!
+scan; it will be used as soon as the next scan is started!
 
-\GxsmNote{Hacker notes: This plugin is responsible for the high level scanning
-process, background/idle display refresh. It does the initial scan creation and
-setup of all data types due to the configuration as provided by the user via preferences.
-This setup need to match the current hardware configuration.}
-
+\GxsmNote{Hacker notes: This plug-in is responsible for the high level scanning
+process and the background/idle display refresh. It does the initial scan creation and
+setup of all data types according to the configuration provided by the user via preferences
+and the channel selector.}
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

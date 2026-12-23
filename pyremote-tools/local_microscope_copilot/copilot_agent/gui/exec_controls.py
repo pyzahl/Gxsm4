@@ -87,7 +87,7 @@ def build_agent_exec_controls(gr, backend, ui=None):
         return
     with gr.Accordion("Scan watch and plan continuation", open=True):
         gr.Markdown("While a scan runs the agent shows it live (every few s, as lines come in), marks what it sees "
-                    "(red: hazard > 3.5 A, cyan: chain, yellow: island/cluster, white: dot, orange: dip mound) and "
+                    "(red: hazard > 3.5 A, cyan: chain, yellow: island/cluster, white: dot, orange: dip mound, grey: flat Au island) and "
                     "reports tip changes, current spikes, Z jumps and noise. When the scan ends it **continues**: the "
                     "next step of the active plan, or a new proposal toward the goal -- executed only with your click, "
                     "or by auto-confirm for Level-1 steps that need no operator approval.")

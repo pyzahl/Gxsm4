@@ -242,7 +242,8 @@ REGISTER_MODE StackReg::ask_for_transformation_type (TARGET_MODE &target_mode, i
 		gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (tm_sel),"t-time-layer", "Target Time,Layer");
 		gtk_combo_box_text_append (GTK_COMBO_BOX_TEXT (tm_sel),"t-test", "Target Test");
 		gtk_combo_box_set_active (GTK_COMBO_BOX (tm_sel), target_mode);
-		bp.grid_add_widget (tr_sel);
+		// FIX 2026-12-22 (doc review, applied untested): added tr_sel a second time, tm_sel never showed
+		bp.grid_add_widget (tm_sel);
 		bp.new_line ();
 
 		bp.grid_add_ec ("Max Shift", autoalign_pi.app->xsm->Unity, &max_shift_allowed, 0., 100., ".1f");

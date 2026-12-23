@@ -50,23 +50,27 @@ longhelp		=Converts a scan to type byte.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Convert/to byte
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Convert scan data type to byte.
+Converts the scan data type to byte.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Convert/to byte}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
 The conversion result is placed into an existing math channel, else
-into a new created math channel.
+into a new created math channel. Lookups and layer information are
+copied.
 
-% OptPlugInNote
-Conversion from higher to lower dynamic range type may result in
-overflow, e.g. value wrapping round. There is no saturation mode yet.
+% OptPlugInNotes
+Conversion from a higher to a lower dynamic range type may overflow,
+e.g. values wrap around. There is no saturation mode yet. A complex
+source is converted to its magnitude.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

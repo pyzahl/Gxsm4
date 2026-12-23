@@ -52,25 +52,30 @@ longhelp		=Unwraps Z data in given range
 % PlugInAuthor: P. Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Unwrap
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Flips an image along it's diagonale.
+Unwraps Z data (e.g.\ a phase signal) that wrapped around within a
+fixed range. Currently the range is hard coded to
+$-20.296 \dots 20.664$ (Z units), so the jump is $J = 40.96$, and the
+simple rule
+\[ Z' = \begin{cases} Z + J & Z < 0 \\ Z & Z \ge 0 \end{cases} \]
+is applied to every pixel. (A line by line unwrap at jumps larger
+than $J/2$ is in the code, but not active.)
 
 % PlugInUsage
-Call \GxsmMenu{Math/Transformations/Unwarp}.
+Call \GxsmMenu{Math/Transformations/Unwrap}.
 
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
+% OptPlugInKnownBugs
+The wrap range is fixed in the code, there is no dialog for it.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

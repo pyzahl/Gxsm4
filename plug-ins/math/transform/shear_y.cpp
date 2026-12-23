@@ -36,24 +36,25 @@
 % PlugInName: shear_y
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Transformation/Shear Y
+% PlugInMenuPath: Math/Transformations/Shear Y
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-To shear a image along Y use this transformation.
+To shear an image along Y use this transformation. Column $x$ is
+shifted in Y by $\mathrm{rint}(x \tan\varphi)$ pixels; the result is
+made higher accordingly.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Transformation/Shear Y} and fill in the shear
-angle as prompted.
+Call \GxsmMenu{Math/Transformations/Shear Y} and fill in the shear
+angle $\varphi$ as prompted ($-70^\circ \dots 70^\circ$, default 45$^\circ$).
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%
-
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

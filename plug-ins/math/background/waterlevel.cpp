@@ -39,54 +39,26 @@
 % PlugInAuthor: Andreas Klust
 % PlugInAuthorEmail: klust@users.sourceforge.net
 % PlugInMenuPath: Math/Background/Waterlevel
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This plugin adds a waterlevel to the active scan.  Everything below
-this level in the resulting scan will become invisible.  This is achieved
-by setting the z value of all points with original z values below the 
-waterlevel to the waterlevel: if $z(x,y) < \mbox{waterlevel}$ then 
-$z(x,y) = \mbox{waterlevel}$.
+This plug-in adds a waterlevel $w$ to the active scan. Everything below
+this level in the resulting scan becomes invisible. This is achieved by
+setting all points with original Z values below the waterlevel to the
+waterlevel:
+\[ Z_{\text{math}}(x,y) = \max \left( Z_{\text{active}}(x,y), w \right) \]
 
 % PlugInUsage
-Write how to use it.
+Call \GxsmMenu{Math/Background/Waterlevel} and enter the level (raw
+data units, $\pm 10^4$; the last value is offered again).
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source, current layer only.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-The computation result is placed into an existing math channel, else 
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
 into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-This plug-in is still under construction!
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

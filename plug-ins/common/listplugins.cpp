@@ -36,19 +36,20 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Tools/Plugin Details
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugin:listplugins}
-This plugin lists all currently loaded plugins and shows all available
-information about those.  In addition, it allows to call/run the About and
-Configure subroutines of each plugin -- if available. 
+This plug-in lists all currently loaded plug-ins and shows all available
+information about them. In addition, it allows to call the About and
+Configure functions of each plug-in, if available.
 
 % PlugInUsage
 Call it using the menu \GxsmMenu{Tools/Plugin Details}.
 
-%% OptPlugInKnownBugs
-%No known.
-
+% OptPlugInNotes
+This plug-in is not built in GXSM4.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

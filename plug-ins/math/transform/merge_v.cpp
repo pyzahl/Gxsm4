@@ -50,9 +50,13 @@ longhelp		=erge two scans of same width vertically.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Merge V
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Used to vertically merge two scans together. The scan are expected to have same width.
+Used to merge two scans vertically: the active scan on top, the X
+channel scan below. The scans must have the same width (number of
+pixels per line).
 
 % PlugInUsage
 Call \GxsmMenu{Math/Transformations/Merge V}.
@@ -60,16 +64,9 @@ Call \GxsmMenu{Math/Transformations/Merge V}.
 % OptPlugInSources
 The active and X channel are merged.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
-
-%% OptPlugInNotes
-%The scan are expected to have same height.
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

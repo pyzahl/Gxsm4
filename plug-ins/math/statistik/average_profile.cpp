@@ -50,50 +50,22 @@ longhelp		=This Plugin computes the average X profile for all scanlines.
 % PlugInAuthor: P. Zahl
 % PlugInAuthorEmail: zahl@gxsm.sf.net
 % PlugInMenuPath: Math/Statistics/Average X Profile
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Compute the average X profile of all scanlines.
+Computes the average X profile of all scan lines,
+\[ \overline{Z}(x) = \frac{1}{N_y} \sum_{y=0}^{N_y-1} Z(x,y), \]
+and shows it in a new profile window.
 
-%% PlugInUsage
+% PlugInUsage
+Call \GxsmMenu{Math/Statistics/Average X Profile}.
 
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
-
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInDest
+A new profile view (no new channel is created).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

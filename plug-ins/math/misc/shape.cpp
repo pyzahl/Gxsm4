@@ -50,50 +50,24 @@ longhelp		=shape
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Misc/Shape
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-A brief description goes here.
+Meant to build a shape polygon from the line objects placed on a scan
+(intersections of the lines). Currently an unfinished stub: it collects
+the end points of all \GxsmEmph{Line} objects (in pixels) but computes
+and creates nothing yet.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Misc/Shape}.
+Place at least three objects (lines) on the active scan and call
+\GxsmMenu{Math/Misc/Shape}.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel and its line objects.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInNotes
+Development stub, no result yet.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

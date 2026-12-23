@@ -32,42 +32,40 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Smoothing layers in 3D
+% PlugInDocuCaption: Find minimum Z layer
 % PlugInName: minzlayer
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Misc/Minzlayer
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter extracts from a series of images in energy
-(layer-dimension) the enegry (layer value lookup) fiding the MIN index/ image intensity at each pixel.
-Resulting energy (layer corresponding value) is placed into the destination image.
+For a stack of images in the layer dimension (for example in Z,
+NC-AFM $r_0$ / Z find, or in energy) this filter finds at each pixel
+the layer with the minimum (XY smoothed) signal and puts the
+corresponding layer value (layer lookup, e.g.\ Z or energy) into the
+destination image.
+
+The search starts at the last layer and goes down towards the first
+layer. It stops as soon as the signal rises more than
+\GxsmEmph{threshold} above the minimum found so far, so the first
+minimum seen from the top is taken.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Misc/Minzlayer}\dots
+Call \GxsmMenu{Math/Misc/Minzlayer}. Two values are requested: the
+\GxsmEmph{Radius in XY Dim} (pixels, default 1; the data is averaged
+over a radius of $1+r$) and the \GxsmEmph{threshold} (default 2.0, in
+data units).
 
 % OptPlugInSources
-The active channel is used as data source.
-
-%% OptPlugInObjects
+The active channel (a multi-layer scan) is used as data source.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else
-into a new created math channel.
-
-%% OptPlugInConfig
-%
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInKnownBugs
-%
-
-% OptPlugInNotes
-
-%% OptPlugInHints
-%
+The computation result (one layer) is placed into an existing math
+channel, else into a new created math channel.
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): if the last layer was the minimum, the value of the first layer was reported.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -246,7 +244,8 @@ gpointer MINZ_thread (void *env){
 			if (*job->status) break;
 			
 			valmin = job->Src->mem2d->GetDataPktInterpol(xi, yi, job->radius, job->l_f);
-			z =  job->Src->mem2d->data->GetVLookup (job->l_i);
+			// FIX 2026-12-22 (doc review, applied untested): valmin starts at layer l_f, so z must too (was l_i)
+			z =  job->Src->mem2d->data->GetVLookup (job->l_f);
 			for (int lv=job->l_f-1; lv > job->l_i; lv--){
 			        val = job->Src->mem2d->GetDataPktInterpol(xi, yi, job->radius, lv);
 				if (valmin > val){

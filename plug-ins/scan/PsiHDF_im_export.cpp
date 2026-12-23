@@ -37,17 +37,21 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/PsiHDF
+% PlugInStatus: experimental
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
+\GxsmNote{Experimental: a demo / test hack, not maintained and not meant for regular use.}
 \label{plugins:PsiHDF_im_export}
-The \GxsmEmph{PsiHDF\_im\_export} plug-in supports reading of
-Psi-HDFe files used by Park-Scientific AFM.
+The \GxsmEmph{PsiHDF\_im\_export} plug-in is meant to read
+Psi-HDF files used by Park Scientific AFMs.
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/PsiHDF}.
+The plug-in is called by \GxsmMenu{File/Import/PsiHDF} (file mask \file{*.hdf}).
 
 % OptPlugInKnownBugs
-Not yet tested, porting to GXSM-2 in progress..
+Not functional: the file format check is a stub that refuses every file, so no file is imported.
+The export (\GxsmMenu{File/Export/PsiHDF}) only shows "Sorry, not yet implemented."
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

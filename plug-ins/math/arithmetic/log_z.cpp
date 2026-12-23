@@ -50,13 +50,12 @@ longhelp		=applys log to all Z values
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Log
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Apply a logarithm transform to the Z values. It subtracts the Z
-minimum, adds one computes the logarithm of that:
-
-\[ Z_{\text{math}} = \log \left( Z_{\text{active}}
-   - \text{minval} \left( Z_{\text{active}} \right) + 1 \right) \]
+Applies the natural logarithm to the Z values of all layers:
+\[ Z_{\text{math}} = \ln Z_{\text{active}} \]
 
 % PlugInUsage
 Call \GxsmMenu{Math/Arithmetic/Log}.
@@ -67,6 +66,11 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel. The result is of type \GxsmEmph{float}.
+
+% OptPlugInNotes
+There is no offset: values $Z \le 0$ give $-\infty$ or NaN. Shift the
+data first (for example with \GxsmMenu{Math/Background/Sub Const}) if
+it is not positive everywhere.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -50,80 +50,52 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
  % BeginPlugInDocuSection
- % PlugInDocuCaption: Statistic base info
- % PlugInName: baseinfo
- % PlugInAuthor: Stefan Schr\"oder
- % PlugInAuthorEmail: stefan_fkp@users.sf.net
- % PlugInMenuPath: Math/Statistics/Baseinfo
+% PlugInDocuCaption: Statistic base info
+% PlugInName: baseinfo
+% PlugInAuthor: Stefan Schr\"oder
+% PlugInAuthorEmail: stefan_fkp@users.sf.net
+% PlugInMenuPath: Math/Statistics/Baseinfo
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
- % PlugInDescription
- This plugin calculates some basic statistical information about the
- active scan or a selected rectangle within the active scan:
+% PlugInDescription
+This plug-in calculates some basic statistical information about the
+active scan or a selected rectangle within the active scan:
 
- \begin{description}
- \item[Abs. $Z$ min:] Minimum $Z$-value and its coordinate
- \item[Abs. $Z$ max:] Maximum $Z$-value and its coordinate
- \item[$\boldmath \sum Z$:] Sum of all $Z$-values
- \item[$\boldmath \sum Z^2$:] Sum of all squared $Z$-values
- \item[Averaged $Z$:] Average of all $Z$-values:
- \[ \overline Z = \frac{1}{A} \sum_{x,y} Z(x,y) \mbox{ mit } A:= x\cdot y \]
- \item[RMS-roughness:] root mean square roughness:
- \begin{eqnarray*}
- \sigma^2 &=& \frac{1}{A} \int_A d\vec x \, [(Z(x,y) - \overline Z)^2] \\
- &=& \frac{1}{A} [\sum_{x,y} Z(x,y)^2 
- - 2 \overline Z \sum_{x,y} Z(x,y) + \sum_{x,y} \overline Z^2]\\
- &=& \frac{1}{A} [\sum Z(x,y)^2 - 2 \overline Z \sum Z + \overline Z ^2 \sum 1]\\
- &=& \frac{1}{A} [\sum Z(x,y)^2 - 2 \overline Z \sum Z + \overline Z ^2 A]
- \end{eqnarray*}
- \end{description}
+\begin{description}
+\item[Abs. $Z$ min:] Minimum $Z$ value and its coordinate
+\item[Abs. $Z$ max:] Maximum $Z$ value and its coordinate
+\item[$\sum Z$:] Sum of all $Z$ values
+\item[$\sum Z^2$:] Sum of all squared $Z$ values
+\item[Averaged $Z$:] Average of all $Z$ values:
+\[ \overline Z = \frac{1}{A} \sum_{x,y} Z(x,y) \]
+with $A$ the number of pixels in the area.
+\item[RMS roughness:] root mean square roughness:
+\begin{eqnarray*}
+\sigma^2 &=& \frac{1}{A} \sum_{x,y} \left(Z(x,y) - \overline Z\right)^2 \\
+&=& \frac{1}{A} \left[\sum Z(x,y)^2 - 2 \overline Z \sum Z(x,y) + \overline Z^2 A\right]
+\end{eqnarray*}
+\end{description}
 
- % to translate/update:
- %  Bei der Begutachtung von $\sigma$ ist auf ein gutmütiges Verhalten des
- %  Mittelwertes zu achten.
- %  Auf der Standardausgabe werden die ermittelten Werte ausgegeben, um
- %  ein Markieren mit der Maus zu ermöglichen.
- %  Der Pixelmode ist z.Z. nicht implementiert.
+% PlugInUsage
+Choose \GxsmMenu{Math/Statistics/Baseinfo}.
 
+% OptPlugInSources
+You need one active scan.
 
- % PlugInUsage
- Choose Baseinfo from the \GxsmMenu{Math/Statistics/Baseinfo} menu.
+% OptPlugInObjects
+If a rectangle is selected the calculated information applies to the
+content of the rectangle. Otherwise, the whole scan is analyzed.
 
- % OptPlugInSources
- You need one active scan.
+% OptPlugInDest
+A dialog box appears, which contains the information in tabular form
+(raw data values and values in physical units). You can press
+\GxsmEmph{Dump to Stdout} to print the information on the console.
+Pressing \GxsmEmph{Dump to Comment} appends the calculated information
+to the comment field of this scan in the main window.
 
- % OptPlugInObjects
- If a rectangle is selected the calculated information applies to the
- content of the rectangle. Otherwise, the whole scan is analyzed.
-
- % OptPlugInDest
- A dialog box appears, which contains the information in tabular form.
- You can press 'Dump to Stdout' to print the information on the console.
- Pressing 'Dump to comment' concatenates the calculated information to
- the comment field of this scan in the main window.
-
- % OptPlugInConfig
- None.
-
- % OptPlugInKnownBugs
- During the calculation of rms-roughness or the sum overflows can occur
- even in medium sized scans. You better choose a smaller region then.
-
- % OptPlugInNotes
- Calculated parameters are (with example values):
- \begin{tabbing}
- rms-roughness:  \= x \kill
- Area: \> (-35.0571 $\mu$m,-600.586 $\mu$m)-(-18.0728 $\mu$m,-656.711 $\mu$m)\\
- Area size: \>      18450 Int$^2$\\
- Minimum: \>        98 Int \\
- Min Pos: \>        (-27.942 $\mu$m,-600.815 $\mu$m)\\
- Maximum: \>        10438 Int\\
- Max Pos: \>        (-31.6143 $\mu$m,-628.763 $\mu$m)\\
- Sum:     \>        4.95591e+07 Int\\
- Sum Sq:  \>        1.86421e+09 Int\\
- Average: \>        2686.13 Int\\
- rms-roughness:  \>     nan Int
- \end{tabbing}
-
+% OptPlugInNotes
+Not built in GXSM4 (needs GTK4 porting).
  % EndPlugInDocuSection
  *
  --------------------------------------------------------------------------------

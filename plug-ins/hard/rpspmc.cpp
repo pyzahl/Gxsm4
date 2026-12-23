@@ -34,22 +34,49 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: RPSPMC PACPLL
+% PlugInDocuCaption: RPSPMC hardware interface (Red Pitaya SPM controller)
 % PlugInName: rpspmc_pacpll
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-section RPSPMC PACPLL
-RP data streaming
+% PlugInMenuPath: Windows/RPSPM Control
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
+RPSPMC is the GXSM4 hardware interface (HwI) for the FPGA based SPM controller on a Red Pitaya board, the current
+main hardware target of GXSM4. One plug-in (\GxsmFile{rpspmc\_pacpll}, built only when gsl, libsoup-3 and
+websocketpp are found) provides
+\begin{itemize}
+\item the HwI itself: scan, Z servo, bias and current setpoint, scan data streaming into the GXSM scan channels;
+\item the \gui{RP-SPM Control Window} with the feedback, scan, lock-in, STS, GVP and graph settings
+  (see the RP-SPM Control Window entry);
+\item the \gui{RPSPMC PACPLL Control for RedPitaya} window: the phase/amplitude controller (PAC) and PLL used for
+  frequency modulated AFM (tuning fork / qPlus sensors);
+\item GVP (generic vector probe): vector programs for spectroscopy, tip conditioning and manipulation, also used
+  to drive coarse movers (see the GVP Mover entry).
+\end{itemize}
+
+\pifield{Data sources}
+The Channel Selector offers the RPSPMC signals as scan data sources, among them \GxsmTT{ZS-Topo},
+\GxsmTT{Current}, \GxsmTT{dFrequency}, \GxsmTT{Excitation}, \GxsmTT{Amplitude}, \GxsmTT{Phase},
+\GxsmTT{dFreq-Control}, \GxsmTT{Bias-Mon}, \GxsmTT{XS-Mon}, \GxsmTT{YS-Mon}, \GxsmTT{Time-Mon} (pixel time since
+the scan GVP started), the analog inputs and a set of swappable signals (\GxsmTT{SWP*00} \ldots{}
+\GxsmTT{SWP*05}) whose source is chosen in \gui{Configure Scan Source GVP MUX Selectors (Swappable Signals)}.
+The signal names and units are defined by the HwI and set up at scan start.
 
 % PlugInUsage
+Select the hardware with \GxsmPref{Hardware}{Card} = \GxsmTT{RPSPMC:SPM} and restart GXSM4. Open the control
+windows with \GxsmMenu{Windows/RPSPM Control}. Set the Red Pitaya address in \gui{RedPitaya Web Socket Address for
+JSON talk} (tab \gui{RedPitaya Web Socket}) and connect; control runs as JSON messages over a WebSocket, scan and
+probe data come over a separate stream socket.
 
-% OptPlugInRefs
+% OptPlugInConfig
+Window values and ranges persist through GSettings (\GxsmFile{org.gnome.gxsm4.hwi.rpspmc-control} and related
+schemas); every entry carries a remote id for \GxsmTT{gxsm.set/get} from Python.
 
 % OptPlugInNotes
-
-% OptPlugInHints
+The high speed channels \GxsmTT{HS-Ch-A} and \GxsmTT{HS-Ch-B} (125\,MSPS) are experimental and need special
+vector programs.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

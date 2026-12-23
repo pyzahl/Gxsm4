@@ -48,36 +48,37 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Calculate gradient (slope)
-
 % PlugInName: SlopeAbs
-
 % PlugInAuthor: Percy Zahl
-
 % PlugInAuthorEmail: zahl@users.sf.net
-
 % PlugInMenuPath: Math/Statistics/Slope Abs
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 Calculation of the absolute local slope (gradient) using a user
-defined facet size at each pixel as reference area.  A plane
-regression is performed at each pixel to find the best matching local
-facet of the given size. Its normal is used to find the gradient.
+defined facet size at each pixel as reference area. A plane
+$z = b + a_x i + a_y j$ is fitted (line by line linear regressions) at
+each pixel to the facet of $(2R+1) \times (2R+1)$ pixels around it.
+The slope angle of this facet, in degrees, is the result:
+\[ \theta = \arccos\frac{1}{\sqrt{1 + (a_x^2 + a_y^2) f^2}}
+          = \arctan\left(f \sqrt{a_x^2 + a_y^2}\right),\qquad
+   f = \frac{dz}{(dx + dy)/2}. \]
+A border of $R$ pixels is not computed.
 
 % PlugInUsage
-Activate chanel to use and call it from Menu \emph{Math/Statistics/Slope Abs}.
+Activate the channel to use and call \GxsmMenu{Math/Statistics/Slope Abs}.
+Enter the facet radius $R$ in pixels (default 2).
 
 % OptPlugInSources
 The active channel is used.
 
 % OptPlugInDest
-Existing Math channel, else newly created Math channel.
+Existing Math channel, else newly created Math channel (float, Z in
+degrees).
 
 % OptPlugInConfig
-Can set a default facet size, if set to zero it will ask at each call.
-
-% OptPlugInKnownBugs
-No bugs known.
-
+Can set a default facet radius; if set to zero it will ask at each call.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

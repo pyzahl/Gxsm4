@@ -35,24 +35,59 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Lineinterpol
+% PlugInDocuCaption: Line Interpolation
 % PlugInName: lineinterpol
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/Lineinterpol
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Lineinterpol action.
+Use this tool to replace distorted lines (e.g.\ caused by manual Z
+offset adjustments while scanning, or tip changes) by the average of the
+line before and the line after:
+\[ Z'_{x,y} = \tfrac{1}{2}\left(Z_{x,y-1} + Z_{x,y+1}\right). \]
+If necessary remove line shifts first, so that the average Z before and
+after the distortion is about the same.
+
+It works on exactly one line (manual) or on all lines of a marked area
+that are detected by a threshold (automatic).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Lineinterpol}.
+A rectangle object is required. Then call
+\GxsmMenu{Math/Filter 2D/Lineinterpol}. It first asks for a threshold
+(\gui{Enter threahold}, default 1000).
+\begin{description}
+\item[Manual (rectangle height $\le$ 3 pixels)] The line at the top edge
+  of the rectangle is replaced. To fix line 100 (pixel coordinates),
+  draw a flat rectangle with its top edge on line 100; the rectangle
+  properties can be used to set the line numbers exactly. The threshold
+  is not used.
+\item[Automatic (rectangle height $>$ 3 pixels)] A second dialog asks
+  for the \gui{Z threshold (DAC units)}. For every line in the marked $y$
+  range the average Z over the marked $x$ range is compared with that of
+  the last good line; if the difference is at least the threshold, the
+  line is replaced. This assumes a fairly flat image with single
+  distorted lines.
+\end{description}
+For the first line the second line is copied, for the last lines the
+previous line.
 
 % OptPlugInSources
 The active channel is used as data source.
 
+% OptPlugInObjects
+A rectangle selects the line(s) to fix (manual) or the reference area
+(automatic).
+
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInNotes
+The X position and width of the rectangle do not matter in manual mode.
+Thresholds are in raw data units.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

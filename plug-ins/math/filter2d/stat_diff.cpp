@@ -50,13 +50,21 @@ longhelp		=Stationary Differentiation
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/Stat Diff
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Stationary Differentation in scan direction using a convolution kernel:
-\[ K_{ij} = C \cdot j \cdot e^{ - \frac{i^2}{r_y} - \frac{j^2}{r_x}} \]
+Stationary differentiation in scan direction ($x$) using an
+antisymmetric convolution kernel ($j$: $x$ offset, $i$: $y$ offset):
+\[ K_{ij} = \mathrm{rint}\!\left( C\, j\, e^{-\frac{i^2}{r^2} - \frac{j^2}{r^2}} \right),
+   \qquad K_{i,-j} = -K_{ij}, \qquad |i|, |j| \le s = 1 + \mathrm{int}(r + 0.9). \]
+$C$ starts at 5 and is increased until $\sum_{j \ge 0} |K_{ij}| \ge 5 + 8r^2$.
+As $\sum K_{ij} = 0$ the kernel is finally scaled by $2/(1+\sum|K_{ij}|)$.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Stat Diff}.
+Call \GxsmMenu{Math/Filter 2D/Stat Diff} and enter the radius $r$
+(dialog \gui{2D Convol. Filter Size}, default 5). For multi-layer or
+multi-frame data the radius is asked only once.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -66,7 +74,7 @@ The computation result is placed into an existing math channel, else
 into a new created math channel.
 
 % OptPlugInKnownBugs
-Crashes Gxsm -- pending to fix.
+An old note reported crashes; not verified for GXSM4.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

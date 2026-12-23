@@ -36,31 +36,40 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/Nano Scope
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 The \GxsmEmph{nanoimport} plug-in supports reading files of Digital
 Instruments' Nanoscope systems (Veeco Metrology Group).
 
-This plugin can import original Nanoscope-data files, for older
+This plug-in can import original Nanoscope data files. For older
 versions below 0x04300000 (Version: 0x04220200 tested) single channel
-data is assumed, for all newer versions (Version: 0x04320003,
+data is assumed; for all newer versions (Version: 0x04320003,
 0x04430006 tested) multiple channels of data can be present and are
-all imported at once using different channels in GXSM. Version below
-0x03000000 are rejected (do not know about). The channel type is shown
+imported at once (up to three) into different channels in GXSM. Versions below
+0x03000000 are rejected (unknown). The channel type is shown
 as scan title. The full ASCII header is appended to the comment.
+The file is recognized by its header (\verb+\Version: 0x...+), not by the file name extension.
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/Nano Scope}.
+Call \GxsmMenu{File/Import/Nano Scope} and select the file, or simply open it: the file type is detected
+automatically.
 
 % OptPlugInKnownBugs
-In some cases the Z-scaling is wrong. The reason for that is, I did
-not yet figured out the correct way how to interpret several numbers
-given in the di-file header. Any help to fix it is welcome! -- I
-changed the calculation once more, look OK for newew files and is
+In some cases the Z-scaling is wrong. The reason for that is, I have
+not yet figured out the correct way to interpret several numbers
+given in the DI file header. Any help to fix it is welcome! -- I
+changed the calculation once more, it looks OK for newer files and is
 still off for some others, I hate it\dots
 
 According to the manual (V4.1):
-\[ H_z = \frac{\text{DAC-value}}{65536} Z_{\text{scale value}} \]
+\[ H_z = \frac{\text{DAC-value}}{65536}\, Z_{\text{scale value}} \]
+The import computes the Z step per DAC unit in \AA{} as
+$dz = 10\,Z_{\text{scale}}/65536$ (Z scale assumed in nm) for versions below 0x04300000, and as
+$dz = 10\,S_Z\,U_{\text{LSB}}$ for newer versions, with the volts per LSB $U_{\text{LSB}}$ from the
+\verb+\@2:Z scale: V [Sens. ...]+ line and the factor $S_Z$ taken as given from \verb+\@Sens. Zscan: V+ or as
+the inverse of \verb+\@Sens. Zsens: V+ (whichever comes last in the header).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -52,65 +52,63 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Generate a polar histogramm
+% PlugInDocuCaption: Generate a polar histogram
 % PlugInName: polarhist
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Statistics/Polar Histogram
+% PlugInMenuPath: Math/Statistics/Polar Histogramm
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This PlugIn generates from two data sets one (polar) histogram...
+This plug-in generates one (polar) histogram from two data sets: the
+active channel holds the data (e.g.\ slope, used as radius), the X
+channel the polar angle in degrees (e.g.\ slope direction). Each pixel
+is counted into the bin
+\[ v = \mathrm{rint}\left(\frac{(Z_1 - D_{\mathrm{start}})\, N_{\mathrm{ch}}}{D_{\mathrm{end}} - D_{\mathrm{start}}}\right),\qquad
+   p = \mathrm{rint}\left(\frac{Z_2}{360^\circ / N_{\mathrm{slices}}}\right) \bmod N_{\mathrm{slices}}. \]
 
 % PlugInUsage
 Example:
 \begin{enumerate}
 \item open the demo Ge pyramid image
 \item optional for slow machines, scale by x and y 0.2
-  (\GxsmMenu{Math/Transformation/Scan Scan}), then activate this
+  (\GxsmMenu{Math/Transformations/Scale Scan}), then activate this
   channel
 \item call \GxsmMenu{Math/Statistics/Slope Abs}, use Facet Radius = 5
-    (with scale down image)
-\item do \GxsmEmph{Autodisp} on resulting \GxsmEmph{Math} channel
-\item activate the original (e.g. scaled down image)
+    (with scaled down image)
+\item do \GxsmEmph{Autodisp} on the resulting \GxsmEmph{Math} channel
+\item activate the original (e.g.\ scaled down) image
 \item set a free channel to \GxsmEmph{Math}
 \item call \GxsmMenu{Math/Statistics/Slope Dir}
-\item the ``Slope Abs'' resulting channel to \GxsmEmph{Mode-Active}
-\item the ``Slope Dir'' resulting channel to \GxsmEmph{Mode-X}
-\item call \GxsmMenu{Math/Statistics/Polar Hist}\\
+\item set the ``Slope Abs'' result channel to \GxsmEmph{Mode-Active}
+\item set the ``Slope Dir'' result channel to \GxsmEmph{Mode-X}
+\item call \GxsmMenu{Math/Statistics/Polar Histogramm}\\
 angular slices 180\\
 data channels  200\\
 data start 0\\
 data end   45\\
-Vmode 1\\
+Vmode 1
 \end{enumerate}
 
-data start = data end = 0 : auto ranging (min/max) is used
+Data start = data end = 0 (or start $>$ end): auto ranging (min/max of
+the active channel) is used.
 
 % OptPlugInSources
-The active channel is used as histogramm data source, the X-channel is used as bin
-
-% OptPlugInObjects
-A optional rectangle is used for data extraction...
+The active channel is used as histogram data source, the X channel as
+polar angle. Both must have the same size.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel.
-
-%% OptPlugInConfig
-%
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
+into a new created math channel. Vmode 1: circular polar plot of
+$(2N_{\mathrm{ch}}-1)^2$ pixels; else a rectangular
+$N_{\mathrm{ch}} \times N_{\mathrm{slices}}$ image.
 
 % OptPlugInKnownBugs
-Produces sometimes strange output... pending to fix!
+Fixed 2026-12-22 in the code (applied without testing, please verify): the bin counters were not cleared (memset of the pointer size only), the likely cause of the old note "sometimes strange output".
 
 % OptPlugInNotes
-Docu not finished jet, PlugIn makes Gxsm unstable after usage -- work in progress.
-
-%% OptPlugInHints
-%
-
+Work in progress.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */
@@ -357,7 +355,8 @@ static gboolean PolarHist_run(Scan *Src, Scan *Dest)
 #define GetNumValPhi(V,P)  Num[PolSlices*(V) + (P)]
 #define IncNumValPhi(V,P)  ++Num[PolSlices*(V) + (P)]
 	long *Num = new long[PolSlices * DataChannels];
-	memset((void *)Num, 0, sizeof(Num));
+	// FIX 2026-12-22 (doc review, applied untested): sizeof(Num) is the pointer size, most bins stayed uninitialized
+	memset((void *)Num, 0, sizeof(long) * PolSlices * DataChannels);
 
 	// Autorange?
 	if((DataStart == 0. && DataEnd == 0.) || DataStart > DataEnd)

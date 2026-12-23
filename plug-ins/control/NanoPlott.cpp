@@ -36,13 +36,15 @@
 % PlugInName: NanoPlott
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionNano Plotter
+% PlugInMenuPath: Windows/Nano Plotter
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
  This is a tool to use your tip for writing or manipulating by moving
  the tip (i.e. the scan-piezo) along an arbitrary programmable
  path. There are two DSP-parameter sets for bias, feedback and scan
- settings which can be used for to assign two ''writing'' modes called
+ settings which are used for two ``writing'' modes called
  PU (pen up) and PD (pen down). The path is read from a plotter-file in
  a very simple HPGL-plotter language style. This file can be
  created by hand (editor) or from line or polyline object(s) drawn in a
@@ -51,10 +53,10 @@
  \GxsmScreenShot{NanoPlott}{The Nano-Plott window.}
 
 % PlugInUsage
- Set desired parameters for Pen Up and Pen Down, put in the path/file
- to your plottfile (.plt) and press start\dots You can translate and
- scale you plot data using the parameters Offset and Scale. Make sure
- the plot file name is correct in can be found from current working
+ Open \GxsmMenu{Windows/Nano Plotter}. Set the desired parameters for Pen Up and Pen Down, enter
+ the path of your plot file (.plt) and press start\dots You can translate and
+ scale your plot data using the parameters Offset and Scale. Make sure
+ the plot file can be found from the current working
  directory or use an absolute path.
 
 % OptPlugInObjects
@@ -67,9 +69,9 @@
 %
 
 % OptPlugInFiles
- Create a simple HPGL plott file for input. You can do this with Gxsm
+ Create a simple HPGL plot file for input. You can do this with Gxsm
  itself: place a bunch of PolyLine objects and use \GxsmPopup{Grey
- 2D}{File/Save Objects} to create a HPGL file, enter therefore a file
+ 2D}{File/Save Objects} to create a HPGL file; use a file name
  with a \filename{.plt} extension! Use this as input for the
  NanoPlotter.
 
@@ -77,22 +79,19 @@
  Not 100\% tested, beta state.
 
 % OptPlugInNotes
- The PCI32-DSP vector scan generator is only able to move in horizontal,
- vertical or diagonal direction. This limitation dose not apply to the SRanger DSP code.
+ This plug-in is not built in GXSM4 (not yet ported).
 
 % OptPlugInHints
- Use \GxsmEmph{hp2xx} for preview of your HPGL files, available for debian!
+ Use \GxsmEmph{hp2xx} for preview of your HPGL files, available for Debian!
 
  Example file to draw a line from 0$\:$\AA, 0$\:$\AA to 0$\:$\AA, 5000$\:$\AA:\\
 \ \\
 PU 0.0,0.0;\\
 PD 0.0,5000.0;\\
-                                                                              
 
 
 % OptPlugInSubSection: Disclaimer
  This tool may ruin your tip and sample, so take care!
-
 % EndPlugInDocuSection
 * -------------------------------------------------------------------------------- 
  */

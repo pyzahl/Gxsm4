@@ -50,33 +50,42 @@ longhelp		=Corrects a slow and smooth Z drifting using a polynominal fit.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Z drift correct
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Corrects a slow and smooth variing Z drift using a polynominal fit for
-averaged line heights.
+Corrects a slow and smoothly varying Z drift using a polynomial fit to
+the averaged line heights. For each line $y$ the mean height
+$\bar Z(y)$ over the X range of the rectangle is computed, a least
+squares polynomial $P(y)$ of the chosen degree is fitted to $\bar Z(y)$,
+and it is subtracted from every line:
+\[ Z_{\text{math}}(x,y) = Z_{\text{active}}(x,y) - P(y) \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Z drift correct}. It asks for the
-degree ($2, 3, 4, \dots 13$) used for the polynominal (least squares)
-fit, $5$th order is the default.
+Put a rectangle on the scan to choose the X range, then call
+\GxsmMenu{Math/Background/Z drift correct}. It asks for the degree
+($2, 3, \dots 13$) of the polynomial (least squares) fit, $5$ is the
+default.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source, current layer only.
 
 % OptPlugInObjects
-A optional rectangle can be used to restrict the X range used for
-calculation the average scan line height. The Y coordinates of the
-rectangle are ignored.
+A rectangle restricts the X range used for calculating the average scan
+line height. The Y coordinates of the rectangle are ignored; all lines
+are used and corrected.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
-%% OptPlugInNotes
-%If you have any additional notes
+% OptPlugInFiles
+The profile and fit are written to \GxsmFile{/tmp/poly.asc} (columns: line,
+mean height, polynomial value).
 
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInKnownBugs
+The rectangle is not optional: without one the selection range is
+undefined. Always set a rectangle (it may cover the full width).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

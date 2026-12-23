@@ -47,19 +47,48 @@ longhelp		=Gausian edge
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Edge
+% PlugInDocuCaption: Edge (Laplacian of Gaussian)
 % PlugInName: edge
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/Edge
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-A 2D Laplace of Gaussian (LoG) edge detect filter kernel is calculated and applied via convolution to teh source data set, feature size $\sigma$:
-
-\[ K_{ij} = -\frac{1}{\pi\sigma^4} \left( 1 - \frac{i^2+j^2}{2\sigma^2}\right) e^{-\frac{i^2+j^2}{2\sigma^2}} \]
+An edge enhancing Laplacian of Gaussian (LoG) kernel is calculated and
+applied by convolution. For the radius $r$ the kernel size is
+$(2s+1)\times(2s+1)$ with $s = 1 + \mathrm{int}(r + 0.9)$, the Gaussian
+width is $\sigma = r/2$, and with the kernel sigma factor $f$
+(\gui{Krn Sigma}, default 1) $\sigma_1 = f\,\sigma$:
+\[ K_{ij} \propto \left( 1 - \frac{i^2+j^2}{2\sigma_1^2}\right)
+   e^{-\frac{i^2+j^2}{2\sigma^2}}, \qquad |i|,|j| \le s. \]
+This is the negative LoG (positive center). The kernel is normalized to
+$|\sum K_{ij}| = 1$ (sign kept; if the sum is zero it is scaled by
+$2/(1+\sum|K_{ij}|)$). For $r \le 1$ the kernel is a delta (no change).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Edge}.
+Call \GxsmMenu{Math/Filter 2D/Edge}. The dialog \gui{Edge Filter
+Configuration} asks for:
+\begin{description}
+\item[Radius] kernel radius $r$ in pixels (default 5).
+\item[Adaptive Threashold] in Z units; 0 (default) disables the
+  experimental adaptive mode, which compares the result with a smoothing
+  test kernel at decreasing kernel sizes.
+\item[Background f0] value used by the zero replace mode.
+\item[Zero Replace Mode] 0: none, 1: replace zero values by f0,
+  2: auto, replace each zero value by the larger of the nearest non-zero
+  values to its left and right (or above and below).
+\item[Krn Sigma] factor $f$ for $\sigma_1$, see above.
+\item[Ask Again] 1: ask again on the next call, 0: reuse the settings.
+\end{description}
+If a rectangle object larger than the kernel is selected, only that area
+is cropped and filtered.
+
+If the global setting \texttt{math-global-share-variable-radius}
+(schema \texttt{org.gnome.gxsm4.global}) is $\ge 0$, it is used as radius
+without dialog and reset to $-1$. From a PyRemote script the filter is
+called with \cmd{gxsm.action('MATH\_FILTER2D\_Edge')}.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -67,6 +96,9 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInKnownBugs
+The zero replace modes modify the data of the source channel itself.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -35,6 +35,7 @@ APPROACH_DEFAULTS = {
     "max_steps": 3000,       # safety cap on total coarse steps per run
 }
 VZ_FULL_EXT_V = 100.0        # VZ >= this: tip fully extended (no surface in range)
+PLOT_WINDOW_S = 120.0        # approach plot: show only the last 120 s (scrolls; the full trace stays in memory)
 VZ_RETRACTED_V = -100.0      # VZ <= this: fully retracted
 RETRACT_TIMEOUT_S = 60.0     # no coarse step if the retract does not complete in this time
 POLL_S = 0.5
@@ -481,8 +482,8 @@ class ApproachGuiMixin:
         Closes the previously returned figure.
 
         Returns:
-            matplotlib.figure.Figure: two stacked axes, VZ (V) and dF (Hz) vs. minutes since start, with
-            dotted lines at coarse bursts and dashed limit lines.
+            matplotlib.figure.Figure: two stacked axes, VZ (V) and dF (Hz) vs. seconds since start over the last
+            PLOT_WINDOW_S (scrolling), with dotted lines at coarse bursts and dashed limit lines.
         """
         import matplotlib
         matplotlib.use("Agg")
@@ -493,12 +494,16 @@ class ApproachGuiMixin:
         fig, (a1, a2) = plt.subplots(2, 1, figsize=(9, 4.6), sharex=True)
         if tr:
             t0 = st["t0"] or tr[0][0]
-            t = [(r[0] - t0) / 60.0 for r in tr]
+            t_end = tr[-1][0]
+            tr = [r for r in tr if r[0] >= t_end - PLOT_WINDOW_S]          # scrolling window: last PLOT_WINDOW_S
+            t = [r[0] - t0 for r in tr]
             a1.plot(t, [r[1] for r in tr], lw=1.2, color="#1f5fa8")
             a2.plot(t, [r[2] for r in tr], lw=1.2, color="#b5461f")
             for tm, n in st["marks"]:
-                for ax in (a1, a2):
-                    ax.axvline((tm - t0) / 60.0, color="0.6", lw=0.6, ls=":")
+                if tm >= t_end - PLOT_WINDOW_S:
+                    for ax in (a1, a2):
+                        ax.axvline(tm - t0, color="0.6", lw=0.6, ls=":")
+            a2.set_xlim(max(0.0, t_end - t0 - PLOT_WINDOW_S), max(t_end - t0, PLOT_WINDOW_S))
         a1.axhline(VZ_FULL_EXT_V, color="0.4", lw=0.8, ls="--")
         a1.axhline(VZ_RETRACTED_V, color="0.4", lw=0.8, ls="--")
         lim = (st["params"] or APPROACH_DEFAULTS)["df_limit_Hz"]
@@ -506,7 +511,7 @@ class ApproachGuiMixin:
             a2.axhline(s * lim, color="0.4", lw=0.8, ls="--")
         a1.set_ylabel("VZ (V)")
         a2.set_ylabel("dF (Hz)")
-        a2.set_xlabel("time since start (min); dotted = coarse burst")
+        a2.set_xlabel(f"time since start (s), last {PLOT_WINDOW_S:.0f} s; dotted = coarse burst")
         for ax in (a1, a2):
             ax.grid(alpha=0.25)
         fig.tight_layout()

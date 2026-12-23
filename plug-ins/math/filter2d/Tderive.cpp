@@ -50,12 +50,26 @@ longhelp		=2D Tderive
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/T derive
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Not sure what the purpose of this old filter T-derive is\dots
+Old filter: a smoothed (negative) second derivative in scan direction
+($x$) by convolution with a zero-sum kernel ($j$: $x$ offset, $i$: $y$
+offset). For the radius $r$ (at least 0.5) the kernel size is
+$(2s+1)\times(2s+1)$ with $s = 1 + \mathrm{int}(r + 0.9)$, and the
+intended kernel is
+\[ K_{ij} = \left(c_0 - c_1 \frac{j^2}{r}\right) e^{-\frac{i^2 + j^2}{r}},
+   \qquad |i|, |j| \le s. \]
+Starting with $c_0 = 4$, $c_1 = 3$ the coefficients are adjusted
+iteratively until $|\sum K_{ij}| \le 0.3$; the remaining sum is then
+subtracted from the center element. The kernel is finally scaled by
+$2/(1+\sum|K_{ij}|)$ (or $1/|\sum K_{ij}|$ if the sum is not zero).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/T derive}.
+Call \GxsmMenu{Math/Filter 2D/T derive} and enter the radius (dialog
+\gui{2D Convol. Filter Size}, default 5). For multi-layer or multi-frame
+data the radius is asked only once.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -63,6 +77,9 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the kernel stored the running sum of the terms instead of each term, so the applied kernel differed from the formula above.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -252,7 +269,10 @@ public:
 				for (j= -n; j<=n; j++)	{
 					const double jsq = j*j/xns;
 					const double exp_i_jsq = exp(-jsq-isq);
-					data->Z(ksump += (c0-c1*jsq)*exp_i_jsq, j+n,i+m);
+					// FIX 2026-12-22 (doc review, applied untested): stored the running sum (ksump += ...) instead of the term
+					double kt = (c0-c1*jsq)*exp_i_jsq;
+					ksump += kt;
+					data->Z(kt, j+n,i+m);
 					kasump += fabs(data->Z(j+n,i+m));
 				}
 			}

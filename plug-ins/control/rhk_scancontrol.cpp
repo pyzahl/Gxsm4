@@ -38,11 +38,11 @@
 % PlugInName: rhk_scancontrol
 % PlugInAuthor: Farid El Gabaly, Juan de la Figuera
 % PlugInAuthorEmail: farid.elgabaly@uam.es, juan.delafiguera@uam.es
-% PlugInMenuPath: windows-sectionRHK Scan Control
+% PlugInMenuPath: Windows/RHK Scan Control
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
-% PlugInDescription 
- 
- 
+% PlugInDescription
  Provides a Scan Control Window for the RHK STM
  100 electronics. It connects to the \Gxsm\ toolbar buttons
  \GxsmEmph{Scan, Movie, Stop} for quick access. The control panel
@@ -55,8 +55,8 @@
  program is running as the Hardware/Device setting (localhost:5027 is the
  default).
  
- The \GxsmEmph{HS Capture} button starts a continous (movie) high
- speed (HS) frame capturing process, were a refresh is done after the
+ The \GxsmEmph{HS Capture} button starts a continuous (movie) high
+ speed (HS) frame capturing process, where a refresh is done after the
  whole scan data is received from the STM100 electronics. The scan
  size is limited by the available driver memory (currently 2Mb) on the
  rhk\_controller program. The \GxsmEmph{HS Capture} mode assures
@@ -70,18 +70,23 @@
  RHK STM-100, so it is not under the control of Gxsm. The offset and
  scan size can only be read, as are the sample bias and the tunneling
  current. For now they are only updated when the "update" button is
- pressed, and before adquiring an image (the image size is also read from the
+ pressed, and before acquiring an image (the image size is also read from the
  RHK so this is a must).  An additional option is the automatic update of the
  parameters (every second or so), which can be turned on or off by a
  button.
 
- This RHK Gxsm PlugIn module actually provides not only the the
- scanning controls, it does the whole job of data adquisitation
+ This RHK Gxsm PlugIn module actually provides not only the
+ scanning controls, it does the whole job of data acquisition
  itself, and is a substitute for the standard Scan Control plugin.
 
  On the left side of the panel, there is a pixmap that shows the
  current scan area size and offset relative to the total range available.
 
+% PlugInUsage
+Open \GxsmMenu{Windows/RHK Scan Control} (with the RHK HwI only).
+
+% OptPlugInNotes
+This plug-in is not built in GXSM4 (not yet ported).
 % EndPlugInDocuSection
  * --------------------------------------------------------------------------------
  */

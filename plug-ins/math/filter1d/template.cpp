@@ -35,17 +35,27 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Template
+% PlugInDocuCaption: Template (math plug-in example)
 % PlugInName: template
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Template
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Template action.
+Example source for writing a new one-source math plug-in (it lives in
+\file{plug-ins/math/filter1d/} but installs its menu entry in the
+background section). It shows the multi-dimensional (layers and time
+frames) processing loop. The action itself is trivial: the minimum of
+each layer is subtracted,
+\[ Z'_{x,y} = Z_{x,y} - \min_{x,y} Z_{x,y}. \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Template}.
+Call \GxsmMenu{Math/Background/Template}. A dialog asks for a constant
+\gui{const}; the value is stored but not used by the template action.
+For multi-layer or multi-frame data a dialog asks for the time and layer
+range.
 
 % OptPlugInSources
 The active channel is used as data source.

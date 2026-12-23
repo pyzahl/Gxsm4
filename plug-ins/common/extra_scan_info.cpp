@@ -33,25 +33,32 @@
  * Chapter. Add a complete PlugIn documentation inbetween the Begin/End marks!
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Query Hardware/DSP software information
+% PlugInDocuCaption: Extra scan information
 % PlugInName: extra_scan_info
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Tools/Hardware Info
+% PlugInMenuPath: Tools/Extra Scan Info
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-\label{plugin:extra_scan_info} 
-
-This plugin looks for a file named \GxsmFile{gxsm\_extra\_scan\_info} in the current
-working directory at each file save action. It's content is added to the NetCDF file
-as variable named extra\_scan\_info.
-
+\label{plugin:extra_scan_info}
+This plug-in looks for a file named \GxsmFile{gxsm\_extra\_scan\_info} in the current
+working directory each time a scan is saved. Its content is added to the NetCDF file
+as a character variable named \texttt{extra\_scan\_info} (long name ``extra scan information'').
+The text starts with ``Extra Scan Info: OK'' followed by the file content, or is
+``Extra Scan Info: N/A'' if the file does not exist; the variable is written in both cases.
 
 % PlugInUsage
-Works automatic if loaded.
+Works automatically once loaded. Put the information to be stored with every scan into
+\GxsmFile{gxsm\_extra\_scan\_info} in the directory GXSM4 was started from.
+\GxsmMenu{Tools/Extra Scan Info} shows the current content of the file in a message box.
+
+% OptPlugInFiles
+Reads \GxsmFile{gxsm\_extra\_scan\_info} from the current working directory.
 
 % OptPlugInNotes
-
+Nothing is done when a file is loaded; the stored variable can be read with any NetCDF tool.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

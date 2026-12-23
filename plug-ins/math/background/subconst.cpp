@@ -35,17 +35,25 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Sub Const Background correction
+% PlugInDocuCaption: Subtract a constant
 % PlugInName: subconst
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Sub Const
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Subtracts a constant value form data.
+Subtracts a constant value $c$ from the data. $c$ is given in the
+physical Z unit of the scan and converted to raw data units with the
+Z scale $dz$:
+\[ Z_{\text{math}} = Z_{\text{active}} - \frac{c}{dz} \]
+Only the selected time and layer range is copied and processed.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Sub Const} and give the value when prompted.
+Call \GxsmMenu{Math/Background/Sub Const} and enter the value when
+prompted (the last value is offered again). For multi-dimensional data
+a dialog asks for the time and layer range.
 
 % OptPlugInSources
 The active channel is used as data source.

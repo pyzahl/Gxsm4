@@ -37,6 +37,8 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/Cube
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:cube_import}
@@ -61,9 +63,17 @@ CPMD CUBE FILE.\\
       :             :             :           :            :            :\\
       :             :             :           :            :            :\\
 
+The import reads the header (two comment lines, number of atoms and origin, the three grid axes with their
+voxel vectors, the atom list) and the volume data (X outer, Z inner loop) into a channel with
+$N_x \times N_y$ pixels and $N_z$ layers (float). Only the diagonal voxel elements are used (orthogonal grid assumed).
+The ranges are converted from Bohr to \AA{} ($r_x = dx \cdot N_x \cdot 0.52917721$, same for $y$ and the layers),
+the units are set to \AA. From the atom positions the plug-in finds the plane in which the molecule lies:
+if it is not the XY plane, the data are transposed (YZ or XZ) so that the molecule plane is shown as image plane.
+
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/Cube}. 
-Only import direction is implemented.
+Call \GxsmMenu{File/Import/Cube} or open a file with the extension \file{.cube} (or \file{.CUBE}).
+\GxsmMenu{File/Export/Cube} (file name must end in \file{.cube}) writes the active channel back in the cube format,
+including the atom list of the last imported cube file.
 
 %% OptPlugInKnownBugs
 %Not yet tested.

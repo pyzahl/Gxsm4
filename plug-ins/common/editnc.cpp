@@ -36,20 +36,19 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Tools/NetCDF-View
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
- It shows all information stored in any NetCDF file. Huge data fields
- are truncated and only the first few values are shown.
+It shows all information stored in any NetCDF file. Huge data fields
+are truncated and only the first few values are shown.
 
 % PlugInUsage
- Call it from Tools menu and select a NetCDF file when the file open dialog is presented.
-
-%% OptPlugInKnownBugs
-%No bugs known.
+Call it via \GxsmMenu{Tools/NetCDF-View} and select a NetCDF file in the file open dialog.
 
 % OptPlugInNotes
- Only viewing NetCDF data, no editing.
-
+Only viewing NetCDF data, no editing.
+This plug-in is not built in GXSM4; use \texttt{ncdump -h} or a Python NetCDF reader instead.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

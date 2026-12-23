@@ -33,52 +33,39 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Histogram
-
 % PlugInName: histogram
-
 % PlugInAuthor: Percy Zahl
-
 % PlugInAuthorEmail: zahl@users.sf.net
-
 % PlugInMenuPath: Math/Statistics/Histogram
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The Histogram plugin calculates the Z-value distribution (typically a
-height histogram) of the active channel using a default (estimated from data)
-or user provided number of bins.
+The Histogram plug-in calculates the Z value distribution (typically a
+height histogram) of the active channel using a default (estimated from
+the data) or user provided number of bins. The bins cover
+$Z_{\mathrm{min}} \dots Z_{\mathrm{max}}$ with the width
+$(Z_{\mathrm{max}} - Z_{\mathrm{min}}) / N_{\mathrm{bins}}$; a value close to a
+bin border is shared between the two neighbouring bins.
 
 % PlugInUsage
-Call it from Gxsm Math/Statistics menu. It will prompt for the number
-of bins and provides a estimated number as default. Also the current
-min/max Z-value limits and range is shown for informative purpose.
+Call \GxsmMenu{Math/Statistics/Histogram}. It will prompt for the number
+of bins and provides an estimated number as default (about 3 data steps
+$dz$ per bin: $N_{\mathrm{bins}} = (Z_{\mathrm{max}} - Z_{\mathrm{min}})/(3\,dz)$).
+The current min/max Z value limits, range and $dz$ are shown for
+information.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-A optional rectangle can not be used. Use crop before!
+An optional rectangle can not be used. Crop the area first!
 
 % OptPlugInDest
-The computation result is placed into an new profile view.
-
-%% OptPlugInConfig
-%The number of bins can be set.
-
-%% OptPlugInFiles
-%Needs/creates no files.
-
-%% OptPlugInRefs
-%nope.
-
-%% OptPlugInKnownBugs
-%No known.
-
-%% OptPlugInNotes
-%Hmm, no notes\dots
+The computation result is placed into a new profile view.
 
 % OptPlugInHints
-Find out what happenes with more or less bins!
-
+Find out what happens with more or less bins!
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

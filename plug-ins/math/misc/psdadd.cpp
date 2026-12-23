@@ -36,37 +36,31 @@
 % PlugInAuthor: Martin Langer, PZ
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
 % PlugInMenuPath: Math/Misc/PSD Add
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Experimental filter for adding PSD-slope-signals.
+Experimental filter for adding PSD slope signals (SARLS): it integrates
+a height profile from slope images. With the hard coded data point
+distance $L = 125000$ (1/100\,\AA) and scale factors $S_X = 845112.7$,
+$S_Y = 13636339.5$ (counts per degree):
+\[ Z_{0,0} = 0,\quad
+   Z_{x,0} = Z_{x-1,0} + L\,\tan\left(A_{x-1,0}/S_X\right),\quad
+   Z_{0,y} = Z_{0,y-1} + L\,\tan\left(B_{0,y-1}/S_Y\right), \]
+and for all other pixels
+$Z_{x,y} = Z_{x-1,y} + L\,\tan\left(A_{x-1,y}/S_X\right)$,
+where $A$ is the active and $B$ the X channel.
 
 % PlugInUsage
-It is only available form \GxsmMenu{Math/Misc/PSD Add} if the
-instrument type is set to SARLS or a reload of all PlugIns is forced.
+Only available from \GxsmMenu{Math/Misc/PSD Add} if the instrument type
+is set to SARLS.
 
 % OptPlugInSources
-The active and X channel is used as data sources.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else
-%into a new created math channel.
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
+The active (X slope) and the X channel (Y slope) are used as data
+sources. Both must have the same size.
 
 % OptPlugInNotes
-I would appreciate if one of the current SARLS group members could
-figure out more about this piece of code.
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+SARLS specific, kept for reference.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

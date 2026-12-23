@@ -32,32 +32,26 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: SPA--LEED simulator control
+% PlugInDocuCaption: SPA-LEED simulator control
 % PlugInName: SpaLeedControl
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionSPA-LEED Ctrl
+% PlugInMenuPath: Windows/SPA-LEED Ctrl
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-A frontend for SPA--LEED and E-gun parameter control, currently used
-to configure the SPA--LEED simulator kernel module. But it has the
-potential for remote controling a future SPA--LEED unit :-)
+A front end for SPA-LEED and e-gun parameter control. It was used
+to configure the SPA-LEED simulator kernel module, and was meant for remote
+controlling a future SPA-LEED unit.
 
 % PlugInUsage
-Open \GxsmMenu{windows-sectionSPA-LEED Ctrl} and play.
-\GxsmScreenShot{SPALEED-Control}{The SPA--LEED Control window.}
-
-Not intuitive?
-
-%% OptPlugInConfig
+Open \GxsmMenu{Windows/SPA-LEED Ctrl}.
+\GxsmScreenShot{SPALEED-Control}{The SPA-LEED Control window.}
 
 % OptPlugInNotes
-The SPA--LEED simulator kernel module is here:\\
-\GxsmFile{Gxsm/plug-ins/hard/modules/dspspaemu.o}
-
-
-%% OptPlugInHints
-
+This plug-in is not built in GXSM4; the SPA-LEED simulator kernel module it configured
+is retired.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

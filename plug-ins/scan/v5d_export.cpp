@@ -32,25 +32,33 @@
  * Chapter. Add a complete PlugIn documentation inbetween the Begin/End marks!
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Import/Export of old (G-) dat files
-% PlugInName: v5d_Export
+% PlugInDocuCaption: Export of Vis5D (v5d) volume files
+% PlugInName: v5d_export
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: File/Import/G-dat
+% PlugInMenuPath: File/Export/Vis5D
+% PlugInStatus: experimental
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
+\GxsmNote{Experimental: a demo / test hack, not maintained and not meant for regular use.}
 \label{plugins:v5d_export}
-The \GxsmEmph{g\_dat\_im\_export} plug-in supports reading and writing of
-the old \GxsmFile{.dat} fileformat used in Hannover at former times. It was used by
-the very first xxsm, pmstm and even older OS/2 software in Hannover, mostly by
-K\"ohler et al. Also the so called \GxsmEmph{gnutools} are can use this 16-bit data format. 
-To distiguish different dat files, I call it \GxsmEmph{G-dat}. 
+The \GxsmEmph{v5d\_export} plug-in writes the active scan as a Vis5D volume file (\file{.v5d}) for the
+Vis5D 3D visualization program: the image is the horizontal grid, the layers (values) are the vertical levels.
+Only the first time frame and one variable ("U") are written, with fixed dummy time and date stamps.
+
+The grid is reduced by 2 in X and Y ($N_r = N_y/2$ rows, $N_c = N_x/2$ columns), each grid value is a disc
+average (radius 3 pixels) around the pixel $(2c, 2r)$ in layer $l$, and it is multiplied by a fixed "simple MCP
+gain correction" factor:
+\[ G(r,c,l) = \left(1 + 2\left(\frac{r}{N_r} + 1 - \frac{c}{N_c}\right)\right)\, \bar{Z}_{\text{disc}}(2c, 2r, l) \]
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/G-dat}.
+Call \GxsmMenu{File/Export/Vis5D} or save the active scan with the extension \file{.v5d}.
+The \GxsmMenu{File/Import/Vis5D} entry exists, but import is not implemented.
 
 % OptPlugInKnownBugs
-Not yet tested.
+Not tested recently. The data reduction and the gain correction factor above are hard coded (they were made for
+a specific LEEM/MCP data set) and are applied to every export.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

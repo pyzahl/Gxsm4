@@ -46,51 +46,35 @@ shortentryplace	=TR
 % PlugInName: volume_transform
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: math-transformations-sectionVolume Transform
+% PlugInMenuPath: Math/Transformations/Volume Transform
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Transform/Rotate a XY-Layer set/volume along any given axis laying in XY plane by theta. A new data set with same layer number (or any given) is computed my linear (1st order) interpolation of data.
+Transforms (tilts) an XY-layer set / volume about an axis lying in the
+XY plane. Implemented as a shear in the layer dimension: each pixel
+column through the layers is shifted in $v$ proportional to its
+distance from the axis through the reference point $(x_0, y_0)$ with
+the in plane angle $\varphi$:
+\[ Z'(x,y,v) = Z\left(x, y, v - t\,r\right),\quad
+   r = (y - y_0)\cos\varphi + (x - x_0)\sin\varphi,\quad
+   t = \frac{\text{r-tilt}}{\text{radius}}, \]
+using linear (1st order) interpolation between layers. The new data set
+has the same number of layers (and all time frames).
 
 % PlugInUsage
-Activate a channel and run it. Needs volumetric data, i.e. a set of images in layer dimension
+Activate a channel with volumetric data, i.e.\ a set of images in the
+layer dimension, and call \GxsmMenu{Math/Transformations/Volume Transform}.
+The dialog asks for the reference point rx-ref, ry-ref (pixels), the
+angle r-phi in plane (degrees), the radius in plane (pixels) and the
+r-tilt (layers per radius).
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

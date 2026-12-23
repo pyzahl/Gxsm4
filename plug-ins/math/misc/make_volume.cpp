@@ -46,22 +46,28 @@ longhelp		=This is a detailed help for my Plugin.
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Absolute value
+% PlugInDocuCaption: Make a test volume data set
 % PlugInName: make_volume
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Arithmetic/Absoluet Value
+% PlugInMenuPath: Math/Misc/Make Volume
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Takes the absoluet value.
+Creates a synthetic 3D (volume) test data set without a source: a
+cube of $N \times N \times N$ voxels, $N$ taken from the current
+destination size in X. The voxel value is a sum of 3D Gaussians placed
+on a fixed small cluster of positions $\vec r_k$ (scaled by 0.8, in
+normalized coordinates $-1 \dots 1$) with widths $a_k$:
+\[ I(\vec p) = \sum_k \prod_{d=1}^{3} \frac{e^{-(p_d - r_{k,d})^2/a_k^2}}{a_k\sqrt{\pi}}. \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Absolute Value}.
+Call \GxsmMenu{Math/Misc/Make Volume}.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else
-into a new created math channel. The result is of type \GxsmEmph{float}.
-
+The result is placed into an existing math channel, else into a new
+created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

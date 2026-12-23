@@ -50,23 +50,33 @@ longhelp		=Z is limited to a given range.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Z Limiter
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The Z Limiter limites the Z range to a given range defined by an selected area 
-(rectangle object used before by \GxsmEmph{AutopDisplay}).
+The Z Limiter clips the Z values of all layers to the range found inside
+a rectangle: the minimum $Z_{\text{lo}}$ and maximum $Z_{\text{hi}}$ in
+the rectangle are determined and
+\[ Z_{\text{math}} = \min \left( \max \left( Z_{\text{active}}, Z_{\text{lo}} \right), Z_{\text{hi}} \right) \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Z Limiter}.
+Put a rectangle object on an area whose Z range should be kept, then
+call \GxsmMenu{Math/Arithmetic/Z Limiter}.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-The range withing an rectange (i.e. the current \GxsmEmph{AutoDisp} settings) 
-is used to obtain Z min/max for limiting.
+A rectangle is required; it defines the area used to get the Z
+min/max for limiting (the same range \GxsmEmph{Auto Disp} would use).
+Without a rectangle the plug-in stops with a selection error.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
+
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the pixel loop passed (line, column) where (column, line) is expected, so only square scans were processed correctly.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -262,8 +272,9 @@ static void Z_limiter_cleanup(void)
 	for(int v=0; v < Dest->mem2d->GetNv (); v++)
 		for(int line=0; line < Dest->mem2d->GetNy (); line++)
 			for(int col=0; col < Dest->mem2d->GetNx (); col++){
-				z = Src->mem2d->GetDataPkt (line, col, v);
-				Dest->mem2d->PutDataPkt (z > hi ? hi : z < lo ? lo : z, line, col, v);
+				// FIX 2026-12-22 (doc review, applied untested): x/y arguments were swapped (line, col) -> wrong/out of range for Nx != Ny
+				z = Src->mem2d->GetDataPkt (col, line, v);
+				Dest->mem2d->PutDataPkt (z > hi ? hi : z < lo ? lo : z, col, line, v);
 			}
 
 	return MATH_OK;

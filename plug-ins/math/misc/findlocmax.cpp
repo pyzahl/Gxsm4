@@ -35,47 +35,50 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Find local maxima -- SARLS
+% PlugInDocuCaption: Find local maxima
 % PlugInName: findlocmax
 % PlugInAuthor: M. Langer?
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
 % PlugInMenuPath: Math/Misc/Find Loc Max
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Finds local maximan in a scan. One (unknown to me, PZ) unknown guy
-(M.Langer?) of the SARLS group in hannover wrote this PlugIn for
-searching of local maxima. It looks somehow specialized to me.
+Finds local maxima in a scan. The original SARLS routine was written by
+M. Langer (SARLS group, Hannover); a simple multi-dimensional (box
+kernel) mode was added later.
+
+A setup dialog asks for the kernel radii \GxsmEmph{kx, ky, kz} (pixels
+and layers, default 4), a \GxsmEmph{threshold} and a \GxsmEmph{Mode}:
+\begin{description}
+\item[Box] For each pixel the maximum $m$ of the source within the box
+of $\pm$kx, $\pm$ky pixels and $\pm$kz layers is computed. The pixel
+value $Z$ is kept if $m - Z < \mathrm{threshold}$, else it is set to zero.
+\item[SARLS, Sphere] (both run the SARLS routine) Hill climbing on a
+grid with a fixed focus area of $50000/dx \times 50000/dy$ pixels; every
+maximum found is written into the destination, which is cleared first.
+A file dialog then asks for an ASCII file (\texttt{.asc}) and the list of
+maxima (``x y Z'', in pixels) is saved there.
+\end{description}
 
 % PlugInUsage
-It is only available from \GxsmMenu{Math/Misc/Find Loc Max} if the
-instrument type is set to SARLS or a reload of all PlugIns is forced.
+Call \GxsmMenu{Math/Misc/Find Loc Max} and set up the dialog.
 
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else
-%into a new created math channel.
+% OptPlugInDest
+The result is placed into an existing math channel, else into a new
+created math channel.
 
 % OptPlugInFiles
-Saves a list of local maxima in Ascii format (List of X Y Z) to a file.
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
+SARLS mode: saves the list of local maxima in ASCII format (x y Z) to a
+file chosen in the file dialog.
 
 % OptPlugInNotes
-I would appreciate if one of the current SARLS group members could
-figure out more about this piece of code.
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+Not built in GXSM4 (needs GTK4 porting). The \GxsmEmph{Max Thread \#}
+and the \GxsmEmph{Peak Output File} entries of the dialog are not used
+by the computation.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

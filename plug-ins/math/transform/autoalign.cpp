@@ -97,68 +97,56 @@ longhelp		=Automatic align an image series in time domain (drift correction)
 % PlugInAuthor: Percy Zahl, P. Thev\'enaz, U.E. Ruttimann, M. Unser
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Auto Align
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The purpose of this method is to autoalign image series in multiple dimensions, i.e. to correct for image drift.
-The GXSM autoalign Plug-In does automatic image alignment for translation,
-scaled rotation, ridig body and affine transformation, of an image series
-in time and layer domain (i.e. for drift correction).
-The underlying algorithm of this code is based on the following paper,
-implemented as GXSM-Plugin, ported from JAVA to C++, optimized and multithreaded by P. Zahl.
+The purpose of this method is to auto align image series in multiple
+dimensions, i.e.\ to correct for image drift. The GXSM autoalign
+plug-in does automatic image alignment for translation, scaled
+rotation, rigid body and affine transformation of an image series in
+time and layer domain (i.e.\ for drift correction).
+The underlying algorithm of this code is based on the paper listed in
+the references (StackReg / TurboReg), ported from Java to C++,
+optimized and multithreaded by P. Zahl.
 
 % PlugInUsage
-Activate the movie and run it.
+Activate the movie and call \GxsmMenu{Math/Transformations/Auto Align}.
+The dialog asks for the align mode (Translation, Rigid Body, Scaled
+Rotation, Affine), the max shift allowed and a debug level; the
+choice is remembered.
 
-%% OptPlugInSection: replace this by the section caption
+% OptPlugInSources
+The active channel (an image series in time and/or layers) is used as
+data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
+% OptPlugInRefs
 This work is based on the following paper:
 
-P. Thev\'enaz, U.E. Ruttimann, M. Unser
-A Pyramid Approach to Subpixel Registration Based on Intensity
-IEEE Transactions on Image Processing
-vol. 7, no. 1, pp. 27-41, January 1998.
+P. Thev\'enaz, U.E. Ruttimann, M. Unser,
+A Pyramid Approach to Subpixel Registration Based on Intensity,
+IEEE Transactions on Image Processing,
+vol. 7, no. 1, pp. 27--41, January 1998.
 
 This paper is available on-line at
-http://bigwww.epfl.ch/publications/thevenaz9801.html
+\url{http://bigwww.epfl.ch/publications/thevenaz9801.html}
 
 Other relevant on-line publications are available at
-http://bigwww.epfl.ch/publications/
+\url{http://bigwww.epfl.ch/publications/}
 
 Additional help available at
-http://bigwww.epfl.ch/thevenaz/turboreg/
+\url{http://bigwww.epfl.ch/thevenaz/turboreg/}
 
 You'll be free to use this software for research purposes, but
 you should not redistribute it without our consent. In addition,
 we expect you to include a citation or acknowledgment of both projects whenever
 you present or publish results that are based on it.
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the target mode selector (Target Time / Layer) was not shown in the dialog (autoalign\_stack\_reg.cpp).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

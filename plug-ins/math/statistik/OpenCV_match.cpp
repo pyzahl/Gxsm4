@@ -34,51 +34,51 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Opencvmatch
-
+% PlugInDocuCaption: OpenCV feature match
 % PlugInName: opencvmatch
-
 % PlugInAuthor: Percy Zahl
-
 % PlugInAuthorEmail: zahl@users.sf.net
-
-% PlugInMenuPath: Math/Statistics/Opencvmatch
+% PlugInMenuPath: Math/Statistics/feature match
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The OpenCV Match...
+Finds and marks all copies of a feature (template) in a scan using
+OpenCV template matching (\texttt{matchTemplate}). The template is the
+area of a rectangle object. The scan is normalized to $0 \dots 1$
+(min \dots max), the match map $M$ is computed with the selected method,
+and the result $M^3$ is thresholded (values below the match threshold
+are set to zero). At every position above the threshold a point marker
+is placed (at the template center, at most one marker within the object
+radius), labeled M00001, M00002, \dots
 
 % PlugInUsage
-Call it from Gxsm Math/Statistics menu. It will prompt for the number
-of bins and provides a estimated number as default. Also the current
-min/max Z-value limits and range is shown for informative purpose.
+Mark the feature with a rectangle and call
+\GxsmMenu{Math/Statistics/feature match}. The setup dialog asks for:
+\begin{description}
+\item[Match Threshold] $0 \dots 1$, default 0.75.
+\item[Individual Object Radius] in pixels, default 4: no more than one
+  marker within this radius.
+\item[Method] OpenCV matching method, default 5:
+  0 SQDIFF, 1 SQDIFF\_NORMED, 2 CCORR, 3 CCORR\_NORMED, 4 CCOEFF,
+  5 CCOEFF\_NORMED (see the OpenCV \texttt{matchTemplate} documentation).
+\item[limit for max \# markers] default 5000.
+\item[marker group] 0 \dots 5: red, green, blue, yellow, cyan, magenta.
+\end{description}
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-A optional rectangle can not be used. Use crop before!
+A rectangle object selects the feature (template). Markers are added to
+the active scan view.
 
 % OptPlugInDest
-The computation result is placed into an new profile view.
+The thresholded match map is placed into an existing math channel, else
+into a new created math channel.
 
-%% OptPlugInConfig
-%The number of bins can be set.
-
-%% OptPlugInFiles
-%Needs/creates no files.
-
-%% OptPlugInRefs
-%nope.
-
-%% OptPlugInKnownBugs
-%No known.
-
-%% OptPlugInNotes
-%Hmm, no notes\dots
-
-% OptPlugInHints
-Find out what happenes with more or less bins!
-
+% OptPlugInNotes
+Only built if OpenCV is found.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

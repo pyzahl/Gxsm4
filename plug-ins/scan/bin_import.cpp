@@ -37,40 +37,50 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/Binary
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:bin_import}
-The \GxsmEmph{Binary} plug-in supports reading of a simple binary volumetric data file format.
+The \GxsmEmph{Binary} plug-in reads a simple binary volumetric data file format.
 
-Data Set File Format:
+Data set file format:
 
 The data files for rectilinearly sampled scalar data are written in
-the following format (all fields big-endian binary): 
+the following format (all header fields big-endian binary):
 
 Resolution (number of grid points in x, y and z direction): three
 32-bit int values. Let's refer to them as numX, numY, numZ.
 
-Size of saved border around volume: one 32-bit int value. This value
-is not used in the provided data sets and is set to zero.
+Size of saved border around the volume: one 32-bit int value. It is not
+used by the import.
 
 True size (extent in x, y and z direction in some unit of
 measurement): three 32-bit float values. Treat these fields like a
-sort of "3D aspect ratio" - usually, medical data sets are sampled as
-a stack of slices, where the distances between slices is different
-from the distances between pixels in a slice.
+sort of "3D aspect ratio" -- usually, medical data sets are sampled as
+a stack of slices, where the distance between slices is different
+from the distance between pixels in a slice.
 
-Data values: All numX*numY*numZ data values of the volume stored as
-unsigned char values in the range (0 .. 256). The values are stored in
+Data values: all numX*numY*numZ data values of the volume stored as
+unsigned char values in the range 0 to 255. The values are stored in
 x, y, z order, i.e., x varies slowest, z varies fastest. In other
 words, they are stored in the memory order of a standard C
-three-dimensional array unsigned char values\[numX\]\[numY\]\[numZ\].
+three-dimensional array \verb+unsigned char values[numX][numY][numZ]+.
+
+Mapping in GXSM: the file's x index becomes the layer (value) index (stored in reverse order), y becomes the
+image column and z the image row. The pixel spacings are set to the inverse of the stored extents
+($dx = 1/\mathrm{extent}_y$, $dy = 1/\mathrm{extent}_z$, layer spacing $1/\mathrm{extent}_x$), the units to um,
+and the data are converted to float.
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/Binary}. 
-Only import direction is implemented.
+Call \GxsmMenu{File/Import/Binary} and select the file. Only the import direction is useful: the
+\GxsmMenu{File/Export/Binary} entry exists, but it only writes a plain ASCII matrix of the active channel,
+and only for file names ending in \file{.asc} (code copied from the ASCII export).
 
-%% OptPlugInKnownBugs
-%Not yet tested.
+% OptPlugInKnownBugs
+The import has no file name extension or magic number check: it only refuses files whose header gives more
+than $10^{10}$ grid points. As it is registered for the automatic file type detection on open and drag and drop,
+it may try to read files of other formats not claimed by an earlier plug-in.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

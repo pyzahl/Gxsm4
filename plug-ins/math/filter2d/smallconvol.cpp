@@ -35,20 +35,36 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/Small Convol
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugin:smallconvol}
-This plug-in convolutes the active scan with a 3x3 matrix (kernel).  The
-kernel can be changed using \GxsmMenu{Tools/Plugin Details} by calling the
-plug-ins configure function (c.f.\ \ref{plugin:listplugins}).
+This plug-in convolves the active scan with a $3\times3$ kernel $K$:
+\[ Z'_{x,y} = \frac{1}{\sum_{a,b} K_{a,b}} \sum_{a=-1}^{1}\sum_{b=-1}^{1}
+   K_{a,b}\, Z_{x+a,\,y+b}. \]
+The result is cropped by one pixel on each side, i.e.\ it has
+$(N_x-2)\times(N_y-2)$ pixels. The default kernel is all ones (a
+$3\times3$ average). All layers and time frames are processed.
 
 % PlugInUsage
-The \GxsmEmph{smallconvol} plug-in can be found in \GxsmMenu{Math/Filter
-2D/Small Convol}.  It acts on the active channel and the output is put in
-the math channel.
+Call \GxsmMenu{Math/Filter 2D/Small Convol}. It acts on the active
+channel and the output is put into the math channel.
 
-%% OptPlugInKnownBugs
-%No known.
+% OptPlugInSources
+The active channel is used as data source.
+
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
+
+% OptPlugInKnownBugs
+The kernel can only be changed by the plug-in's configure function
+(dialog \gui{Small Convol Kernel Setup}). GXSM4 has currently no menu to
+call plug-in configure functions, so the default kernel is used. In the
+setup dialog each row holds one $x$ offset (dialog rows and columns are
+transposed with respect to the image). A kernel with zero sum gives a
+division by zero.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

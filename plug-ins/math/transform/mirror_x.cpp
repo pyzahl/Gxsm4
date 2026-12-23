@@ -50,9 +50,12 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInAuthor:  A. Klust, P. Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Mirror X
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Mirrors a image along X.
+Mirrors an image at the X axis (the line order is reversed, top
+becomes bottom): $Z'(x,y) = Z(x, N_y - 1 - y)$.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Transformations/Mirror X}.
@@ -60,18 +63,9 @@ Call \GxsmMenu{Math/Transformations/Mirror X}.
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

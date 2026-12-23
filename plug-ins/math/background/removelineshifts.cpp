@@ -49,58 +49,43 @@ longhelp		=removes line shifts by determining jumps in average height inbetween 
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Remove Line Shifts
 % PlugInName: removelineshifts
-% PlugInAuthor: percy
+% PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sourceforge.net
-% PlugInMenuPath: _Math/Background/Rm Line Shifts
+% PlugInMenuPath: Math/Background/Rm Line Shifts
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 This filter removes $Z$ line shifts from the image background -- most
-commonly due to tip changes or any other sudden Z changes from one to
-the next line. It works by comparing the 2nd order change of average
-scan line $Z$ value to an given threashold value, i.e. it determines a
-jump in the $\partial_Y Z$ (Y-slope), if so, this jump is evaluated and $Z$ of
-all following lines is ajusted. The the filter asks for the treashold value.
+commonly due to tip changes or any other sudden Z change from one line
+to the next. For each line $y$ the mean height $\bar Z(y)$ over the X
+range $x_1 \dots x_2-1$ is compared with the mean $\bar Z'(y-1)$ of the
+already corrected previous line:
+\[ \Delta_y = \bar Z(y) - \bar Z'(y-1) \]
+If $|\Delta_y|$ exceeds the threshold $t$, the correction becomes
+$C = \Delta_y$; otherwise the last $C$ is kept. Every line is corrected
+with the current value:
+\[ Z_{\text{math}}(x,y) = Z_{\text{active}}(x,y) - C \]
+For the first line $\bar Z'(-1) = 0$ is used.
 
 % PlugInUsage
-Activate source scan and call it filter from \GxsmMenu{Math/Background/Rm Line Shifts} menu.
-Input the desired threashold value.
+Activate the source scan and call \GxsmMenu{Math/Background/Rm Line Shifts}.
+Enter the threshold value (raw data units, default 10). For
+multi-dimensional data a dialog asks for the time and layer range to
+process.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
+% OptPlugInObjects
+If the first object of the scan has two points (e.g. a rectangle), it
+restricts the X range used for the line means and the Y range ($y_1
+\dots y_2$) where jumps are detected. Lines above $y_1$ are copied
+unchanged, lines below $y_2$ keep the last correction.
 
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

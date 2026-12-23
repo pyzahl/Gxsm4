@@ -38,27 +38,27 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Hardware/TC211-CCD-HwI
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This is an experimental hardware interface plugin.  Grabbing video
-data from a parport attached TC211 CCD camera based on the design
-presented in the ''c't magazine f\"ur computer technik'', Januar 1992,
-p.162ff.
+This is an experimental hardware interface plug-in. It grabs video
+data from a parallel port attached TC211 CCD camera based on the design
+presented in the c't magazine f\"ur Computertechnik, January 1992,
+p.\,162ff.
 
 % PlugInUsage
-Configure the \GxsmPref{Hardware}{Card} to ''TC211-CCD''. Load
-the ''ccd.o'' kernel module before starting the GXSM, setup /dev/ccd
-correct. Check the module source code for correct LPT port.
-
-% OptPlugInSources
+Set \GxsmPref{Hardware}{Card} to ``TC211-CCD''. Load
+the \GxsmFile{ccd.o} kernel module before starting GXSM and set up \GxsmFile{/dev/ccd}
+correctly. Check the module source code for the correct LPT port.
 
 % OptPlugInDest
 Usual scan destination channel.
 
-% OptPlugInNote
-Used for my very old experimental Astro CCD camera. The special kernel
-module ''ccd'' is used for data transfer.
-
+% OptPlugInNotes
+Used for my very old experimental astro CCD camera. The special kernel
+module \GxsmFile{ccd} is used for data transfer.
+This HwI is not built in GXSM4 (retired hardware; the kernel module is not maintained).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

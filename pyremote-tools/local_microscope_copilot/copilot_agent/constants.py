@@ -59,7 +59,7 @@ I_MON_GAIN_DEFAULT, I_MON_GAIN_RANGE = 2.6, (1.0, 8.0)
 LIVE_FETCH_MIN_S = 4.0          # at most one live image fetch per 4 s, and only when new lines came in
 LIVE_FETCH_MIN_S_AFM = 10.0     # constant-height AFM: 3 channels per fetch, slow lines -> fewer fetches
 # default channel assignment of the scan windows (operator setup): CH0 Z/Topo, CH1 Current (nA), CH2 dFrequency (Hz)
-AFM_CH_CURRENT, AFM_CH_DF = 1, 2
+AFM_CH_CURRENT, AFM_CH_DF = 1, 2      # set B defaults only: live code uses runner.role_channel('current' / 'df')
 # MUTABLE at runtime (auto Z / follow-ups raise it): read and write it as constants.AFM_CURRENT_LEVEL_PA, never
 # from-import it (a from-import is a private copy). sf4 / agent AFM mode current level 0.1 nA: above it Z lifts off
 # the set height
@@ -69,6 +69,7 @@ MAP_REFRESH_AFTER_S = 45.0      # coverage map after a scan end: past the 20 s f
 CONTINUE_AFTER_S = 30.0         # after a scan ends: > the 20 s file guard in spm_goals.update(), else the new scan is not seen
 PROTECT_CHOICES = ["warn only", "stop scan", "stop scan + retract to STM"]
 KIND_STYLE = {"hazard": ("#ff3030", "hazard"), "chain": ("#30e0ff", "chain"), "molecule_cluster": ("#ffdc00", "cluster"),
-              "island": ("#ffdc00", "island"), "dot": ("#ffffff", "dot"), "dip_mound": ("#ff9900", "mound")}
+              "island": ("#ffdc00", "island"), "dot": ("#ffffff", "dot"), "dip_mound": ("#ff9900", "mound"),
+              "au_island": ("#9aa0a6", "Au island")}
 # --------------------------------------------------------------------------------------------- goals and plans
 METHODS = ["STM zoom", "HR-AFM (CO tip)", "STS / dI/dV", "manipulation", "other"]

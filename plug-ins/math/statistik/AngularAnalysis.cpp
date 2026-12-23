@@ -50,51 +50,45 @@ longhelp		=Calculate all gradients and present slope, direction as polar histogr
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Statistics/Angular Analysis
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Calculate all local gradients and presents those in a polar histogram
-of slope as radius and direction as polar angle.
+Calculates all local gradients and presents them in a polar histogram
+with the slope angle as radius and the slope direction as polar angle.
+
+At every pixel a plane $z = b + a_x i + a_y j$ is fitted (line by line
+linear regressions) to the facet of $(2R+1) \times (2R+1)$ pixels
+around it, $R$ the facet radius. With
+$f = dz / \left((dx+dy)/2\right)$ the slope angle and direction are
+\[ \theta = \arccos\frac{1}{\sqrt{1 + (a_x^2 + a_y^2) f^2}}
+          = \arctan\left(f \sqrt{a_x^2 + a_y^2}\right),\qquad
+   \varphi = \mathrm{atan2}(a_y, a_x), \]
+both in degrees. The pair is counted into bin
+$v = \mathrm{rint}\left((\theta - \theta_{\mathrm{start}}) N_{\mathrm{ch}} / (\theta_{\mathrm{end}} - \theta_{\mathrm{start}})\right)$,
+$p = \mathrm{rint}(\varphi / (360^\circ / N_{\mathrm{slices}}))$.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Statistics/Angular Analysis}.
+Call \GxsmMenu{Math/Statistics/Angular Analysis}. A setup dialog asks
+for the \GxsmEmph{Facet Radius} (default 5), the number of angular
+slices (default 90), the number of data channels (default 60), the
+data range \GxsmEmph{Data Start} \dots \GxsmEmph{Data End} in degrees
+(default 0 \dots 25) and the view mode (\GxsmEmph{Vmode} 1: circular
+polar plot, else rectangular).
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel. Vmode 1: a $(2N_{\mathrm{ch}}-1)^2$
+polar image (counts near the center are averaged over neighbouring
+slices); else a $N_{\mathrm{ch}} \times N_{\mathrm{slices}}$ image (slope
+$\times$ direction).
 
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInKnownBugs
+The dialog says ``0 \dots 0 $\rightarrow$ auto'' for the data range,
+but no automatic range is implemented: always set a range.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

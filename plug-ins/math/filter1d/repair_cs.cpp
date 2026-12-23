@@ -32,23 +32,27 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Repair filter
+% PlugInDocuCaption: Repair filter (column swap)
 % PlugInName: repair_cs
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 1D/Repair
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter is obsolete for all Gxsm only users. It just fixes a
-high/low words order bug -- occured while data transport from DSP to
-host -- in line data, e.g. data points on columns $X_2n$ and
-$X_{2n+1}$ are swapped, which happened in one special old version of
-Xxsm (the predictor of Gxsm). It's here, because the original old data
-are backed up and may be needed to be processed with this filter to
-fix.
+This filter is only needed for very old data. It fixes a high/low word
+order bug of the DSP to host data transfer in one early version of Xxsm
+(the predecessor of Gxsm): the data points of the columns $X_{2n}$ and
+$X_{2n+1}$ are swapped,
+\[ Z'_{x,y} = Z_{x \oplus 1,\,y} \]
+($\oplus$: bitwise exclusive or). It is kept because the original old
+data are archived and may need this fix.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 1D/Repair} to execute.
+Call \GxsmMenu{Math/Filter 1D/Repair}. There are no parameters. The
+plug-in is only loaded when Gxsm runs without hardware in STM mode
+(category \texttt{+noHARD +STM}).
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -56,8 +60,8 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else into a new created math channel.
 
-%% OptPlugInNotes
-%If you have any additional notes
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): for an odd number of columns the last column read one point beyond the line; it is now kept unchanged.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -153,6 +157,8 @@ static gboolean repair_cs_run(Scan *Src, Scan *Dest)
 
   for(line = 0; line < Src->mem2d->GetNy(); line++)
     for(col = 0; col < Src->mem2d->GetNx(); col++)
-      Dest->mem2d->PutDataPkt(Src->mem2d->GetDataPkt(col^1, line), col, line);
+      { // FIX 2026-12-22 (doc review, applied untested): col^1 = Nx for the last column of an odd Nx (out of range): keep that column
+        int cs = col^1; if (cs >= Src->mem2d->GetNx()) cs = col;
+        Dest->mem2d->PutDataPkt(Src->mem2d->GetDataPkt(cs, line), col, line); }
   return MATH_OK;
 }

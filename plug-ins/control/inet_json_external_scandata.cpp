@@ -34,23 +34,46 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Inet JSON Scan Data Control
+% PlugInDocuCaption: Inet JSON RedPitaya PAC-PLL control
 % PlugInName: inet_json_external_scandata
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-section Inet JSON Scan External Data
-RP data streaming
+% PlugInMenuPath: Windows/Inet JSON RP
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
+Control window (``Inet JSON External Scan Data Control for High Speed RedPitaya PACPLL'') for a
+RedPitaya running the stand-alone \GxsmEmph{PAC-PLL} application (phase/amplitude
+controller and phase locked loop for AFM tuning fork or cantilever sensors), used together
+with another SPM controller such as the SR-MK3 (data transfer via the McBSP link).
+It talks to the RedPitaya via JSON messages over a web socket (port 9002).
+
+The window has frames for the \GxsmEmph{RedPitaya PAC Setup} (input offset, time constants,
+Q-control, frequency, volume, tune parameters), the \GxsmEmph{Amplitude Controller}, the
+\GxsmEmph{Phase Controller}, an optional \GxsmEmph{delta Frequency Controller} and
+\GxsmEmph{Pulse Former}, and an \GxsmEmph{Oscilloscope and Data Transfer Control} with
+transport modes (IN1/IN2, amplitude/exec, phase/dFreq, tune, scan), trigger, update period
+and the selection of the signals put on the RedPitaya outputs.
 
 % PlugInUsage
+Open via \GxsmMenu{Windows/Inet JSON RP}. Enter the \GxsmEmph{RedPitaya Address}
+(host name or IP) and check \GxsmEmph{Connect}. GXSM4 first requests the start of the PAC-PLL
+application on the RedPitaya web server (\texttt{http://<address>/bazaar?start=pacpll}), then
+opens the web socket. \GxsmEmph{Scope} enables the scope display; its data can be saved.
 
-% OptPlugInRefs
+\begin{caution}
+This plug-in is for the stand-alone PAC-PLL RedPitaya application only. Do not use it with an
+RPSPMC: the HTTP request starts another RedPitaya application and may unload the RPSPMC FPGA
+configuration. The RPSPMC has its own PAC-PLL control in the RPSPMC HwI.
+\end{caution}
+
+% OptPlugInFiles
+All PAC-PLL parameters are stored with each saved scan as NetCDF variables
+\texttt{JSON\_RedPACPALL\_<name>}.
 
 % OptPlugInNotes
-
-% OptPlugInHints
-
+All entries are remote enabled (PCS) and keep their values via GSettings.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

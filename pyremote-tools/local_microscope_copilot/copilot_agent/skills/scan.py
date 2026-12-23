@@ -224,12 +224,12 @@ class ScanSkillMixin:
         import numpy as np
         from microscope_coordinates import ScanGeometry
         gx = self.runner.connect()
-        dims = gx.get_dimensions(0)
+        dims = gx.get_dimensions(self.runner.role_channel("topo"))
         ny, y = int(dims[1]), int(float(gx.y_current()))
         y0 = max(0, min(ny - 1, y) - int(line_count) + 1)
         yn = max(1, min(int(line_count), y - y0 + 1))
-        strip = np.asarray(self.runner.get_slice_array(gx, 0, 0, 0, y0, yn), float)
-        S = self.runner._scan_settings(0)
+        strip = np.asarray(self.runner.get_slice_array(gx, None, 0, 0, y0, yn), float)
+        S = self.runner._scan_settings(None)
         px = ScanGeometry.from_settings(S).step_x_A
         # height differences over a fixed ~LEVEL_BASELINE_A baseline, not pixel to pixel: lag-1 differences are
         # skewed by the feedback response along the fast axis (~+0.001 A/A bias on level Au, 2026-12-21 check on
@@ -542,6 +542,63 @@ class ScanSkillMixin:
         sl2 = self._ag_robust_fast_x_slope(vlin)[0]
         return sl2, (y2 - y_set) if y2 >= y_set else y2
 
+    def _ag_step_level_rotated(self, goal=None, rotation=None, lines=32, settle_lines=2):
+        """Level the other scan axis on the fly: rotate the running scan, level its fast axis, rotate back.
+
+        Sets Rotation to `rotation` while the scan runs (gxsm applies it from the next lines), waits for
+        settle_lines + lines fresh lines, runs the normal level check (_ag_step_level_check, learned sign for that
+        rotation) on them, then always restores the previous rotation (also after a failure).
+
+        Instrument: changes the scan rotation (temporarily) and possibly the slope leveling; reads scan data.
+
+        Args:
+            goal (str | None, optional): goal for the ledger. Defaults to None.
+            rotation (float | None, optional): rotation in deg during the check; None = current - 90. Defaults to
+                None.
+            lines (int, optional): fresh lines at the new rotation for the slope. Defaults to 32.
+            settle_lines (int, optional): lines skipped after the rotation change. Defaults to 2.
+
+        Returns:
+            dict: the level-check result plus "rotated" {"from": deg, "to": deg, "restored": bool}; {"stop": str}
+                when no scan runs, in constant-height AFM, or the rotation could not be set; {"dry_run": True}.
+        """
+        if self.runner.dry_run:
+            return {"dry_run": True}
+        if (self._ag_afm_state() or {}).get("afm"):
+            return {"stop": "level on the other axis: constant-height AFM -- switch to STM first"}
+        if not self.scan_is_busy_report().get("busy"):
+            return {"stop": "level on the other axis needs a running scan (it rotates on the fly)"}
+        gx = self.runner.connect()
+        r0 = float(self.runner._scan_settings(None).get("Rotation", 0.0) or 0.0)
+        r1 = (r0 - 90.0) if rotation is None else float(rotation)
+        if r1 > 180.0:
+            r1 -= 360.0
+        if r1 <= -360.0:
+            r1 += 360.0
+        y0 = int(float(gx.y_current()))
+        rec = self.set_rotation(r1, arm=True)
+        if isinstance(rec, dict) and (rec.get("error") or rec.get("blocked") or rec.get("cancelled")):
+            return {"stop": f"rotation {r1:+.0f} deg not set: {str(rec)[:160]}"}
+        out = {}
+        try:
+            need, t0 = settle_lines + lines, time.time()
+            while time.time() - t0 < max(180.0, 6.0 * need):       # fresh lines at the new rotation
+                y = int(float(gx.y_current()))
+                if y >= y0 + need or (y < y0 and y >= need):
+                    break
+                time.sleep(2.0)
+            else:
+                out = {"stop": f"only {y - y0} new lines at {r1:+.0f} deg -- is the scan still running?"}
+            if not out:
+                out = self._ag_step_level_check(goal, wait_lines=lines, max_wait_s=30)
+        finally:
+            back = self.set_rotation(r0, arm=True)
+            ok = not (isinstance(back, dict) and (back.get("error") or back.get("blocked") or back.get("cancelled")))
+            out["rotated"] = {"from": r0, "to": r1, "restored": ok}
+            if not ok:
+                out["stop"] = f"ROTATION NOT RESTORED to {r0:+.0f} deg ({str(back)[:120]}) -- set it by hand"
+        return out
+
     def _ag_needs_level(self, goal):
         """Level check due: a new site (hyperjump / start) and no level check since.
 
@@ -651,7 +708,7 @@ class ScanSkillMixin:
         if self.runner.dry_run:
             return {"dry_run": True}
         sls = self.active_sls_window() if hasattr(self, "active_sls_window") else None
-        img, meta = self.runner.fetch_scan_image_to_line(channel=0, store_last=False, sls_window=sls)
+        img, meta = self.runner.fetch_scan_image_to_line(channel=None, store_last=False, sls_window=sls)
         import numpy as np
         a = np.asarray(img, float)
         if a.shape[0] < 20:

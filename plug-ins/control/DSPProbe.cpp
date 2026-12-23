@@ -35,29 +35,31 @@
 % PlugInModuleIgnore
 
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Digital probing -- STS and more (OBSOLETE)
+% PlugInDocuCaption: Digital probing -- STS and more (obsolete)
 % PlugInName: DSPProbe
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionDSP Probe
+% PlugInMenuPath: Windows/DSP Probe
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
-% PlugInDescription 
-This control provides the user frontend for all local probing
+% PlugInDescription
+This control provided the user front end for all local probing
 methods, e.g. STS and Force-Distance curves. The probe modes are
 highly configurable via \GxsmPref{Probe}{Probe/ModeNxxx} and need to
 be configured before any probing is possible. There are up to four
 individual probe modes configurable, they will appear as folders in
 the probe control window, see configuration below.
 
-Each folder works independent and stores/restores all parameters at
-folder close/reopen. The probeing parameters itself are set and the
-probe process can be started via pressing the button \GxsmEmph{Start}.
+Each folder works independently and stores/restores all parameters at
+folder close/reopen. The probing parameters are set there and the
+probe process is started by pressing the button \GxsmEmph{Start}.
 
 \GxsmScreenShot{ProbeControl-STS}{The Probe Control window, STS folder.}
 
 
 % PlugInUsage
-Let's try a simple IV-curve: Assuming the configuration is done right,
+Open \GxsmMenu{Windows/DSP Probe}. Let's try a simple IV curve: Assuming the configuration is done right,
 the corresponding IV curve folder has to be selected first. It is also
 assumed the instrument is in a stable tunneling condition, say
 U$=2\:$V and I$=1\:$nA. It is usually a good idea to start the probing
@@ -65,7 +67,7 @@ close or at the current voltage set to avoid a quick voltage change in
 the beginning of the probing process. So set \GxsmEmph{Range: Start}
 to $2\:$V and \GxsmEmph{End} to $-2\:$V.\\
 \GxsmNote{The probing is always started at the start voltage and is
-  linear ramped to the end voltage and will ramp from negative to
+  linearly ramped to the end voltage and will ramp from negative to
   positive as well, if set this way.}\\
 Set the number of \GxsmEmph{Points} to acquire to 1000 and the number
 of samples to be averaged \GxsmEmph{\#Avg} to 33 for example. Using
@@ -73,28 +75,26 @@ of samples to be averaged \GxsmEmph{\#Avg} to 33 for example. Using
 $50000\:$samples/s, depending on the current DSP program version
 running.
 
-Let \GxsmEmph{AC, Frq, Phase, CI} at zero for normal probing and do
+Leave \GxsmEmph{AC, Frq, Phase, CI} at zero for normal probing and do
 not care about \GxsmEmph{GapAdj, \#Ch, ACMult}.  The digital Lock-In is
 used if \GxsmEmph{AC, Frq} are non zero, \GxsmEmph{Phase} sets the
 Lock-In phase relative to the modulation signal.
 
 Press \GxsmEmph{Start}! The result will be shown in the
-\GxsmEmph{Profile-View} (\ref{Gxsm-Profile}).
+\GxsmEmph{Profile View}.
 
 \GxsmScreenShot{ProbeControl-STS-AC}{The Probe Control window, STS-AC folder.}
 
 \def\overlap{8}
 \def\smpsin{128}
 
-The digital Lock-In (AC-mode) can be used with the new DSP software
-(xsm.out, starting with V1.19) version only.
 To use the AC/Lock-In mode the AC parameters \GxsmEmph{AC, Frq, Phase, ACMult} 
 have to be specified and \GxsmEmph{AC, Frq} have to be non zero. Set \GxsmEmph{ACMult} to 1.
 \GxsmEmph{\#Ave} specifies the number of periods
-(\smpsin\ samples/per period) to be used for integration inbetween data
+(\smpsin\ samples/per period) to be used for integration in between data
 points (\GxsmEmph{Points}). 
 A fixed number of \overlap\ (defined in \GxsmFile{xsm/xsm\_conf.h}) 
-overlaping sections (overlapping Lock-In data window) of length
+overlapping sections (overlapping Lock-In data window) of length
 of \GxsmEmph{\#Ave} periods is used for integration of the correlation function. 
 Thus the total integration length (time constant $\tau$) is
 \[ \tau = \frac{\text{Ave} \cdot \text{\overlap}}{\text{Frq}}. \]
@@ -112,18 +112,14 @@ Lock-In calculation:
 
 \GxsmNote{The phase resolution depends on samples/period and is $\frac{360}{\smpsin}^\circ$.}
 
-\GxsmNote{If you need more resolution than the DAC provides, you can make use of statistically noise, 
-which gives more resolution with increased integration/korrelation length and set the \GxsmEmph{ACMult} 
-to about 10 get one magnitude more (this scales the data for transfer only, and it is corrected afterwards).}
+\GxsmNote{If you need more resolution than the DAC provides, you can make use of statistical noise, 
+which gives more resolution with increased integration/correlation length; set the \GxsmEmph{ACMult} 
+to about 10 to get one magnitude more (this scales the data for transfer only, and it is corrected afterwards).}
 
-
-%% OptPlugInSection: replace this by the section caption
-
-%% OptPlugInSubSection: replace this line by the subsection caption
 
 % OptPlugInConfig
 The \GxsmPref{Probe}{Probe/\dots} offers a sophisticated probe setup,
-the Mode1 entries of the preferences folder is shown here.
+the Mode1 entries of the preferences folder are shown here.
 \GxsmScreenShot{PrefProbe}{The Probe Preference folder.}
 
 For each mode \GxsmEmph{Mode$N$, $N\in\{1,2,3,4\}$} the following
@@ -138,20 +134,20 @@ settings have to be provided:
   be as short as possible, but unique, such as ``IV''.
 \item[Param] A descriptive folder caption text for this mode.
 \item[Srcs] Configuration of data sources to be acquired. It is given
-  in a binay representation: 4 binary digits (0/1) for PID sources
+  in a binary representation: 4 binary digits (0/1) for PID sources
   (ADC1,2,3,4)
-  and 8 digits for data input (ADC1,2,3,4, 5,6,7,8). (5\dots8 PC31 only)\\
+  and 8 digits for data input (ADC1,2,3,4, 5,6,7,8)
   and 2 additional digits for additional DSP calculated data\\
   Example: ``10001000000010'' Feedback (I) on ADC1, probe data input is
   also ADC1 and one additional DSP calculated data set is expected 
-  (e.g. avgeraged signal from LockIn Src).
+  (e.g. averaged signal from LockIn Src).
 \item[Outp] Configuration of DAC channel used for probe X-signal
-  output, enter the a DAC number (DAC1=0, DAC2=1, DAC3=2, DAC4=3).
+  output, enter the DAC number (DAC1=0, DAC2=1, DAC3=2, DAC4=3).
 \item[XUnit] Select the physical X unit, typically ``V'' (Volts).
 \item[XLabel] Give a short label for the X axis.
 \item[XFactor] Configure a factor for calculation of the value in
   physical from digital units. Example: For a 16 bit DAC with
-  $\pm10\:$V range (as used with the PCI32) a factor of 3276.7 will
+  $\pm10\:$V range a factor of 3276.7 will
   correctly convert from volts to digital units.
 \item[XOffset] Usually zero, but could be used for corrections or
   adjustments. Fill in the correction value in physical units.
@@ -163,34 +159,29 @@ settings have to be provided:
 
 
 % OptPlugInFiles
-You can save the data as Ascii, as described in the profile section (\ref{Gxsm-Profile}).
+You can save the data as ASCII from the profile view.
 
 %% OptPlugInKnownBugs
 
-%% OptPlugInRefs
-%The internal used fast fourier transform is based on the FFTW library:\\
-%\GxsmWebLink{www.fftw.org}\\
-%Especially here:\\
-%\GxsmWebLink{www.fftw.org/doc/fftw\_2.html\#SEC5}
-
 % OptPlugInNotes
-The \GxsmEmph{Stop} button has no function at all.\\
+This plug-in is not built in GXSM4: probing (STS, force curves, vector probe / GVP)
+is part of the hardware interface plug-ins (SR-MK2/MK3, RPSPMC).
 
-% OptPlugInNotes
+The \GxsmEmph{Stop} button has no function at all.
+
 Depending on configured data exchange type (DSP software level, select
 short or float) the maximum number of data points is limited to a
-total size of of 3400 shorts:\\[1mm]
+total size of 3400 shorts:\\[1mm]
 \begin{tabular}{l|r|r}
 \# Channels & max \# short points  & max \# float points \\\hline
 1 & 3400 & 1700 \\
 2 & 1700 & 850 \\
 \end{tabular}\\[1mm]
 The dialog is not restricting the number of points, but you won't get
-any result if the number entered is to big.
+any result if the number entered is too big.
 
 %% OptPlugInHints
 %I have still a lot more\dots
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

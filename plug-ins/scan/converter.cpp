@@ -35,11 +35,17 @@
 % PlugInName: Converter
 % PlugInAuthor: Kristan Temme and Thorsten Wagner
 % PlugInAuthorEmail: stm@users.sf.net
-% PlugInMenuPath: Tools/Converter 
+% PlugInMenuPath: Tools/Converter
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 % PlugInDescription
-Simple file conversion utility, which converts files all kinds of data files supported by GXSM-2
+Simple batch file conversion utility: it converts all files of a source folder that match a selection mask
+(optionally recursing into subfolders) into another file format supported by the GXSM import/export plug-ins.
+\GxsmNote{This plug-in is currently not built for GXSM4 (GTK4 port pending, see \file{plug-ins/scan/meson.build}).}
 % PlugInUsage
-Registers itself for converting files. Just choose the right file extensions for the conversion (e.g. .nc to .top). You can also select the source and destination folder by the browse buttons.
+Call \GxsmMenu{Tools/Converter}. Choose the source path, a selection mask (wildcard) for the files, the destination
+path and the target format as file suffix without any special characters (e.g. \cmd{top} to convert \file{.nc} files
+to \file{.top}). Source and destination folders can also be selected with the browse buttons.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

@@ -50,24 +50,29 @@ longhelp		=Stop band zeroing, C conj., all rectangles
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Stop CC
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Used for zeroing data in selected rectangles and automatically complex
-conjugated (CC) rectangles. It is in particular made to be used for
-marking areas in frequency space (e.g. in a calculated Filter 2D/Power
-Spectrum, this generates a PDS and preserves the full orgininal Re/Im
-data for manipulation and optional back-transform) for filtering of
-data in frequency domain.  The result can then be transformed back
-using Filter 2D/IFT 2D (inverse FT) \GxsmEmph{IFT(FT())} 2D filter.
+Sets the data inside all selected rectangles and inside the
+automatically added complex conjugated (CC), i.e. point mirrored,
+rectangles to zero; everything else is copied. It is in particular made
+for marking areas in frequency space for filtering in the frequency
+domain (e.g. on the result of \GxsmMenu{Math/Filter 2D/Power Spectrum},
+which keeps the full original Re/Im data for manipulation and an
+optional back-transform). The result can then be transformed back
+using the inverse FT 2D filter (\GxsmEmph{IFT(FT())}).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Stop CC}.
+Mark the stop bands with rectangle objects and call
+\GxsmMenu{Math/Background/Stop CC}.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-All data in marked rectangles and CC rectangles are zeroed.
+All data in marked rectangles and their CC rectangles is zeroed, for all
+layers. At least one rectangle is required.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else

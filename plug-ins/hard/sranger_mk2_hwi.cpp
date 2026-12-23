@@ -39,7 +39,9 @@
 % PlugInName: sranger_mk2_hwi
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Tools/SR-DSP Control
+% PlugInMenuPath: Windows/SR-DSP Control
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \index{Signal Ranger MK2 HwI}
@@ -53,36 +55,31 @@ controller. Invisible for the user it interacts with the SRanger DSP,
 manages all DSP parameters and data streaming for scan and probe. The
 newer MK3-Pro (mark 3) DSP provides more computing power and a 32bit
 architecture and is capable of running a software PLL on top of the
-standart A810 architecture and a PLL optimized A810 module what is
-fully compatible but provided a more precise (stabilized) frequency
+standard A810 architecture, and a PLL optimized A810 module which is
+fully compatible but provides a more precise (stabilized) frequency
 reference for higher PAC/PLL precision.
 
-\GxsmNote{THIS PLUGIN IS DERIVED FROM THE ORIGINAL SR MODULE AND IT
-  STARTS WITH EXACTLY THE SAME FEATURES. THIS DOCUMENT SECTION IS
-  STILL WRITING IN PROGRESS.  We assume by now that the SR-MK2 or MK3-Pro is
-  equiped with the Analog-810 (MK2-A810 or MK3-PLL SPM Controller), this is 
-  the new SPM dedicated analog module GXSM will supports best starting in 2009
-  (official introduction: Feb-2009) on. Main differenes/upgrades are 75/150kHz
+\GxsmNote{We assume that the SR-MK2 or MK3-Pro is
+  equipped with the Analog-810 (MK2-A810 or MK3-PLL SPM Controller), the
+  SPM dedicated analog module (introduced Feb-2009). Main differences/upgrades
+  compared to the original SR are a 75/150kHz
   loop, high stability and precision AD/DA, lowest possible loop delays
   (less than 5 samples total), no hardware FIR/IIR or oversampling any
   longer on any channel.}
 
 \GxsmNote{The MK2-A810 AD/DA channel configuration is by now
-  equivaltent to the old SRanger with excetion of the new 4-channel
-  feedback soure mixer inputs.  SR-AIC0..7-in/out correspondes to
+  equivalent to the old SRanger with the exception of the new 4-channel
+  feedback source mixer inputs.  SR-AIC0..7-in/out corresponds to
   MK2-A810 AD/DA0..7 (See Appendix, SRanger DSP).\\ In brief:\\
   DA0/1/2:
   X0/Y0/Z0, DA3/4/5: Xs/Ys/Zs, DA6/7: Bias, Motor.\\
   AD0: real time IIR enables channel, Mixer input 0 (default feedback
   in for Current-Signal), AD1,2,3: additional input channels usable
-  for feedack source mixer, AD4..7: Auxilary.  }
+  for the feedback source mixer, AD4..7: auxiliary.  }
 
-\GxsmNote{Notes on the latest MK3-Pro-A810/PLL ``Snowy Janus Hack'':
-Starting with this experimental SVN revision
-https://sourceforge.net/p/gxsm/svn/HEAD/tree/branches/Gxsm-2x3-transition-sig
-a totally real time and hot configurable so called signal
-configuration allows for any in- and output configuration and thus all
-there is a default assignment so far known from the MK2. Please refer
+\GxsmNote{MK3-Pro-A810/PLL: a real time and hot configurable signal
+configuration allows any in- and output configuration; the default assignment
+is the one known from the MK2. Please refer
 to the MK3 subsection for deviations from the MK2 interface and setup.}
 
 %The \GxsmEntry{SR DSP Control} Dialog is divided into several sections:
@@ -105,9 +102,9 @@ to the MK3 subsection for deviations from the MK2 interface and setup.}
     (TR$_i$: linear/logarithmic/fuzzy) and the error signal $\Delta_i$
     is computed for every channel $i$ using individual set points. The
     sum of previously with gain $G_i$ scaled delta signals is computed
-    and feed into the feedback algorithm $FB$ as $\Delta$.}
+    and fed into the feedback algorithm $FB$ as $\Delta$.}
 %
-\GxsmGraphic{SR-DSP-MK3-IIR-plot-q}{0.35}{Life IIR performance demonstration in Gxsm
+\GxsmGraphic{SR-DSP-MK3-IIR-plot-q}{0.35}{Live IIR performance demonstration in Gxsm
     self-test configuration. A stair
     case like current input signal starting at $3.6\:$pA noise level
     assuming $1\:$V/nA (or a $\times 10^9$ gain)
@@ -139,14 +136,14 @@ In particular the signal to noise ratio of small or noisy signals will
 increase automatically with lowering the scan speed (given here in
 pixels/s). All available input channels ADC$_i$ are managed in this
 automatic scan speed matching bandwidth mode:
-\[ \mbox{V} = \frac{1}{N} \sum_{n=0}^{N-1} \mbox{ADC}_{i}(n)\mbox{,} \quad N = \frac{75000\:\mbox{Hz}}{\mbox{Pixel}/\mbox{s}} \]
-or in signal noise gain ($S_N$) terms
-\[ S_N = 20 \log\left(\frac{1}{\sqrt{N}}\right) \]
-is the gain in signal to noise ratio -- assuming statistical noise --
+\[ \mbox{V} = \frac{1}{N} \sum_{n=0}^{N-1} \mbox{ADC}_{i}(n)\mbox{,} \quad N = \frac{f_{\mbox{\tiny ref}}}{\mbox{Pixel}/\mbox{s}}, \quad f_{\mbox{\tiny ref}} = 75000\:\mbox{Hz} \]
+($f_{\mbox{\tiny ref}}$ is the \GxsmEntry{FrqRef} setting). Assuming statistical noise the noise level
+is reduced by the factor $1/\sqrt{N}$, i.e.\ the signal to noise ratio gains
+\[ S_N = 20 \log_{10}\left(\sqrt{N}\right) = 10 \log_{10} N \;\mbox{dB} \]
 on top of the available 16$\:$bits (1$\:$bit RMS) of the
 MK2-A810.
 
-This now requires tp adjust the Gxsm preferences as indicated on Gxsm startup
+This requires adjusting the GXSM preferences as indicated on Gxsm startup
 if not setup correctly. Refer also to the sample configuration shown in the
 appendix \ref{A810-gxsm-pref} of this HwI section.
 
@@ -155,18 +152,18 @@ configuration and allows up to four signals (provided on ADC0$\dots$3)
 to be user configurable as feedback sources using linear or
 logarithmic signal transformations and even can be mixed and weighted
 in different ways via the gains $G_i$ as illustrated in Fig.~\ref{fig:SR-DSP-MK3-mixer}. It also includes a special ``FUZZY'' mix mode for
-signal level depended enabling of a particular chanqnel only if its
+signal level dependent enabling of a particular channel only if its
 signal is beyond a given level; only the ``amount beyond'' is used for
 $\Delta_i$ computation.
 
-This multi channel feedback mode allows for example contineous
+This multi channel feedback mode allows for example continuous
 transitions between STM and AFM or Dynamic Force Microscope (DFM)
 operation modes. The ``FUZZY'' mode can be used in many ways, one may
 be a kind of ``tip guard'' mechanism watching for special conditions,
 i.e. watching the power dissipation signal commonly available from
 Phase Locked Loop (PLL) controllers used for DFM.
 
-For channel ADC$_0$ a real time self adaptive Infinite Respose (IIR)
+For channel ADC$_0$ a real time self adaptive Infinite Impulse Response (IIR)
 filter which adjusts its frequency as function of the signal
 magnitude is implemented -- assuming to be used for sampling the
 tunnel current in STM mode.  The user selects a crossover current
@@ -268,8 +265,8 @@ all scan parameters of the digital vector scan generator like speed.
   additional amplification or attenuation the
   \GxsmEntry{Instrument/BiasGain} value has to be set to 1.
 
-\item[Feedback Mixer Source: SCurrent] The signal from ADC0 is feed to
-  the self adaptive FIR (if enabled in Advanced Settings) and the
+\item[Feedback Mixer Source: SCurrent] The signal from ADC0 is fed to
+  the self adaptive IIR filter (if enabled in Advanced Settings) and then
   processed as any other Mixer Source Input. However, this channel is
   expected to be used for (STM) Current Setpoint as it is converted
   due to the setting of \GxsmPref{InstSPM}{nAmpere2Volt}.
@@ -278,12 +275,12 @@ all scan parameters of the digital vector scan generator like speed.
   signals from ADC1, ADC2 and ADC3.
 
 \item[Mixer Gains] For scaling of the error signal (SetPoint -
-  Source), use about 0.5 at max. Bascially works as pre-scaling of CP
+  Source), use about 0.5 at max. Basically works as pre-scaling of CP
   and CI together if only one channel is used.
 
-\item[CP, CI] Parameters for the feedback loop. CP is proportional to
-  the difference between the set point and the current value at IN5.
-  CI integrates this difference. Higher values for CP / CI mean a
+\item[CP, CI] Parameters for the feedback loop. The CP term is proportional to
+  the error signal (mixer output: weighted difference between set points and
+  input signals), the CI term integrates it. Higher values for CP / CI mean a
   faster loop.
 
 \item[MoveSpd, ScanSpd] MoveSpd is valid for movements without taking
@@ -294,8 +291,8 @@ all scan parameters of the digital vector scan generator like speed.
   activating the appropriate factor. A change of this values acts
   instantly. The available gain values can be defined in the
   \GxsmPref{InstSPM}{Analog/V1-V9}. After changing the preferences
-  GXSM needs to be restarted to take effect. Remark: Piezo constants
-  and other parameters have to be charged. Please use the
+  GXSM needs to be restarted to take effect. Remark: piezo constants
+  and other parameters have to be changed accordingly. Please use the
   \GxsmPref{InstSPM}{Instrument/PiezoAV} for this odd values.
 \item[LDCdx,dy] Coefficients for Linear Drift Correction -- active if
   \GxsmEmph{Enable LDC} is checked. While checked, any manual Offset
@@ -303,19 +300,19 @@ all scan parameters of the digital vector scan generator like speed.
   changes. This is the speed and direction the tip is moving to
   correct for drift. Use the negative number found via
   \GxsmPopup{Scan}{View/Coordinates/Relative, check Time} and set a
-  Globel Reference Point via Point-Object in a previous Scan to mark a
+  Global Reference Point via Point-Object in a previous Scan to mark a
   feature.
 \end{description}
 
 \GxsmHint{Good conservative start values for the feedback loop gains
   CP and CI (on a MK2-A810 system, 32 bit internal handling) are 0.004 
   for both. Typically they can be increased up to 0.01, depending on the
-  the system, tip and sample. \\
-  The MK3Pro-A810 handels the feedback 
+  system, tip and sample. \\
+  The MK3Pro-A810 handles the feedback 
   internally with 64 bit. Therefore, the values for the feedback are 
   roughly a factor of 256 higher than for a MK2 based system. Good 
   standard values for the Mk3Pro-A810 based system will be between 20 
-  and 40. A meaningfull maximum is 256. CP = 100 (MK3Pro-A810) results 
+  and 40. A meaningful maximum is 256. CP = 100 (MK3Pro-A810) results 
   in 1 mV change per 1 V error signal.\\
   In general CP can be about 150\% of CI to gain more 
   stability with same CI. The feedback transfer is 1:1 (error to output
@@ -332,10 +329,10 @@ different tools.
 \item[FB Switch] This option enables or disables the feedback loop.
   Disabling will keep the current Z-position.
 
-\item[Frq-Ref] must be set to 75000$\:$kHz and not changed at any time
+\item[Frq-Ref] must be set to 75000$\:$Hz and not changed at any time
   (guru mode only).
 
-\item[IIR] ADC0 (Current) can be real time signal magnituden dependent
+\item[IIR] ADC0 (Current) can be real time signal magnitude dependent
   IIR filtered. A self adjusting IIR algorithm is used. See
   introduction to this plugin for details.
 
@@ -355,8 +352,8 @@ different tools.
   mentioned as Expert Controls, if they are revealed by this option.
 
 \item[DynZoom] With the Signal Ranger DSP it is possible to dynamical
-  zoom while scanning -- side effects on offest as zooming (data point
-  separation adjustment) occurrs in real time at the current tip
+  zoom while scanning -- side effects on offset as zooming (data point
+  separation adjustment) occurs in real time at the current tip
   position, guru mode only. Always set back to one at scan start.
 
 \item[PrePts] Problems with piezo creep in x-direction can be reduced
@@ -391,13 +388,13 @@ section for details).
 \item[IV-dz] Lowering of the tip can improve the signal to noise ratio
   especially at low voltages. IV-dz is the maximum lowering depth
   which is reached at 0V. The lowering depth is equal to zero if the
-  the I/V curve meets the bias voltage. Lowering the tip means a
+  I/V curve meets the bias voltage. Lowering the tip means a
   decrease of the tunneling gap. An automatic correction of the
   resistance is implemented by means of several (\#) dI/dz spectra at
   the bias voltage (Expert Control option).
 
 \item[Points] Number of points the spectrum will have. Please have a
-  look at \GxsmEntry{Int} for additional informations.
+  look at \GxsmEntry{Int} for additional information.
 
 \item[IV-Slope] Slope while collecting data.  
 
@@ -409,8 +406,8 @@ section for details).
   along the via Line-dXY defined vector starting at the current tip
   position. Markers will be placed into the active scan window once
   done if Auto Plot is selected or every time updated if Plot is hit.
-  To find the propper Vector coordinates, use the Line Object and read
-  the dxy vector from the status line as indiceted by d(dx, dy).
+  To find the proper vector coordinates, use the Line Object and read
+  the dxy vector from the status line as indicated by d(dx, dy).
   IV-Line Slope is used for moving speed from point to point --
   feedback will be enabled and the recovery delay is applied before
   the next STS probe cycle starts. Enable ``Show Probe Events'' (Scan
@@ -456,18 +453,18 @@ section for details).
 \end{description}
 
 
-\GxsmNote{$*$ The sampling rate of the Signal Ranger is 22.1 kHz so
+\GxsmNote{$*$ The data processing rate of the DSP is $f_{\mbox{\tiny ref}} = 75\:$kHz, so
   the time between two points of a spectrum leads directly to the
   number of interim points that can be used for oversampling.
 %
-total time for the spectrum:
-\[ ts = dU / IV-Slope \]
+Total time for the spectrum:
+\[ t_s = \frac{\Delta U}{\mbox{IV-Slope}} \]
 %
 time per point:
-\[ tp = ts / Points = dU / (IV-Slope * Points) \]
+\[ t_p = \frac{t_s}{\mbox{Points}} = \frac{\Delta U}{\mbox{IV-Slope} \cdot \mbox{Points}} \]
 %
 number of samples at one point:
-\[ N = tp * 75000 Hz = 75000 Hz * dU / (IV-Slope * Points) \]
+\[ N = t_p \cdot f_{\mbox{\tiny ref}} = \frac{75000\:\mbox{Hz} \cdot \Delta U}{\mbox{IV-Slope} \cdot \mbox{Points}} \]
 }
 
 
@@ -483,7 +480,7 @@ This is the dialog for distance spectroscopy and forced Z/tip manipulation.
 respect to the current position.  
 
 \item[Points] Number of points the spectrum will have. Please have a look at
-\GxsmEntry{Int} for additional informations.
+\GxsmEntry{Int} for additional information.
 
 \item[Z-Slope] Slope while collecting data.
 
@@ -497,7 +494,7 @@ to enable the feedback again.
 \item[Tp] Total time the probe needs. 
 \end{description}
 
-Informations about the check options can be found in STS.
+Information about the check options can be found in STS.
 
 
 
@@ -517,21 +514,16 @@ But also the Z-dimension can be manipulated at the same time if dZ set to a non 
 \item[Status] Gives information about the ongoing move.
 \end{description}
 
-Informations about the check options can be found in STS.
+Information about the check options can be found in STS.
 
 
 
 
 % OptPlugInSubSection: Pulse (PL) and Tip Forming or controlled crash Z manipulations
-There are several possibilities to prepare or manipulate a tip or locale surface area. One is to dip the
+There are several possibilities to prepare or manipulate a tip or a local surface area. One is to dip the
 tip into the sample in a controlled manner, another option is applying a charge pulse or both combined.
 
 %\GxsmScreenShotW{SR-DSP-MK3-DSP-PL}{GXSM SR DSP Control window: PL mode setup}{0.9\textwidth}
-%\GxsmScreenShot{A810-DSP-Control-PL-demo}{GXSM2 SR DSP Control window: PL mode - demo setup with PanView showing Z adjusted to 4.7$\:$\AA\ for testing.}
-%\GxsmScreenShot{A810-DSP-Control-PL-plot-demo}{GXSM2 SR DSP Control window: PL mode - demo plot in self-test mode (Bias loop back to current)}
-%\GxsmScreenShot{A810-DSP-Control-Graphs-PLdemo}{GXSM2 SR DSP Control window: PL mode - demo Graphs configuration}
-%\GxsmScreenShot{A810-DSP-Control-PL-demo3x}{GXSM2 SR DSP Control window: PL mode - demo for repetions}
-%\GxsmScreenShot{A810-DSP-Control-PL-plot-demo3x}{GXSM2 SR DSP Control window: PL mode - demo for repetitions}
 
 
 
@@ -574,12 +566,12 @@ tip into the sample in a controlled manner, another option is applying a charge 
 
 \item[Repetitions] How many pulses are applied.
 
-\item[Step,dZ] Option to shift up/down every consecutive puls (for multiple repetitions)
+\item[Step,dZ] Option to shift up/down every consecutive pulse (for multiple repetitions)
 
 \item[Status] Gives information about the ongoing pulse. 
 \end{description}
 
-Informations about the check options can be found in STS.
+Information about the check options can be found in STS.
 
 
 
@@ -593,12 +585,12 @@ Informations about the check options can be found in STS.
 \index{Signal Ranger MK2/3 Tracking}
 
 Real time tracking of simple features like local maxima or minima in Topography (Z, feedback on), Current or other signal external sources on A810-IN1 or 2 (TK-ref option menu).
-This modes generated a special vector tracking sequence moving the tip starting at current tip position in circle (TK-nodes polygon (TK-points are used as step size each segment, moving at TK-Speed) with radius TK-rad, if TK-rad2 is > 0 it will use a double circle testing pattern) like motion. While moving on this pattern it will recognize the extrema (min/max) and if the gradient relative to the tips initial origin is up or down (as specified via TK-mode) it will relocate the tip and start over TK-Reps times.
+This mode generates a special vector tracking sequence moving the tip starting at current tip position in circle (TK-nodes polygon (TK-points are used as step size each segment, moving at TK-Speed) with radius TK-rad, if TK-rad2 is > 0 it will use a double circle testing pattern) like motion. While moving on this pattern it will recognize the extrema (min/max) and if the gradient relative to the tips initial origin is up or down (as specified via TK-mode) it will relocate the tip and start over TK-Reps times.
 
 
 % OptPlugInSubSection: Control of the digital (DSP) Lock-In
 \index{Signal Ranger MK2/3 LockIn}
-The Lock-In folder provides all settings concerning the build in
+The Lock-In folder provides all settings concerning the built-in
 digital Lock-In. The Lock-In and with it the bias modulation is
 automatically turned on if any Lock-In data channel is requested,
 either for probing/STS (in Graphs) or as a scan data source
@@ -644,29 +636,30 @@ of data can be increased by setting AC-Avg-Cycles greater than one,
 then overlapping sections of the 8 period long base window is used for
 building the correlation sum. Thus the total integration length (time constant ) is
 
-\[ \tau = \frac{\text{AC-Ave-Cycels} \cdot 8}{\text{Frq}} \]
-\[ \text{Frq} = \frac{75000 \:\text{Hz}}{M = 128, 64, 32, 16} \].
+\[ \tau = \frac{\text{AC-Avg-Cycles} \cdot 8}{\text{Frq}}, \quad
+   \text{Frq} = \frac{75000 \:\text{Hz}}{M}, \quad M = 128, 64, 32, 16. \]
 
-There for the following discrete frequencies are available: 585.9$\:$Hz, 1171.9$\:$Hz, 2343.7$\:$Hz, 4687.5$\:$Hz.
+Therefore the following discrete frequencies are available: 585.9$\:$Hz, 1171.9$\:$Hz, 2343.7$\:$Hz, 4687.5$\:$Hz.
 
 
 The four correlation sums for A/B/1st/2nd are always computed in
 parallel on the DSP if the Lock-In is enabled -- regardless what data
 is requested. The correlation length is given by:
 
-\[ N = 128 \cdot \text{AC-Ave-Cycels} \cdot 8\]
+\[ N = M \cdot \text{AC-Avg-Cycles} \cdot 8\]
 \[ \omega = 2 \pi \cdot \text{Frq} \]
 
 Lock-In data calculations and reference signal generation is all in digital regime on the DSP in real-time. 
 The modulation is applied to the Bias voltage by default automatically only if the Lock-In is active:
 \[ U_{\text{ref}} = \text{AC-Amp} \cdot \sin(\omega t) + \text{Bias}\]
 
-Averaged signal and Lock-In output signals calculated:
-\[ U_{\text{LockIn0}} = \sum_{i=0}^{N-1}{U_{in,i}} \]
-\[ U_{\text{LockIn1stA}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{\text{AC-Amp} \cdot U_{in,i} \cdot \sin(i \frac{2\pi}{M} + \text{Phase-A})  }    \]
-\[ U_{\text{LockIn1stB}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{\text{AC-Amp} \cdot U_{in,i} \cdot \sin(i \frac{2\pi}{M} + \text{Phase-B})  }    \]
-\[ U_{\text{LockIn2ndA}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{\text{AC-Amp} \cdot U_{in,i} \cdot \sin(2 i \frac{2\pi}{M} + \text{Phase-A})  }    \]
-\[ U_{\text{LockIn2ndA}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{\text{AC-Amp} \cdot U_{in,i} \cdot \sin(2 i \frac{2\pi}{M} + \text{Phase-B})  }    \]
+Averaged signal and Lock-In output signals calculated (the averaged signal is summed over the
+latest section of $M \cdot \text{AC-Avg-Cycles}$ samples):
+\[ U_{\text{LockIn0}} = \sum_{i=0}^{M \cdot \text{AC-Avg-Cycles}-1}{U_{in,i}} \]
+\[ U_{\text{LockIn1stA}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{U_{in,i} \cdot \sin(i \frac{2\pi}{M} + \text{Phase-A})  }    \]
+\[ U_{\text{LockIn1stB}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{U_{in,i} \cdot \sin(i \frac{2\pi}{M} + \text{Phase-B})  }    \]
+\[ U_{\text{LockIn2ndA}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{U_{in,i} \cdot \sin(2 i \frac{2\pi}{M} + \text{Phase-A})  }    \]
+\[ U_{\text{LockIn2ndB}} = \frac{2 \pi}{N} \sum_{i=0}^{N-1}{U_{in,i} \cdot \sin(2 i \frac{2\pi}{M} + \text{Phase-B})  }    \]
 
 \GxsmNote{Implemented in FB\_spm\_probe.c, run\_lockin() (C) by P.Zahl 2002-2007. }
 
@@ -715,7 +708,7 @@ to be displayed even if X or Y is checked.}
 \label{pi:A810-mover}
 GXSM with the SRanger also provides signal generation for
 slip-stick type slider/mover motions which are often used for coarse
-positioning aud tip approach. Set
+positioning and tip approach. Set
 \GxsmPref{User}{User/SliderControlType} to \GxsmEntry{mover} to get
 the most configurable Mover Control dialog. If set to
 \GxsmEntry{slider} (default setting) the dialog will be simplified for
@@ -733,7 +726,7 @@ configured on the \GxsmEntry{Config} folder.
 
  % \GxsmScreenShotDual{SR-DSP-Mover}{GXSM SR generic coarse mover controller}{SR-DSP-Mover-Auto}{Auto approach controller}
 
-To configure the mover output signal type and channles select the ``Config'' tab. Select the ``Curve Mode'', normally a simple Sawtooth will do it.
+To configure the mover output signal type and channels select the ``Config'' tab. Select the ``Curve Mode'', normally a simple Sawtooth will do it.
 Then select the output configuration meeting your needs best. The MK3 ``Signal Master'' allows fully custom
 assignment of the generic ``X'' and ``Y'' mover actions to any available output channel. See below  Wave$[0,1]$ out on  and Fig.~\ref{fig:screenshot:SR-DSP-MK3-Mover-config}.
 
@@ -743,16 +736,16 @@ More complex wave forms are available such as:
 \begin{description}
 \item[Wave: Sawtooth] Just a simple linear ramp and then a jump back to the initial value.
 \item[Wave: Sine] For testing and maybe some inch worm drive.
-\item[Wave: Cyclo, Cyclo+, Cyclo-, Inv Cyclo+, Inv Cyclo-] A cycloidal wave function (see \\ http://dx.doi.org/10.1063/1.1141450) should provide an even more abrupt change of the motion direction than the jump of the sawtooth and therefore work with lower amplitudes (or at lower temperatures) better. Depending on the option choosen, the signal is just limited to positive or negative values.
-\item[Wave: KOALA] Intendet to be used with a KOALA drive (see http://dx.doi.org/10.1063/1.3681444). This wave form will require signal at two output channels with a phase shift of $\pi$. The wave form is shown in Fig.~\ref{fig:SR-DSP-MK3-Mover-Koala-waveform}.
+\item[Wave: Cyclo, Cyclo+, Cyclo-, Inv Cyclo+, Inv Cyclo-] A cycloidal wave function (see \\ http://dx.doi.org/10.1063/1.1141450) should provide an even more abrupt change of the motion direction than the jump of the sawtooth and therefore work with lower amplitudes (or at lower temperatures) better. Depending on the option chosen, the signal is just limited to positive or negative values.
+\item[Wave: KOALA] Intended to be used with a KOALA drive (see http://dx.doi.org/10.1063/1.3681444). This wave form will require signal at two output channels with a phase shift of $\pi$. The wave form is shown in Fig.~\ref{fig:SR-DSP-MK3-Mover-Koala-waveform}.
 \GxsmGraphic{SR-DSP-MK3-Mover-Koala-waveform}{2}{Wave form used to operate a KOALA drive STM.}
-\item[Wave: Besocke] Intendet to be used with a Besocke style STM (see https://doi.org/10.1016/0039-6028(87)90151-8): 3 piezos walk up and down a ramp. In this particular case, the piezos have three segments at their outer side (u, v, w). This coarse motion will require signals at three output channels. These signals vary for different directions of movement. The fundamental waveform is shown in Fig.~\ref{fig:SR-DSP-MK3-Mover-Besocke-waveform}. By an additional analog switch, which can be controlled by the GPIO ports, one can change between xy motion (translation) and z motion (rotation). The switch either routes to the equivalent segments of the piezo the same signal (rotation) or projections on the three segments according to the 120$^\circ$ rotation between the three piezos (translation).
+\item[Wave: Besocke] Intended to be used with a Besocke style STM (see https://doi.org/10.1016/0039-6028(87)90151-8): 3 piezos walk up and down a ramp. In this particular case, the piezos have three segments at their outer side (u, v, w). This coarse motion will require signals at three output channels. These signals vary for different directions of movement. The fundamental waveform is shown in Fig.~\ref{fig:SR-DSP-MK3-Mover-Besocke-waveform}. By an additional analog switch, which can be controlled by the GPIO ports, one can change between xy motion (translation) and z motion (rotation). The switch either routes to the equivalent segments of the piezo the same signal (rotation) or projections on the three segments according to the 120$^\circ$ rotation between the three piezos (translation).
 
-The time delay between the points A and B and also between D and E is named `settling time t1', the time delay between B and C is `period of fall t2'. t2 should be shorter than the actual time for the scan head to fall back onto the ramp. If the z-jump corresponds to about $\Delta h= 1\,\mu$m, the period of fall can be estimated according to the uniformly accelerated fall to be $t2=\sqrt{\frac{\Delta h}{g}}\approx 0.44\,$ms. 
+The time delay between the points A and B and also between D and E is named `settling time t1', the time delay between B and C is `period of fall t2'. t2 should be shorter than the actual time for the scan head to fall back onto the ramp. If the z-jump corresponds to about $\Delta h= 1\,\mu$m, the period of fall can be estimated according to the uniformly accelerated fall to be $t2=\sqrt{\frac{2\Delta h}{g}}\approx 0.45\,$ms. 
 
 These delays are both variable in the interface. The slip-stick amplitude is given by the voltage difference between C to D. The amplitude of the z-jump is defined as relative ratio to this value.
 \GxsmGraphic{SR-DSP-MK3-Mover-Besocke-waveform}{0.5}{Basic wave form used for Besocke drive STM.}
-\item[Pulse: positive] Uses an analog channel to generate a simple on/off pulse similar to the GPIOs but you can controll the voltage range.
+\item[Pulse: positive] Uses an analog channel to generate a simple on/off pulse similar to the GPIOs but you can control the voltage range.
 \end{description}
 
 % OptPlugInSubSection: Autoapproach
@@ -780,7 +773,7 @@ You may alternatively also choose the pre set options below.
 
 Autoapproach is stopped, when measured signal reaches setpoint value. This value is set in SR DSP Control window (SCurrent value).
 
-\GxsmGraphic{SR-DSP-MK3-DSP-AutoApproach}{0.5}{Autoapproach signals. $Z_s$ is scannig signal in Z axis.}
+\GxsmGraphic{SR-DSP-MK3-DSP-AutoApproach}{0.5}{Autoapproach signals. $Z_s$ is the scanning signal in Z axis.}
 
 In all tabs there is possible to set number of pulses in each step (input field \GxsmEntry{Max. Steps}).
 In the Fig.~\ref{fig:SR-DSP-MK3-DSP-AutoApproach}, it is marked with letter $a$. Length of each step ($c$) is determined by input field \GxsmEntry{Duration}.
@@ -810,17 +803,22 @@ In the Fig.~\ref{fig:SR-DSP-MK3-DSP-AutoApproach}, it is marked with letter $a$.
 
 % OptPlugInSection: SR-DSP Phase/Amplitude Convergent Detector (PAC) Control
 \label{pi:A810-PAC}
-GXSM with the SRanger MK3-Pro Phase/Amplitude Convergent Detector.... (PLL).
+The SRanger MK3-Pro provides a Phase/Amplitude Convergent Detector (PAC) and
+phase locked loop (PLL) for frequency modulated AFM; see the PAC/PLL tuning guidelines in the
+MK3 section below.
 
 
 \clearpage
 
 % PlugInUsage
-Set the \GxsmPref{Hardware}{Card} to ''SRangerMK2:SPM''.
+Set the \GxsmPref{Hardware}{Card} to ``SRangerMK2:SPM'' (used for MK2 and MK3-Pro).
+The control windows are opened via \GxsmMenu{Windows/SR-DSP Control}, \GxsmMenu{Windows/SR-DSP User Tabs}
+and \GxsmMenu{Windows/SR-DSP Mover}.
 
 \GxsmNote{
 The MK2 has to be programmed (Flashed) with the DSP software\\
-\filename{/SRanger/TiCC-project-files/MK2-A810\_FB\_spmcontrol/FB\_spmcontrol.out}\\
+\filename{plug-ins/hard/MK2-A810\_spmcontrol/FB\_spmcontrol\_MK2\_A810.out}
+(MK3-Pro: \filename{plug-ins/hard/MK3-A810\_spmcontrol/FB\_spmcontrol.out})\\
 using the manufacturer supplied tools before it can be used with \Gxsm.
 Power cycle the MK2 after flashing and before plugging into the Linux system.
 }
@@ -835,7 +833,7 @@ Quick sample reference for the MK2-A810 specific \Gxsm preferences.
 
 % OptPlugInSection: Sample STS IV,dIdV
 \label{A810-sts-IV-demo}
-Quick screen shot for a STS setup for taking IV and dIdV data at a point (current ti position).
+Quick screen shot for a STS setup for taking IV and dIdV data at a point (current tip position).
 Example taken with home build Besocke style STM at room temperature, real data here!
 \GxsmScreenShotDual{A810-DSP-Control-STS-demo-IVdIdV}{STS Setup for IV and dIdV}{A810-DSP-Control-STS-LCK-demo-IVdIdV}{Lock-In configuration used}
 \GxsmScreenShotDual{A810-DSP-Control-STS-Graphs-demo-IVdIdV}{Data channel selection and graphing configuration for this STS probe}{A810-DSP-Control-STS-demo-IVdIdV-data}{Plot of the resulting data taking.}
@@ -858,11 +856,10 @@ Quick screen shot for a STS setup along a line. Gxsm in self test configuration.
 
 Adding more real time flexibility and the need to access even
 more data channels/signals -- to manage a huge expansion of the ``signal
-space''. See also the development background story about all this up front
-in the \Gxsm\ preface \ref{pre-signalrevolution}.
+space''.
 
 Signals on the DSP are simply speaking just variables. Therefore, 
-it is easy to maniplate them by connecting them to different 
+it is easy to manipulate them by connecting them to different 
 source channels (i.e. ADC0-ADC7) or output channels
 (i.e. DAC0-DAC7). In this view, they are ``hot plug-able'' like a 
 physical wire in your rack. They can be pulled from one 
@@ -876,7 +873,7 @@ configuration as shown in Fig.~\ref{fig:screenshot:signal-graph}. This life sign
 visualization is provided via the configuration application. Use the
 xdot viewer (the configuration application attempts to launch xdot for
 you automatically, if not present nothing will happen and only a
-signal\_graph.dot and .svg output files are created.  of better
+signal\_graph.dot and .svg output files are created) for better
 viewing, zooming and signal highlighting.
 
 \GxsmWarning{Please acknowledge and understand this message as you
@@ -917,7 +914,7 @@ a not essential overhead of USB communications.}
 \clearpage
 
 % OptPlugInSubSection: Getting Started
-Prerequisites: Having build and installed the latest code including a
+Prerequisites: Having built and installed the latest code including a
 updated DSP MK3. Locate the configuration application (python script)
 in the \Gxsmx source code tree. Also you may want to have the dot file
 viewer ``xdot'' installed for convenient automatic viewing of the
@@ -930,7 +927,7 @@ those graphs may have many possibly overlapping signals.
 \index{Signal Ranger MK3 Signals}
 The python application suite shown in Fig.~\ref{fig:screenshot:MK3-spm-configurator-apps}
 
-\filename{plug-ins/hard/MK3-A810\_spmcontrol/python\_scripts/mk3\_spm\_configurator.py}
+\filename{plug-ins/hard/MK3-A810\_spmcontrol/python3\_scripts/mk3\_spm\_configurator.py}
 
 provides monitoring and configuration tools including the PLL tune
 application and step response test tools not directly provided via the
@@ -948,7 +945,7 @@ A subset of all signals can be configured via the Signal-Monitor for
 watching. In general for testing and debugging any signal can be
 selected at any monitor slot as shown in
 Fig.~\ref{fig:screenshot:MK3-spm-configurator-2-signal-mon}. But for normal operation
-\Gxsmx and als the SmartPiezoDrive (see \ref{sec:SPD}) are
+\Gxsmx and also the SmartPiezoDrive (see \ref{sec:SPD}) are
 automatically assigning Signal for efficient monitoring use and
 without in depth knowledge those shall not be altered after \Gxsmx
 start up.  
@@ -1154,7 +1151,7 @@ DSP\_SIGNAL\_OUTMIX\_CH9\_ADD\_A\_INPUT\_ID & & SI32 & Signal to add \\ \hline
 \hline \multicolumn{2}{|l|}{{DSP\_SIGNAL\_BASE\_BLOCK\_D\_ID = 0x4000}} &  \multicolumn{2}{|l|}{Recorder and AVG/RMS Modules} \\ \hline
 DSP\_SIGNAL\_ANALOG\_AVG\_INPUT\_ID & & SI32 & Source for AVG/RMS Module \\ \hline
 DSP\_SIGNAL\_SCOPE\_SIGNAL1\_INPUT\_ID & & SI32 & Recorder/Scope Input 1 \\ \hline
-DSP\_SIGNAL\_SCOPE\_SIGNAL2\_INPUT\_ID & & SI32 & Recorder/Scopt Input 2 \\ \hline
+DSP\_SIGNAL\_SCOPE\_SIGNAL2\_INPUT\_ID & & SI32 & Recorder/Scope Input 2 \\ \hline
 %
 \end{longtable}
 \end{center}
@@ -1196,7 +1193,7 @@ Figs.~\ref{fig:screenshot:MK3-spm-configurator-2-signal-patchrack1},
 \ref{fig:screenshot:MK3-spm-configurator-2-signal-patchrack2}, and
 \ref{fig:screenshot:MK3-spm-configurator-2-signal-patchrack3}.
 
-Here you are the master and have to make sure thinks add up right. The
+Here you are the master and have to make sure things add up right. The
 Signal Monitor will be of great use to verify the functions.
 
 \GxsmNote{Note to author: Need to add notes on signal precisions, etc.}
@@ -1253,7 +1250,7 @@ soon.}{0.2}
 
 
 
-% OptPlugInSubSection: Vizualization of the current Signal Configuration
+% OptPlugInSubSection: Visualization of the current Signal Configuration
 
 The ``Create Signal Graph'' application inspects the current DSP
 configuration, checks for errors and generates via the GraphViz tool a
@@ -1266,10 +1263,10 @@ attempts to launch xdot for viewing. This fails if xdot is not installed.
 
 
 
-% OptPlugInSubSection: Signal Oszilloscope
+% OptPlugInSubSection: Signal Oscilloscope
 \index{Signal Ranger MK3 Signal Scope}
 
-\GxsmScreenShotS{MK3-spm-configurator-6-scope}{Signal Oszilloscope}{0.2}
+\GxsmScreenShotS{MK3-spm-configurator-6-scope}{Signal Oscilloscope}{0.2}
 
 \clearpage
 
@@ -1277,7 +1274,7 @@ attempts to launch xdot for viewing. This fails if xdot is not installed.
 
 % OptPlugInSubSection: GXSM Signal Master Evolved and beyond
 \index{Signal Selection in GXSM} Configuring and selecting signals for
-aquisition withing GXSM is not highly
+acquisition within GXSM is not highly
 flexible. Fig.~\ref{fig:screenshot:GXSM-SIGNAL-MASTER-EVOLVED} highlights the
 dependencies from where signals are taken and now are dynamically set
 for given slots in the channelselector source and VPsig source pull
@@ -1338,9 +1335,9 @@ end connect to IN-4.}
 
 \GxsmNote{Simple alternative to the active oscillator: you can actually
 just get a simple passive ``watch'' quartz with $32.768$ kHz and
-hook it it directly inbetween OUT-7 and IN-4. Hint: just mount it
+hook it directly in between OUT-7 and IN-4. Hint: just mount it
 inside a convenient small BNC-BNC ``filter'' box. It will work nice
-with just 0.5V excitaion!}
+with just 0.5V excitation!}
 
 \begin{enumerate}
 \item For PAC/PLL signal monitoring select the two PLL related signals of interest
@@ -1409,7 +1406,7 @@ Python issue. The DSP has storage for up to 1e6-1 value
 pairs.}
 \GxsmScreenShotS{MK3-spm-configurator-6-scope-PACsig}{Oscilloscope app
 for viewing PLL operation. Use AC coupling for both channels so that 
-you can enlarge the signals in a convient way.}{0.2}
+you can enlarge the signals in a convenient way.}{0.2}
 
 \item Re run the tune tool with phase set to initial detected value
 (relative to the initial reference set to zero! Keep in mind any
@@ -1461,8 +1458,8 @@ $\rightarrow$ 292.968 Hz, 585.938 Hz, 1171.875 Hz, 2343.75 Hz,
 \item Do not run LockIn in ``run free'' mode for Phase adjusting sweep.
 \item Amplitude setting is respected in real time.
 \item To change frequency in ``run free'' mode you must toggle it
-on/off after chaning to re initialize. Touch frq. entry to update on
-actual set frequincy.
+on/off after changing to re-initialize. Touch the frq. entry to update to the
+actually set frequency.
 \end{itemize}
 
 \GxsmScreenShotS{MK3-DSP-Control-LockIn}{DSP Control -- LockIn: Free run mode enabled.}{0.5}
@@ -1486,10 +1483,10 @@ The Smart Piezo Drive Linux Frontend
 (Fig.~\ref{fig:screenshot:MK3-SmartPiezoDriveControl-Link}) with Gxsm-DSP
 Offset-Link capability is provided via this python application:
 
-\filename{plug-ins/hard/MK3-A810\_spmcontrol/python\_scripts/mk3\_spd\_control.py}
+\filename{plug-ins/hard/MK3-A810\_spmcontrol/python3\_scripts/mk3\_spd\_control.py}
 
-It communicates with the SPM contol DSP and periodically reads and
-updated it's offset settings of the Link is enabled. For this the last
+It communicates with the SPM control DSP and periodically reads and
+updates its offset settings if the Link is enabled. For this the last
 4 Signal Monitor slots are utilized and these signals should not be
 changed when the Link is up. It automatically is setting up the Link
 and Signals at startup and expects those not to be changed later.
@@ -1506,8 +1503,6 @@ Offset control.}{0.3}
 
 %% OptPlugInDest
 
-% OptPlugInNote
-Special features and behaviors to be documented here!
 
 % EndPlugInDocuSection
 * -------------------------------------------------------------------------------- 

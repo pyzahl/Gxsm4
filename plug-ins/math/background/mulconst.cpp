@@ -35,17 +35,23 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Multiply Const Background correction
+% PlugInDocuCaption: Multiply by a constant
 % PlugInName: mulconst
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Multiply Const
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Multiply multi dim data (only apply to selected range!) with factor.
+Multiplies multi-dimensional data with a constant factor $c$:
+\[ Z_{\text{math}} = c \cdot Z_{\text{active}} \]
+Only the selected time and layer range is copied and processed.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Multiply Const} and give the value when prompted.
+Call \GxsmMenu{Math/Background/Multiply Const} and enter the factor when
+prompted (the last value is offered again). For multi-dimensional data a
+dialog asks for the time and layer range.
 
 % OptPlugInSources
 The active channel is used as data source.

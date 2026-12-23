@@ -40,13 +40,15 @@
 
 % PlugInAuthorEmail: zahl@users.sf.net
 
-% PlugInMenuPath: File/Import/Primitive Auto Import and File/Export/Primitive Auto Export
+% PlugInMenuPath: File/Import/primitive auto
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
  This plug-in is responsible for importing and exporting a wide variety of
  file formats.  Most of them are file formats not specifically designed for
  storage of scientific data such as the Portable Graymap (pgm) format.
- Nethertheless, the support of these formats allows to exchange data between
+ Nevertheless, the support of these formats allows to exchange data between
  \Gxsm\ and countless other programs, e.g.\ The GIMP for the final "touch up"
  of images.
 
@@ -55,14 +57,14 @@
  The file formats supported by the \GxsmEmph{primitiveimexport} plug-in are
  listed in Tab.\ \ref{tab:primitiveimexport:formats}.  The ".dat" format
  refers to the old, STM specific data format used by the OS/2 software PMSTM
- and the Linux based Xxsm, both predecessors of \Gxsm.  The ".d2d" format is
+ and the Linux based Xxsm, both predecessors of \Gxsm{} (read only; ".dat" files of the
+ G.Meyer and UKSOFT formats are left to their own plug-ins).  The ".d2d" format is
  used for SPA-LEED by the SPA V program.  The primitive formats ".byt",
  ".sht", ".flt", and ".dbl" are described in more detail below.
 
  \begin{table}
  \begin{tabular}[h]{l|l}
  Suffix & description \\\hline\hline
- .dat   & (old) STM data format, used by e.g.\ PMSTM, dicontinued.\\
  .byt   & byte format: raw 8 Bit data\\
  .sht   & Short format: raw 16 Bit data\\
  .flt   & Float format: floats, single precision\\
@@ -71,10 +73,11 @@
  \hline\hline
  \multicolumn{2}{l}{Read-only supported formats:}\\
  \hline
+ .dat   & (old) STM data format, used by e.g.\ PMSTM, discontinued\\
  .d2d   & (old) SPA--LEED data format, used by SPA V\\
  .nsc   & a very old version of nanoscope import filter (obsolete),\\
  & use the new Nanoscope Import PlugIn!\\
- .h16   & Markus/Mats simulations program data import \\
+ .h16   & Markus/Mats simulations program data import (asks for the size)\\
  \hline\hline
  \multicolumn{2}{l}{Write-only supported formats:}\\
  \hline
@@ -92,38 +95,43 @@
  These file formats have a simple structure and therefore present a
  considerable alternative to more complex formats for quickly hacked
  programs.  They are binary files in PC byte order starting with two 16 bit
- integer numbers denoting the number of rows and columns in the image.
+ integer numbers denoting the number of columns (X) and rows (Y) of the image.
  Following them, the image data is written in raw binary form using the
  following data types to represent a single pixel:  char (".byt"), 16 bit
  integer (".sht"), single precision floating point (".flt"), or double
  precision floating point (".dbl") numbers.
 
- For the manipulation of data in these formats, the \Gxsm\ project provides
- an extensive set of small tools included in the \Gxsm\ source code.  For
- instance, these tools include programs to create, filter, and doing simple
- algebra operations.  All these tools are designed for the use in shell
- scripts.
+ For the manipulation of data in these formats, the \Gxsm{} project used to provide
+ a set of small command line tools (the "gnutools") to create, filter and do simple
+ algebra operations, designed for the use in shell scripts.
+
+ Additional scan information (scaling etc.) is read from an optional file \file{name.ext.sklinfo}, if present.
 
 % PlugInUsage
+ Call \GxsmMenu{File/Import/primitive auto} or \GxsmMenu{File/Export/primitive auto}, or simply open or save
+ a file with one of the supported suffixes.
  The file formats are recognized by their filename suffix. For instance,
  exporting to \GxsmFile{myimage.pgm} results in a greymap image in the binary
  Portable Greymap (pgm) format.  For other supported formats and their
- correspondent suffixes see Tab.\ \ref{tab:primitiveimexport:formats}.
+ corresponding suffixes see Tab.\ \ref{tab:primitiveimexport:formats}.
+ A series of files can be imported into layers and time frames of one scan by using C-format strings
+ (e.g.\ \GxsmFile{img\%03d.flt}) in the file name; a dialog then asks for the index ranges.
 
 % OptPlugInHints
  It is always a good idea to do a background correction before
  exporting to any 8 bit format, including 24 bit color exports as well.
  Then switch to the direct view mode before exporting. If you are not
  exporting to a 24bit TARGA file, please also switch off the usage of a
- palette to assure a correct grey scaleing.\\
+ palette to assure a correct grey scaling. When exporting a TARGA file in direct view mode, you are asked
+ for the color depth (8, 16 or 24 bit).\\
 %
  The 16 bit TARGA bitmap format looks quite weird when watched at in an
  image viewer.  It physically outputs 24 bit TARGA files using only the
  red and green values (16 of the 24 bits).  This format is intended for
  rendering images using the POVRAY raytracer which is able to
- interprete it as a height profile with the full 16 bit resolution.\\
+ interpret it as a height profile with the full 16 bit resolution.\\
 %
- There is also a tool \GxsmFile{nctopng} available, which by default
+ There is also a tool \GxsmFile{nctopng}, which by default
  creates small icons using the \GxsmFile{.png} (Portable Network Graphics)
  format, but using it with a commandline option (\GxsmFile{nctopng gxsmncfile.nc myimage.png width\_in\_pixels})
  full size images can be created as well.

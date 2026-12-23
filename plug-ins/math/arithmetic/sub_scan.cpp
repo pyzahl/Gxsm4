@@ -50,22 +50,28 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Sub X
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Subtracts the Z-values of two scan from each other.
+Subtracts the Z values of the X scan from the active scan, pixel by
+pixel and for all layers of the active scan:
+\[ Z_{\text{math}} = Z_{\text{active}} - Z_{\text{X}} \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Sub X}.
+Set the scan to subtract to mode \GxsmEmph{X}, activate the other one and
+call \GxsmMenu{Math/Arithmetic/Sub X}.
 
 % OptPlugInSources
-The X channel is subtracted from the active channel.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+The X channel is subtracted from the active channel. If more than one
+channel is in mode X, the first one (lowest channel number) is used. If
+the X scan has fewer layers than the active scan, its current layer is
+used for the remaining layers.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel. The result is of type \GxsmEmph{float}.
+into a new created math channel. The result is of type \GxsmEmph{float};
+the lookups and layer information are copied from the active scan.
 
 % OptPlugInNotes
 Both scans are required to have the same size in pixels.

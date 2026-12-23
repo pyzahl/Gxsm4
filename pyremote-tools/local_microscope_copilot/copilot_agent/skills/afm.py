@@ -201,7 +201,7 @@ class AfmSkillMixin:
         """
         if self.runner.dry_run:
             return {"dry_run": True}
-        S = self.runner._scan_settings(0)
+        S = self.runner._scan_settings(None)
         rng = float(S.get("RangeX") or 0)
         if not rng:
             return {"stop": "no scan range readable"}
@@ -232,7 +232,7 @@ class AfmSkillMixin:
             return {"dry_run": True}
         self.runner.call_gxsm("stopscan", name="agent_stop_before_sls")
         time.sleep(1.0)
-        win, geo = self._ag_sls_pixels(self.runner._scan_settings(0), center, w_A, h_A)
+        win, geo = self._ag_sls_pixels(self.runner._scan_settings(None), center, w_A, h_A)
         if geo.step_x_A > 0.2:
             return {"stop": f"pixel {geo.step_x_A:.2f} A is too coarse for constant-height AFM -- run the AFM pixel step"}
         out = {"stage": stage, "sls": win, "window_A": [round(w_A, 1), round(h_A, 1)],
@@ -267,14 +267,14 @@ class AfmSkillMixin:
             import numpy as np
             from microscope_coordinates import ScanGeometry
             gx = self.runner.connect()
-            geo = ScanGeometry.from_settings(self.runner._scan_settings(0))
+            geo = ScanGeometry.from_settings(self.runner._scan_settings(None))
             loc = geo.world_to_local(center[0], center[1])
             pp = geo.local_to_pixel(loc.x_A, loc.y_A)
             ny, nx = int(geo.points_y), int(geo.points_x)
             b = int(band_A / geo.step_y_A)
             y0 = max(0, int(pp.py) - b)
             yn = max(1, min(ny, int(pp.py) + b) - y0)
-            a = np.asarray(self.runner.get_slice_array(gx, 0, 0, 0, y0, yn), float)
+            a = np.asarray(self.runner.get_slice_array(gx, None, 0, 0, y0, yn), float)
             yy, xx = np.mgrid[y0:y0 + a.shape[0], 0:a.shape[1]]
             near = np.hypot((xx - pp.px) * geo.step_x_A, (yy - pp.py) * geo.step_y_A) <= r_mol_A
             ok = np.isfinite(a) & (a != 0)

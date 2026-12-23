@@ -46,29 +46,37 @@ longhelp		=The Auto-Correlation of a scan is given by the following Z*Z=IFFT (| 
 % PlugInName: autocorrelation
 % PlugInAuthor: Erik Muller
 % PlugInAuthorEmail: emmuller@users.sourceforge.net
-% PlugInMenuPath: Math/Statistic/Auto Correlation
+% PlugInMenuPath: Math/Statistics/Auto Correlation
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Computes the autocorrelation of an image.
-
-\[ Z' = |\text{IFT} (\text{FT} (Z))| \]
+Computes the (cyclic, normalized) autocorrelation of an image via the
+power spectrum. With the windowed data $f = w \cdot Z$ on
+$N_x \times N_y$ pixels:
+\[ A(\vec d) = \frac{\mathrm{Re}\,\mathrm{IFT}\left(|\mathrm{FT}(f)|^2\right)}{\sum_{\vec r} f(\vec r)^2}
+             = \frac{\sum_{\vec r} f(\vec r)\, f(\vec r + \vec d)}{\sum_{\vec r} f(\vec r)^2}, \]
+so $A(0) = 1$. Available windows $w$ (applied in X and Y, centered on
+the area): none, Hanning, Hamming, Bartlett, Blackman, Connes.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Statistic/Auto Correlation} to execute.
+Optionally mark an area with a rectangle, call
+\GxsmMenu{Math/Statistics/Auto Correlation} and choose a window
+function in the dialog.
 
 % OptPlugInSources
 The active channel is used as data source.
 
+% OptPlugInObjects
+An optional rectangle selects the area, else the whole scan is used.
+
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel.
+into a new created math channel (float, size of the area).
 
 % OptPlugInNotes
-The quadrants of the resulting invers spectrum are aligned in a way,
-that the intensity of by it self correlated pixels (distance zero) is
-found at the image center and not at all four edges.
-
-
+The quadrants of the result are swapped so that distance zero is
+found at the image center and not at the four corners.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

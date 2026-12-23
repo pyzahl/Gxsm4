@@ -45,33 +45,38 @@ longhelp		=This is a detailed help for my Plugin.
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Multiply scans
+% PlugInDocuCaption: User linear Z transform per layer
 % PlugInName: Z_usr_rescale
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Arithmetic/Z usr rescale
+% PlugInMenuPath: Math/Arithmetic/Z Usr Rescale
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Linear transformation of the Z-values of scans offset and factor.
+Linear transformation of the Z values with an offset $o_v$ and a factor
+$f_v$ given for each layer $v$:
+\[ Z_{\text{math},v} = o_v + f_v \cdot Z_{\text{active},v} \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Z Usr Rescale}.
+Call \GxsmMenu{Math/Arithmetic/Z Usr Rescale} and select the
+coefficients file in the file dialog. Cancelling the dialog does nothing.
 
 % OptPlugInSources
-The "Z" of the active channel, all layers is rescaled by a given factor.
-
-% OptPlugInObjects
-Requests a input coeficients file, one line per layer:
-
-offset0 factor0\\
-offset1 factor1\\
-...
+The active channel is used as data source, all layers.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel. The result is of type \GxsmEmph{float}.
 
-%% OptPlugInNotes
+% OptPlugInFiles
+A plain text coefficients file, one line per layer:
+
+offset0 factor0\\
+offset1 factor1\\
+\dots
+
+Layers without a line in the file get $o_v = 0$ and $f_v = 1$.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

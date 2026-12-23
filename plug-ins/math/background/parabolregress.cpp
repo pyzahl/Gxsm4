@@ -40,55 +40,32 @@
 % PlugInAuthor: Stefan Schr\"oder
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
 % PlugInMenuPath: Math/Background/Line: 2nd order
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Second order line by line background correction: The 2nd order best fit of the
-Z data of each line is computed and subtracted as background.
+Second order line by line background correction: for each line a
+parabola $a + b\,i + c\,i^2$ ($i$ = pixel column) is fitted to the Z data
+and subtracted as background:
+\[ Z_{\text{math}}(i,y) = Z_{\text{active}}(i,y) - \left( a + b\,i + c\,i^2 \right) \]
 
 This filter can be used for a quick and easy background correction of
-sample tilt and possible offset changes inbetween lines. Additionally, the
-correction of an overlaying parabola, e.g. due to the geometry of the 
-experimental setup (bending piezo tube) is 
+sample tilt and offset changes between lines. Additionally, an
+overlaying parabola, e.g. due to the geometry of the experimental setup
+(bending piezo tube), is corrected.
 
 % PlugInUsage
 Activate a scan and select \GxsmMenu{Math/Background/Line: 2nd order}.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
-
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
 % OptPlugInSources
-The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
-The result is put into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-% OptPlugInNotes
-The algorithm is unchecked.
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the closed-form least squares coefficients assume pixel indices $i = 1 \dots N$, the code used $i = 0 \dots N-1$.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -276,7 +253,8 @@ static gboolean parabolregress_run(Scan *Src, Scan *Dest)
 		M0 = 0.0; M1 = 0.0; M2 = 0.0;
 
 		for (int col = 0; col < Src->mem2d->GetNx(); col++) {
-			li = (double)col;
+			// FIX 2026-12-22 (doc review, applied untested): closed-form sums assume i = 1..N, was li = col
+			li = (double)(col+1);
 			M0 += lb = SrcZ->GetNext();
 			M1 += lb * li;
 			M2 += lb * li*li;
@@ -295,7 +273,8 @@ static gboolean parabolregress_run(Scan *Src, Scan *Dest)
 		DestZ->SetPtr(0,line);
 
 		for (int col = 0; col < Src->mem2d->GetNx(); col++) {
-			li = (double)col;
+			// FIX 2026-12-22 (doc review, applied untested): closed-form sums assume i = 1..N, was li = col
+			li = (double)(col+1);
 			DestZ->SetNext(SrcZ->GetNext() - (a + b*li + c*li*li));
 		}
 	}

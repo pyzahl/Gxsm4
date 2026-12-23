@@ -56,75 +56,66 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Vorlage (Template) PlugIn
-%%  * please replace the DocuCaption "Vorlage..." 
-%%  * with a intuitive and short caption!
-%%  * please also replace the entries below!
 % PlugInName: vorlage
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Misc/Vorlage
+% PlugInMenuPath: Math/Filter 1D/Vorlage
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 \label{Gxsm-PlugIn-Vorlage}
 
 % PlugInDescription
-%% * replace this section by your PlugIn description!
- This is a ``Vorlage'' (German for template) PlugIn. It's purpose is to be a
- template for easy start with writing a new PlugIn and for
- demonstration how a simple PlugIn works as well. The code is
- extensively commented and it includes a nine step instructions list
- for staring your new PlugIn.
+This is a ``Vorlage'' (German for template) plug-in. Its purpose is to
+be a template for an easy start with writing a new math plug-in and to
+demonstrate how a simple plug-in works. The code is extensively
+commented and includes a step by step instruction list for starting
+your new plug-in.
 
 % PlugInUsage
-%% * Write how to use it.
- This PlugIn is not build and loaded, because it is not
- listed in \GxsmFile{Makefile.am}.
+Not for use: this plug-in is not built and loaded, because it is
+commented out in the \GxsmFile{meson.build} plug-in list of its folder.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
-
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-% OptPlugInSubSection: Building a new PlugIn in nine steps
- \begin{enumerate}
- \item Make a copy of this \GxsmFile{vorlage.C} to \GxsmFile{your\_plugins\_name.C}!
- \item Replace all ``vorlage'' by ``your\_plugins\_name''\\
-   $\longrightarrow$ please do a search and replace starting here (top of file) NOW!! (Emacs doese preserve caps!)
- \item Decide: One or Two Source Math:\\ search for ``\#define GXSM\_ONE\_SRC\_PLUGIN\_\_DEF''
- \item Fill in GxsmPlugin Structure, see below
- \item Replace the ``about\_text'' below a desired
- \item Optional: Start your Code/Vars definition below (if needed more than the run-fkt itself!),
-   search for ``6.)''. please, and see comment there!!
- \item Fill in math code in vorlage\_run(), have a look at the Data-Access methods infos at end
- \item Add \GxsmFile{vorlage.C} to the Makefile.am in analogy to others
- \item Make a ``make; make install''
- \item[A.] Call \GxsmMenu{Tools/reload Plugins}, be happy!
- \item[B.] Have a look at the PlugIn Documentation section starting at the beginning 
-   (this is, what you are reading here!) and please fill out this section to provide a proper documentation.\\
-   $\longrightarrow$ rebuild the Gxsm manual in Gxsm/Docs/Manual:\\
-   run \GxsmFile{./docuscangxsmplugins.pl; latex Gxsm-main} there!
- \item[\dots] That's it!
- \end{enumerate}
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
+% OptPlugInSubSection: Building a new plug-in step by step
+\begin{enumerate}
+\item Make a copy of this \GxsmFile{vorlage.cpp} to \GxsmFile{your\_plugins\_name.cpp}!
+\item Replace all ``vorlage'' by ``your\_plugins\_name''\\
+  $\longrightarrow$ do a search and replace starting at the top of the file (keep the case!)
+\item Decide: one or two source math:\\ search for ``\#define GXSM\_ONE\_SRC\_PLUGIN\_\_DEF''
+\item Fill in the GxsmPlugin structure (name, menu section, menu entry, \dots)
+\item Change the ``about\_text'' as desired
+\item Optional: start your code/variable definitions (if more than the
+  run function itself is needed), search for ``6.)'' and see the comment there
+\item Fill in the math code in \texttt{vorlage\_run()}, have a look at the
+  data access method infos at the end
+\item Add an entry \texttt{\{ 'name': 'your\_plugins\_name' \}} to the
+  \texttt{plugin\_list} in the \GxsmFile{meson.build} of the folder
+\item Build and install: \texttt{ninja -C bd; sudo ninja -C bd install}
+\item[A.] Restart \texttt{gxsm4}, be happy!
+\item[B.] Have a look at the plug-in documentation section at the
+  beginning of the source (this is what you are reading here!) and fill
+  it out to provide proper documentation (template:
+  \GxsmFile{plug-ins/docutemplate}).\\
+  $\longrightarrow$ rebuild the GXSM4 manual: \texttt{make} in \GxsmFile{docs/manual}
+\item[\dots] That's it!
+\end{enumerate}
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-A optional rectangle is used for data extraction\dots
+An optional rectangle is used for data extraction\dots
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 % OptPlugInConfig
-Describe the configuration options of your plug in here!
+Describe the configuration options of your plug-in here!
 
 % OptPlugInFiles
-This PlugIn is located here: \GxsmFile{Gxsm/plug-ins/math/statistik/vorlage.C}\\
-If your PlugIn uses, needs, creates any files, then put the info here!
+This plug-in is located here: \GxsmFile{plug-ins/math/statistik/vorlage.cpp}\\
+If your plug-in uses, needs or creates any files, put the info here!
 
 % OptPlugInRefs
 Any references about algorithm sources, etc.?
@@ -137,11 +128,8 @@ If you have any additional notes, place them here!
 
 % OptPlugInHints
 Any hints, tips or tricks? Yeah!\\
-Check out the more automatic math PlugIn building script:
-Go to dir \GxsmFile{Gxsm/plug-ins} and run \GxsmFile{generate\_math\_plugin.sh} there!\\
-And never mind, use any existing PlugIn as template as well, but
-please please copy and rename it properly before!
-
+Use any existing plug-in as template as well, but please copy and
+rename it properly first!
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

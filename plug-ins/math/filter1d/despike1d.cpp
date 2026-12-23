@@ -35,17 +35,35 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Despike 1d
+% PlugInDocuCaption: Despike 1D (robust line offset removal)
 % PlugInName: despike1d
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Background/Despike1d
+% PlugInMenuPath: Math/Filter 1D/Despike
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Despike 1d filter.
+Despite its name this filter does not replace single spikes. It removes
+the offset of every scan line relative to the line before, using a
+robust (outlier tolerant) mean of the line-to-line difference.
+
+For each line $y \ge 1$ the differences to the previous source line are
+\[ d_x = Z_{x,y} - Z_{x,y-1}, \qquad x = 0, \dots, N_x-1. \]
+Start values are the mean and the mean absolute difference:
+\[ \mu = \frac{1}{N_x}\sum_x d_x, \qquad s = \frac{1}{N_x-1}\sum_x |d_x|. \]
+Then four iterations with the weights $w_x = 1/(3+u_x^2)$,
+$u_x = (d_x-\mu)/s$, are done:
+\[ \mu \leftarrow \mu + s\,\frac{\sum_x w_x u_x}{\sum_x w_x}, \qquad
+   s \leftarrow 0.2\,s + 0.8\,\sqrt{\frac{\sum_x w_x u_x^2}{\sum_x w_x - 1}}. \]
+The result line is
+\[ Z'_{x,y} = Z_{x,y} - \mu_y . \]
+The first line ($y=0$) is copied unchanged.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 1D/Despike}.
+Call \GxsmMenu{Math/Filter 1D/Despike}. There are no parameters. For
+multi-layer or multi-frame data a dialog asks for the time and layer range
+to process.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -53,6 +71,12 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInNotes
+Each line is corrected against the \emph{original} previous line, not
+against the already corrected one. A single offset line is pulled back to
+its neighbour level, but the line after it gets the opposite correction.
+On a sloped surface the slope along $y$ is removed line by line.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

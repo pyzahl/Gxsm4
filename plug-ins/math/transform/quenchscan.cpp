@@ -52,26 +52,25 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Quench Scan
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter quenches the scan to half size, therefor 2x2 pixels are
-averaged.
+This filter quenches the scan to half size; for this 2x2 pixels are
+averaged (all layers):
+\[ Z'(x,y) = \frac{1}{4}\left[Z(2x,2y) + Z(2x+1,2y) + Z(2x,2y+1) + Z(2x+1,2y+1)\right]. \]
+The new size is $N/2$, rounded down to an even number, the step widths
+$dx$, $dy$ are doubled.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Transformation/Quench Scan}.
+Call \GxsmMenu{Math/Transformations/Quench Scan}.
 
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

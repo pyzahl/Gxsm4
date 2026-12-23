@@ -38,30 +38,22 @@
 % PlugInName: CCDControl
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionCCD Control
+% PlugInMenuPath: Windows/CCD Control
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This is a control dialog for my (PZ) selfbuild Astro CCD camera, using
-a TC211, a control unit described in CT 19xx on a parallel port of the
-PC. It allows to set the exposure time and monitor control\dots
+This is a control dialog for my (PZ) self-built astro CCD camera, using
+a TC211 sensor and a control unit described in the c't magazine, on the parallel port of the
+PC. It allows to set the exposure time and monitor the control\dots
 
 \GxsmScreenShot{CCDControl}{The CCD Control window.}
 
-%% PlugInUsage
-%Write how to use it.
+% PlugInUsage
+Open \GxsmMenu{Windows/CCD Control} (only with the TC211 CCD HwI).
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-% OptPlugInRefs
-CT 19xx
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
+% OptPlugInNotes
+This plug-in and the TC211 CCD HwI are not built in GXSM4 (retired hardware).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

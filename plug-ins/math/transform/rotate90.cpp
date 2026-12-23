@@ -34,56 +34,36 @@
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: 90$^\circ$ clockwise rotation
+% PlugInDocuCaption: 90$^\circ$ rotation
 % PlugInName: rotate90
 % PlugInAuthor: Andreas Klust
 % PlugInAuthorEmail: klust@users.sf.net
-% PlugInMenuPath: math-transformations-sectionRotate 90deg
+% PlugInMenuPath: Math/Transformations/Rotate 90deg
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This plug-in rotates the active scan clockwise by 90$^\circ$.
+Rotates the active scan clockwise by 90$^\circ$ (as shown on screen, line 0 at the top):
+\[ Z'(x,y) = Z(y, N_y - 1 - x), \]
+with $N_x' = N_y$, $N_y' = N_x$.
 
 % PlugInUsage
+Call \GxsmMenu{Math/Transformations/Rotate 90deg}.
 
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes The plug-in was mainly written to facilitate
-background corrections such as line regression of scans with the scan
-direction up-down instead of left-right.  Just rottate the scan and
-apply the usual background correction functions.
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInNotes
+The plug-in was mainly written to facilitate background corrections
+such as line regression of scans with the scan direction up-down
+instead of left-right. Just rotate the scan and apply the usual
+background correction functions.
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the code computed $Z'(x,y) = Z(y,x)$, a transposition (the same as \GxsmMenu{Math/Transformations/Flip Diagonal}), not a rotation. The scan ranges (rx, ry, dx, dy) are not swapped, unlike in Flip Diagonal.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -256,7 +236,9 @@ static gboolean rotate90_run(Scan *Src, Scan *Dest)
 
 	for(int line=0; line < Dest->mem2d->GetNy (); line++)
 		for(int col=0; col < Dest->mem2d->GetNx (); col++)
-			Dest->mem2d->PutDataPkt (Src->mem2d->GetDataPkt (line, col), col, line);
+			// FIX 2026-12-22 (doc review, applied untested): was GetDataPkt (line, col) = a transpose (same as Flip Diagonal);
+			// clockwise rotation on screen (line 0 = top): Dest(x,y) = Src(y, Ny_src-1-x)
+			Dest->mem2d->PutDataPkt (Src->mem2d->GetDataPkt (line, Src->mem2d->GetNy ()-1-col), col, line);
 
 	return MATH_OK;
 }

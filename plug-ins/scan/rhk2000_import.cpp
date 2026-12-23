@@ -38,16 +38,20 @@
 
 % PlugInAuthorEmail: wahl@fkf.mpg.de
 
-% PlugInMenuPath: File/Import/RHK STM-200 import 
+% PlugInMenuPath: File/Import/RHK-200
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 
 This plug-in is responsible for importing files saved by RHK STM-2000 systems.
-The STM-2000 system is the STM electronics manufactured by RHK based on SGI 
-workstations.
+The STM-2000 system is the STM electronics manufactured by RHK based on SGI
+workstations. Topographic images and spectroscopy files are read; the file must start with the magic tag
+"Ss*".
 
 % PlugInUsage
-Registers itself for loading files with the filename suffix ".Stm".
+Registers itself for loading files with the filename suffix ".Stm" (images) or ".sts" (spectroscopy), case
+sensitive: simply open the file. Alternatively call \GxsmMenu{File/Import/RHK-200}.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -49,14 +49,16 @@ longhelp                =Rotate sample so vacancy lines are vertical.
 % PlugInAuthor: J.S. Palmer
 % PlugInAuthorEmail: jspalmer@mines.edu
 % PlugInMenuPath: Math/Statistics/Vacancy Line Analysis
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This plugin is used to find the location of dimer vacancy lines.
+This plug-in is used to find the location of dimer vacancy lines.
 It was designed to determine statistics of thin layers of SiGe.  A very
 important feature to note is that scans must be rotated so that the
 vacancy lines are vertical. Lines are searched for vertically down the
 scan.  Line objects are used to mark the start and stop positions
-for the vacancy lines
+for the vacancy lines.
 
 Four output results can be created. The most apparent is the copy of
 the scan with the position of the vacancy lines standing out as raised
@@ -66,11 +68,12 @@ separated by $n$ dimer rows.  $n=0$ is shown at the top of the screen and
 the separations are all 0.  The next row down shows a histogram for
 $n=1$, the next is $n=2$ and so forth up to $N$ rows down defined in the
 configuration (Dimer Rows included in histogram).  The positions of
-the vacancies are also saved to a file.  The last output is an
+the vacancies are also saved to a file.  The last output is a
 histogram of the space between vacancy lines.
 
 % PlugInUsage
-Call it from \GxsmMenu{Math/Statistics/Vacancy Line Analysis}.
+Set the parameters with the plug-in configurator, place the line objects
+and call \GxsmMenu{Math/Statistics/Vacancy Line Analysis}.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -87,25 +90,24 @@ a histogram showing the vacancy line separation is chosen, a new
 profile window is also opened.
 
 % OptPlugInConfig
-Several parameters are adjustable in the configuration window.  
+Several parameters are adjustable in the plug-in configurator.
 
 \begin{description}
-\item[Dimer Spacing] The spacing of the dimers -- is $7.68\:$\AA\ on Si.  
-\item[Max Vacancy Line Shift] The horizontal distance searched in each
-  direction for the position on the dimer vacancy.  Typical
-  values are $2\dots3$ atomic rows.
+\item[Dimer Spacing] The spacing of the dimer rows in \AA, default $7.68\:$\AA\ (Si).
+\item[Max Vacancy Line Shift] The horizontal distance (\AA) searched in each
+  direction for the position of the dimer vacancy, default $11.52\:$\AA.
+  Typical values are $2\dots3$ atomic rows.
 \item[Pixels to Average] Number of pixels in horizontal direction to
-  average in searching for vacancy.
+  average in searching for the vacancy (default 3).
 \item[Dimer rows included in 3D Histogram] The Maximum number of dimer
-  rows between two vacancies on the on the same vacancy line to be
-  included in the histogram. ($N$ as described above in the Description
-  area)
+  rows between two vacancies on the same vacancy line to be
+  included in the histogram (default 10; $N$ as described above in the description).
 \item[3D Histogram Size] The size can be either $1:1$ (default), meaning
   that the horizontal scale is correct.  If $0$ is entered the output is
   scaled to fill the window.
 \item[Line-Spacing Histogram Bin Width] The width of each bin in the
-  histogram showing the vacancy line spacing.  If $0$ is entered no
-  histogram is created.
+  histogram showing the vacancy line spacing (\AA).  If $0$ is entered
+  (default) no histogram is created.
 \end{description}
 
 % OptPlugInFiles
@@ -113,7 +115,7 @@ The user is prompted for an output file. A matrix is saved in the file
 containing the positions of the vacancy lines.  Each column in the
 matrix represents a vacancy line.  Each row represents a dimer row.
 The value of a matrix position is the horizontal pixel coordinates of
-the dimer vacancy.  A value of $-1$ means is is before the beginning of
+the dimer vacancy.  A value of $-1$ means it is before the beginning of
 the line or after the end of the line.  Two rows before the matrix are
 used to designate the row number for the first and last dimer vacancy
 in that column (vacancy line).  The first row is designated as $0$.
@@ -142,7 +144,7 @@ possible.
 \item Save your line objects -- it is time consuming to put them in and
   check to make sure each line is accurately located.
 \item Determine the correct dimer spacing for your image using a
-  Power Spectrum of SPALEED simulation.
+  power spectrum or a SPA-LEED simulation.
 \end{enumerate}
 
 

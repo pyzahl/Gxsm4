@@ -50,18 +50,22 @@ longhelp		=Converts a scan to type complex.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Convert/to complex
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Convert scan data type to complex. Therefore layer 0 is used to hold
-the absolute value, layer 1 the real part and layer 2 for the imaginary part. A conversion to it
-will set the imaginary part to zero, a conversion from complex to a
-scalar type will compute the magnitude fom re and im, ignoring the possible existing abs value!
+Converts the scan data type to complex. A complex scan has three layers:
+layer 0 holds the magnitude, layer 1 the real part and layer 2 the
+imaginary part. The conversion to complex copies $Z$ into layers 0 and 1
+and sets the imaginary part to zero. A conversion from complex to a
+scalar type computes the magnitude from Re and Im,
+$\sqrt{\text{Re}^2 + \text{Im}^2}$, ignoring layer 0.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Convert/to complex}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
 The conversion result is placed into an existing math channel, else

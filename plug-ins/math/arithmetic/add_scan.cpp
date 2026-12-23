@@ -50,22 +50,26 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Add X
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Adds the Z-values of two scan.
+Adds the Z values of two scans pixel by pixel, for all layers both
+scans have:
+\[ Z_{\text{math}} = Z_{\text{active}} + Z_{\text{X}} \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Add X}.
+Set the second scan to mode \GxsmEmph{X}, activate the first one and call
+\GxsmMenu{Math/Arithmetic/Add X}.
 
 % OptPlugInSources
-The active channel is added to the X channel.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+The active channel is added to the X channel. If more than one channel
+is in mode X, the first one (lowest channel number) is used.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel. The result is of type \GxsmEmph{float}.
+into a new created math channel. The data type is not changed: a new
+math channel gets the type of the active channel.
 
 % OptPlugInNotes
 Both scans are required to have the same size in pixels.

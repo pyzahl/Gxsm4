@@ -38,32 +38,37 @@
 % PlugInName: crosscorrelation
 % PlugInAuthor: Erik Muller
 % PlugInAuthorEmail: emmuller@users.sourceforge.net
-% PlugInMenuPath: Math/Statistic/Cross Correlation
+% PlugInMenuPath: Math/Statistics/Cross Correlation
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
- Computes the crosscorrelation of two images using a masked area of first source (the active scan).
+Computes the (cyclic, normalized) cross correlation of two images via
+FFT. With the windowed data $f_1 = w Z_{\mathrm{active}}$ and
+$f_2 = w Z_{\mathrm{X}}$:
+\[ C(\vec d) = \frac{\mathrm{Re}\,\mathrm{IFT}\left(\mathrm{FT}(f_1)\, \mathrm{FT}(f_2)^*\right)}{\sum_{\vec r} f_1(\vec r) f_2(\vec r)}
+             = \frac{\sum_{\vec r} f_1(\vec r + \vec d)\, f_2(\vec r)}{\sum_{\vec r} f_1(\vec r) f_2(\vec r)}, \]
+so $C(0) = 1$. Window types $w$: 0 uniform, 1 Hanning, 2 Hamming,
+3 Bartlett, 4 Blackman, 5 Connes.
 
 -- WORK IN PROGRESS --
 
-%%% \[ Z' = |\text{IFT} (\text{FT} (Z_{\text{active}}) \times \text{FT} (Z_{\text{X}}) )| \]
-
 % PlugInUsage
- Call \GxsmMenu{Math/Statistic/Cross Correlation} to execute.
+Call \GxsmMenu{Math/Statistics/Cross Correlation} and enter the window
+type (0 \dots 5).
 
 % OptPlugInSources
- The active and X channel are used as data source, a rectangular
- selection mask is used for feature selection.
+The active and the X channel are used as data sources. Both should have
+the same size in pixels.
 
 % OptPlugInDest
- The computation result is placed into an existing math channel, else
- into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 % OptPlugInNotes
- The quadrants of the resulting invers spectrum are aligned in a way,
- that the intensity of by it self correlated pixels (distance zero) is
- found at the image center and not at all four edges.
-
-
+The quadrants of the result are swapped so that distance zero is
+found at the image center and not at the four corners.
+A selection mask (rectangle) is not used yet.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

@@ -50,28 +50,36 @@ longhelp		=Pass band selection, C conj, all rectangles
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Pass CC
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Used for copying data in selected rectangles and automatically complex
-conjugated (CC) rectangles. It is in particular made to be used for
-marking areas in frequency space (e.g. in a calculated Filter 2D/Power
-Spectrum, this generates a PDS and preserves the full orgininal Re/Im
-data for manipulation and optional back-transform) for filtering of
-data in frequency domain.  The result can then be transformed back
-using Filter 2D/IFT 2D (inverse FT) \GxsmEmph{IFT(FT())} 2D filter.
+Copies the data inside all selected rectangles and inside the
+automatically added complex conjugated (CC), i.e. point mirrored,
+rectangles; everything else is set to zero. It is in particular made
+for marking areas in frequency space for filtering in the frequency
+domain (e.g. on the result of \GxsmMenu{Math/Filter 2D/Power Spectrum},
+which keeps the full original Re/Im data for manipulation and an
+optional back-transform). The result can then be transformed back
+using the inverse FT 2D filter (\GxsmEmph{IFT(FT())}).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Pass CC}.
+Mark the pass bands with rectangle objects and call
+\GxsmMenu{Math/Background/Pass CC}.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-All data in marked rectangles and CC rectangles is copied.
+All data in marked rectangles and their CC rectangles is copied, for all
+layers. At least one rectangle is required.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the layer loop ran one layer too far ($v = 0 \dots n_v$).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -277,7 +285,8 @@ static gboolean pass_cc_run(Scan *Src, Scan *Dest)
 
 		// copy area
 		int ly=Src->mem2d->GetLayer();
-		for(int v=0; v<=Src->mem2d->GetNv (); ++v){
+		// FIX 2026-12-22 (doc review, applied untested): was v <= GetNv (one layer past the end)
+		for(int v=0; v<Src->mem2d->GetNv (); ++v){
 			Src->mem2d->SetLayer (v);
 			Dest->mem2d->SetLayer (v);
 			Dest->mem2d->CopyFrom (Src->mem2d, msr.xLeft,msr.yTop, msr.xLeft,msr.yTop, msr.xSize, msr.ySize);
@@ -289,7 +298,8 @@ static gboolean pass_cc_run(Scan *Src, Scan *Dest)
 		msr.xRight  = Dest->mem2d->GetNx()-msrPktSym.xLeft-1;
 
 		// copy CC area
-		for(int v=0; v<=Src->mem2d->GetNv (); ++v){
+		// FIX 2026-12-22 (doc review, applied untested): was v <= GetNv (one layer past the end)
+		for(int v=0; v<Src->mem2d->GetNv (); ++v){
 			Src->mem2d->SetLayer (v);
 			Dest->mem2d->SetLayer (v);
 			Dest->mem2d->CopyFrom (Src->mem2d, msr.xLeft,msr.yTop, msr.xLeft,msr.yTop, msr.xSize, msr.ySize);

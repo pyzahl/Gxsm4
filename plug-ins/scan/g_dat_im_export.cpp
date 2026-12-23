@@ -37,20 +37,27 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/G-dat
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:g_dat_im_export}
 The \GxsmEmph{g\_dat\_im\_export} plug-in supports reading and writing of
-the old \GxsmFile{.dat} fileformat used in Hannover at former times. It was used by
+the old \GxsmFile{.dat} file format used in Hannover in former times. It was used by
 the very first xxsm, pmstm and even older OS/2 software in Hannover, mostly by
-K\"ohler et al. Also the so called \GxsmEmph{gnutools} are can use this 16-bit data format. 
-To distiguish different dat files, I call it \GxsmEmph{G-dat}. 
+K\"ohler et al. The so called \GxsmEmph{gnutools} can also use this 16-bit data format.
+To distinguish it from other dat files, I call it \GxsmEmph{G-dat}.
+
+The import detects the format by the magic number in the header (0xABCE new, 0xABCD old PMSTM format),
+not by the file name extension. Files written on a machine with the other byte order are detected but refused.
+The export writes the new format (0xABCE); the DA-to-\AA{} conversion factors are taken from the current
+instrument settings.
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/G-dat}.
+Call \GxsmMenu{File/Import/G-dat} or \GxsmMenu{File/Export/G-dat} (file dialog mask \file{*.dat}).
 
 % OptPlugInKnownBugs
-Not yet tested.
+Not tested recently. The export does not check the file name extension.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

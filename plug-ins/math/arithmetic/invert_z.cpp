@@ -50,22 +50,24 @@ longhelp		=Inverts Z values.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Invert
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Invert the Z values of a scan. \[ Z_{\text{math}} = -Z_{\text{active}} \]
+Inverts the Z values of a scan:
+\[ Z_{\text{math}} = -Z_{\text{active}} \]
 
 % PlugInUsage
 Call \GxsmMenu{Math/Arithmetic/Invert}.
 
 % OptPlugInSources
-The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+The active channel is used as data source. Only the current layer is
+processed.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel.
+into a new created math channel. The data type is not changed: a new
+math channel gets the type of the active channel.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

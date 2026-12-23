@@ -38,28 +38,67 @@
 % PlugInName: probe_image_extract
 % PlugInAuthor: Bastian Weyers
 % PlugInAuthorEmail: weyers@users.sf.net
-% PlugInMenuPath: Math/Probe/Probe_Image_Extract
+% PlugInMenuPath: Math/Probe/Image Extract
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Extract selected probe data/values and generates a new image from that.
-Select a \GxsmEmph{Rectangle}.
+Extracts selected probe data (the probe events attached to a scan, for
+example a grid of spectra) and generates a new multi-layer image from
+it: one layer per point of the probe (or per remapped bin), the image
+value is the selected probe channel, interpolated onto the scan pixel
+grid.
+
+Each pixel $(x_i, y_i)$ is a Gaussian weighted average of all probe
+events within a box of $\pm R$ pixels:
+\[ I(x_i,y_i,z) = \frac{\sum_k w_k\, s_k(z)}{\sum_k w_k},\qquad
+   w_k = e^{-d_k^2/\sigma},\quad \sigma = R^2/4, \]
+$d_k$ the pixel distance of event $k$. With the \GxsmEmph{Image Filter}
+value $f$ ($0 \dots 10$) and $N_x$ pixels per line the radius is
+\[ R = \frac{N_x-1}{1023}\,2^f + \frac{1024-N_x}{1023}, \]
+but at least $\sqrt{6 N_x N_y / N_{\mathrm{events}}}$.
+The probe value $s_k(z)$ is optionally corrected: minus the background
+spectrum, minus the value at the subtract reference index, divided by
+the value at the normalization reference index. Pixels without any
+probe event in range get the \GxsmEmph{Remap default} value.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Probe/Probe\_Image\_Extract}
+Call \GxsmMenu{Math/Probe/Image Extract} on a scan with probe events. A
+dialog asks for:
+\begin{description}
+\item[Source for layer] Index, or a probe channel (Zmon, Umon, Time, XS,
+YS, ZS, Bias, Phase) used as layer value.
+\item[Channel to map] The probe channel used as image value.
+\item[Image Filter] 0 (sharp) \dots 10 (smooth), sets $R$ (see above).
+\item[Quality Control] 0 (off) \dots 1. Each probe is compared with up
+to 9 neighbouring probes by the sum of squared differences $q$. A probe
+is taken out if fewer than 3 neighbours have $q \le q_{\mathrm{best}}/Q_c$.
+\item[Ref. Index for Subtract] $-1$ (off) or the index of the probe
+point subtracted from each spectrum.
+\item[Ref. Index for Normalization] $-1$ (off) or the index of the probe
+point each spectrum is divided by (Index2 is not used).
+\item[Flag Background RefSpec Subtract] 1: the average spectrum of all
+probes inside the rectangle objects is subtracted.
+\item[Remap from, to, step, default] With a non zero step the probe data
+is binned by the layer source value into $1 + |to - from|/|step|$
+layers; empty bins get the default value.
+\item[Verbose Level] Debug output to the terminal.
+\end{description}
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel and its probe events are used as data source.
 
 % OptPlugInObjects
-A rectangle object is needed. Probe events must be present in the active scan.
+Rectangle objects are only used for the background reference spectrum
+(flag above).
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel (float).
 
 % OptPlugInConfig
-The PlugIn configurator allows to set a default index andan chanel. If this is non
-zero the user is not prompted!
-
+The plug-in configurator asks for a default index, which is not used by
+the computation at present.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

@@ -32,6 +32,7 @@ SEQ_SKILLS = {"stop_scan": "action", "to_stm": "action", "new_site": "action", "
               "level_check": "plan", "afm_mode": "plan", "hyperjump": "plan", "afm_here": "plan",
               "continue_plan": "end"}
 SEQ_ARG_SKILLS = {"zoom", "bias", "current"}                      # these take an argument
+SEQ_OPT_ARG_SKILLS = {"level_check"}                              # these may take one
 SEQ_NO_SCAN_WAIT = {"start_scan", "level_check", "afm_mode"}     # done when the plan is done (scan may run on)
 # bias / setpoint guards: defaults; the values come from the "guard | value" table of sequence_commands.md,
 # clamped to the hard bounds (an edit can tighten or loosen a guard, but never switch it off)
@@ -141,9 +142,10 @@ def parse_sequence(text):
             continue
         arg = p[len(hit[0]):].strip()
         needs = cmds[hit[1]]["skill"] in SEQ_ARG_SKILLS
+        opt = cmds[hit[1]]["skill"] in SEQ_OPT_ARG_SKILLS
         if needs and not arg:
             unknown.append(f"{p} (needs: {cmds[hit[1]]['arg']})")
-        elif arg and not needs:
+        elif arg and not (needs or opt):
             unknown.append(f"{p} ('{hit[1]}' takes no argument)")
         else:
             items.append(hit[1])
@@ -197,6 +199,10 @@ class SequenceMixin:
             self._ag_live_state()["user_stopped"] = None
             return "**Sequence resumed.** " + self._ag_seq_status_md(), True
         items, args, unknown = parse_sequence(text)
+        cmds0 = sequence_commands()[0]
+        for x, a in zip(items, args):                          # argument errors now, not when the command's turn comes
+            if a and cmds0[x]["skill"] == "level_check" and isinstance(self._ag_seq_level_rotation(a), str):
+                unknown.append(f"{x} {a} ({self._ag_seq_level_rotation(a)})")
         if unknown or not items:
             return (f"Not a sequence: unknown command(s) {', '.join(repr(u) for u in unknown) or '(none)'}. "
                     "Known commands (any order, `;` between them; list in agent/knowledge/sequence_commands.md):\n\n"
@@ -517,11 +523,19 @@ class SequenceMixin:
             elif sk == "afm_here":
                 m, _ = self.agent_afm_here(goal)
             else:                                      # level_check: a one-step plan on the running scan
-                self._agent_plan = {"kind": "level", "steps": [{
-                    "title": "Level check + correction (learned sign) on the running scan", "level": 1,
-                    "auto": True, "fn": lambda g=goal: self._ag_step_level_check(g)}], "next": 0, "log": [],
-                    "target": None, "goal": goal}
-                m = "level check of the running scan"
+                rot = self._ag_seq_level_rotation(arg)
+                if isinstance(rot, str):
+                    return self._ag_seq_block(rot)
+                if rot is False:
+                    t_, fn = ("Level check + correction (learned sign) on the running scan",
+                              lambda g=goal: self._ag_step_level_check(g))
+                else:
+                    t_ = ("Level the other axis on the fly: rotation " + ("current - 90" if rot is None else
+                          f"{rot:+.0f}") + " deg, 32 lines, level, rotation back")
+                    fn = (lambda g=goal, r=rot: self._ag_step_level_rotated(g, r))
+                self._agent_plan = {"kind": "level", "steps": [{"title": t_, "level": 1, "auto": True, "fn": fn}],
+                                    "next": 0, "log": [], "target": None, "goal": goal}
+                m = t_
             pl = getattr(self, "_agent_plan", None)
             if not pl or pl["next"] >= len(pl["steps"]):
                 return self._ag_seq_block(f"no {it} plan was made: {str(m)[:200]}")
@@ -574,6 +588,28 @@ class SequenceMixin:
         if m:
             return [float(m.group(1)), float(m.group(2))], float(m.group(3) or 100.0), "position"
         return f"zoom target '{a}' not understood (#N, Pnn, Onn or x y [size] in A)"
+
+    @staticmethod
+    def _ag_seq_level_rotation(arg):
+        """Rotation for a 'level' command argument.
+
+        Args:
+            arg (str): "" (current fast axis), "y" / "slow" / "other" / "x" (the other axis: current - 90 deg) or an
+                angle in deg (that rotation, e.g. "-90", "90 deg").
+
+        Returns:
+            bool | float | None | str: False = no rotation (level the current fast axis); None = current - 90 deg;
+                float = that rotation in deg; str = error message.
+        """
+        a = (arg or "").strip().lower().replace("deg", "").replace("°", "").strip()
+        if not a:
+            return False
+        if a in ("y", "x", "slow", "other", "other axis", "slow axis", "both"):
+            return None
+        try:
+            return float(a)
+        except ValueError:
+            return f"level '{arg}' not understood: `level`, `level y` (other axis, -90 deg on the fly) or `level -90`"
 
     def _ag_seq_survey_plan(self, goal):
         """Plan the goal map's next survey frame (spm_navigation.next_survey_frame with the playbook's survey params).

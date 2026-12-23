@@ -34,14 +34,19 @@
 % PlugInName: mkicons
 % PlugInAuthor: Stefan Schr\"oder
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
-% PlugInMenuPath: Tools
+% PlugInMenuPath: Tools/Makeicons
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This plugin helps you printing several nc-images on one page.
+This plug-in helps you print several NetCDF (\texttt{.nc}) images as icons on one page.
+It writes a PostScript file (default \GxsmFile{/tmp/icons.ps}).
 
 % PlugInUsage
- Choose Mkicons from the \GxsmMenu{Tools} menu. 
+Choose \GxsmMenu{Tools/Makeicons}.
 
+% OptPlugInNotes
+This plug-in is not built in GXSM4.
 % EndPlugInDocuSection
  *
  --------------------------------------------------------------------------------

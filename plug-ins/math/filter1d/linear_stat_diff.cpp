@@ -45,22 +45,28 @@ longhelp		=Linear stationary differentation
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Linear stationary differentation
+% PlugInDocuCaption: Linear stationary differentiation
 % PlugInName: linear_stat_diff
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 1D/Lin stat diff
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Edge enhancement via differentation as follows:
-\[ I_i = \frac{1}{9}\sum_{k=i-4}^{i+4}Z_k \]
-\[ Z'_i = \frac{1}{4}\frac{Z_i - I_i }
-          {\sqrt{\frac{1}{2}\sum_{k=i-4}^{i+4}\left(Z_k-I_k\right)^2}}
-        + \frac{I_i}{2}
-\]
+Edge enhancement along the scan lines. With the local average and the
+local standard deviation over a 9 point window
+\[ I_i = \frac{1}{9}\sum_{k=i-4}^{i+4} Z_k, \qquad
+   \sigma_i = \sqrt{\frac{1}{9}\sum_{k=i-4}^{i+4}\left(Z_k - I_i\right)^2} \]
+the result is
+\[ Z'_i = 25\,\frac{Z_i - I_i}{\sigma_i + 2} + \frac{I_i}{2}. \]
+For the first and last four points of a line $I$ and $\sigma$ of the
+nearest full window ($i=4$ or $i=N_x-5$) are used. All values are in
+raw data units.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 1D/Lin stat diff}.
+Call \GxsmMenu{Math/Filter 1D/Lin stat diff}. There are no parameters.
+Lines need at least 5 points.
 
 % OptPlugInSources
 The active channel is used as data source.

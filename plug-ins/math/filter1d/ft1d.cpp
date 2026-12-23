@@ -45,18 +45,30 @@ longhelp		=Ft1d filter
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Ft1d filter
+% PlugInDocuCaption: FT 1D (line by line Fourier amplitude)
 % PlugInName: ft1d
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Filter 1D/Ft1d
+% PlugInMenuPath: Math/Filter 1D/FT 1d
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{PlugIn-F1D-Ft1d}
-The ft1d filter: line by line FT.
+Line by line one dimensional Fourier transform (FFTW, real to complex).
+For each line the amplitude spectrum
+\[ A_k = \frac{2}{N_x}\left| \sum_{x=0}^{N_x-1} Z_x\, e^{-2\pi i k x/N_x} \right|,
+   \qquad k = 0, \dots, N_x/2-1 \]
+is stored. The result has $N_x/2$ columns (double data) and the same
+number of lines. The order is reversed: the highest frequency is at the
+left, $k=0$ at the right. The $x$ axis is set to spatial frequency
+(inverse length).
+
+The same function is used for the spectrum display of the profile view.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 1D/Ft1d}.
+Call \GxsmMenu{Math/Filter 1D/FT 1d}. There are no parameters. Lines
+need at least 3 points.
 
 % OptPlugInSources
 The active channel is used as data source.

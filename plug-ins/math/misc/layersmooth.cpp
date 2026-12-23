@@ -32,45 +32,38 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Smoothing layers in 3D
+% PlugInDocuCaption: Smoothing all layers
 % PlugInName: layersmooth
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Misc/Layersmooth
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter applies a gausian smooth to all layers of a scan. It can
-also smooth accross layers in 3D, using a smoothing radius in
-layer-dimension.
+This filter applies a Gaussian smooth to all layers of a scan, layer by
+layer. The kernel is
+\[ K_{ij} = \mathrm{rint}\left(4\,e^{-i^2/r^2 - j^2/r^2}\right),
+\quad |i|,|j| \le s,\ s = 1 + \mathrm{int}(r + 0.9), \]
+with $r$ the radius in XY. The smoothing across layers (3D) is planned
+but not implemented.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Misc/Layersmooth}\dots
+Call \GxsmMenu{Math/Misc/Layersmooth}. Two values are requested: the
+\GxsmEmph{Radius in XY Dim} (pixels, default 3) and the \GxsmEmph{Radius
+in Layer Dim} (default 0).
 
 % OptPlugInSources
 The active channel is used as data source.
-
-%% OptPlugInObjects
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
-%% OptPlugInConfig
-%
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInKnownBugs
-%
-
 % OptPlugInNotes
-Not jet finished, the 3D smooth (accross layers) is not jet
-implemented. Please set Radius in Layer Dim to zero!
-
-%% OptPlugInHints
-%
-
+The 3D smooth (across layers) is not implemented yet: keep the
+\GxsmEmph{Radius in Layer Dim} at zero, otherwise the destination is only
+resized and not computed.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

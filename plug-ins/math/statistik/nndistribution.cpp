@@ -32,55 +32,37 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Nndistribution
-
+% PlugInDocuCaption: Nearest neighbour distribution
 % PlugInName: nndistribution
-
 % PlugInAuthor: Percy Zahl
-
 % PlugInAuthorEmail: zahl@users.sf.net
-
-% PlugInMenuPath: Math/Statistics/Nndistribution
+% PlugInMenuPath: Math/Statistics/NN-distribution
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The NN-distribution plugin calculates the nearest
-neigbour (lateral) distribution of marker groups manually placed in
-the active channel using a default (estimated from data) or user
-provided number of bins.
-Option to auto-recenter markers on max or min locally.
+The NN-distribution plug-in calculates the nearest neighbour (lateral)
+distance distribution of marker groups manually placed in the active
+channel. Marker groups are the point objects named \GxsmEmph{Marker}
+and \GxsmEmph{Marker:red, :green, :blue, :yellow, :cyan, :magenta}.
+For each pair of groups (including a group with itself) the distance of
+every marker of the smaller group to its nearest marker of the other
+group (not itself) is taken, and a histogram of these distances
+(range: nearest \dots furthest, given bin width) is shown in a new
+profile view per pair.
 
 % PlugInUsage
-Call it from Gxsm Math/Statistics menu. It will prompt for the number
-of bins and provides a estimated number as default. Also the current
-min/max Z-value limits and range is shown for informative purpose.
+Place markers, call \GxsmMenu{Math/Statistics/NN-distribution} and enter
+the bin width (in X units, default 2).
 
 % OptPlugInSources
-The active channel is used as data source.
-
-% OptPlugInObjects
-A optional rectangle can not be used. Use crop before!
+The active channel and its marker objects (at least two) are used.
 
 % OptPlugInDest
-The computation result is placed into an new profile view.
-
-%% OptPlugInConfig
-%The number of bins can be set.
-
-%% OptPlugInFiles
-%Needs/creates no files.
-
-%% OptPlugInRefs
-%nope.
-
-%% OptPlugInKnownBugs
-%No known.
-
-%% OptPlugInNotes
-%Hmm, no notes\dots
+The computation results are placed into new profile views.
 
 % OptPlugInHints
-Find out what happenes with more or less bins!
-
+Find out what happens with smaller or larger bins!
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

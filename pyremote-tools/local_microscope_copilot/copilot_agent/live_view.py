@@ -10,7 +10,7 @@ import recognition as REC
 
 from . import constants as K  # K.AFM_CURRENT_LEVEL_PA is changed at runtime: one shared value
 from .constants import (
-    AFM_CH_CURRENT, AFM_CH_DF, AFM_LIFT_A, AFM_Q_EVERY_ROWS, KIND_STYLE, LIVE_FETCH_MIN_S_AFM,
+    AFM_LIFT_A, AFM_Q_EVERY_ROWS, KIND_STYLE, LIVE_FETCH_MIN_S_AFM,
 )
 from .common import _goal_ok
 
@@ -93,19 +93,19 @@ class AgentLiveViewMixin:
         """
         import numpy as np
         sls = self.active_sls_window() if hasattr(self, "active_sls_window") else None
-        img, meta = self.runner.fetch_scan_image_to_line(channel=0, store_last=False, sls_window=sls)
+        img, meta = self.runner.fetch_scan_image_to_line(channel=None, store_last=False, sls_window=sls)
         img = np.asarray(img, float)
         if img.ndim != 2 or img.shape[0] < 3:
             return
         if not st["settings"]:
-            st["settings"] = self.runner._scan_settings(0)
+            st["settings"] = self.runner._scan_settings(None)
         S = st["settings"]
         nx, ny = int(S.get("PointsX") or img.shape[1]), int(S.get("PointsY") or img.shape[0])
         h, w = img.shape[0] - 1, img.shape[1]                    # last fetched line may be partial
         y0 = int(meta.get("y_start", sls["ys"])) if sls else 0
         x0 = int(sls["xs"]) if sls else 0
         if y0 + h > ny or x0 + w > nx:                          # cached settings stale (frame changed)? re-read once
-            st["settings"] = S = self.runner._scan_settings(0)
+            st["settings"] = S = self.runner._scan_settings(None)
             nx, ny = int(S.get("PointsX") or img.shape[1]), int(S.get("PointsY") or img.shape[0])
         h, w = max(0, min(h, ny - y0)), max(0, min(w, nx - x0))  # never write past the frame (last line / SLS edge)
         if h < 3 or w < 3:
@@ -171,7 +171,10 @@ class AgentLiveViewMixin:
             return
         st["t_afm"] = time.time()
         chans = {}
-        for key, ch in (("i", AFM_CH_CURRENT), ("d", AFM_CH_DF)):
+        for key, ch in (("i", self.runner.role_channel("current", False)), ("d", self.runner.role_channel("df", False))):
+            if ch is None:                           # no current / dF channel in this channel setup
+                chans[key] = None
+                continue
             try:
                 a, _ = self.runner.fetch_scan_image_to_line(channel=ch, store_last=False, sls_window=sls)
                 a = np.asarray(a, float)[:h, :w]

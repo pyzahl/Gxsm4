@@ -34,22 +34,36 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: RPSPMC PACPLL
+% PlugInDocuCaption: RP-SPM Control Window
 % PlugInName: rpspmc_pacpll
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-section RPSPMC PACPLL
-RP data streaming
+% PlugInMenuPath: Windows/RPSPM Control
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
+The main control window of the RPSPMC hardware interface (window title \gui{RP-SPM Control Window}). Its tabs:
+\begin{description}
+\item[\gui{Feedback \& Scan}] \gui{SPM Controls} (bias, current setpoint), \gui{Z-Servo}, \gui{Scan
+  Characteristics}, the scan source selectors (\gui{Configure Scan Source GVP MUX Selectors (Swappable Signals)}),
+  \gui{Piezo Drive Settings} and \gui{Gain Settings}.
+\item[\gui{Lock-In}] \gui{Lock-In Readings and Setup}, filter sections, the \gui{Z Servo Input BiQuad Filter},
+  \gui{Input Filter} and the \gui{RF Generator and AM/FM Control Setup}.
+\item[\gui{STS}] \gui{I-V Type Spectroscopy}, with buttons to execute an IV or a GVP program.
+\item[\gui{GVP}] \gui{Generic Vector Program (VP) Probe and Manipulation}: the vector table, \gui{VP Memos}
+  (stored programs), \gui{GVP Wave Preview} and \gui{VP Status}.
+\item[\gui{Graphs}] \gui{Probe Sources \& Graph Setup} and \gui{Plot Mode Configuration}: which probe signals are
+  recorded and plotted; plot or save the data in the buffer.
+\item[\gui{RedPitaya Web Socket}] the network address of the Red Pitaya and the connection.
+\end{description}
 
 % PlugInUsage
-
-% OptPlugInRefs
+Open with \GxsmMenu{Windows/RPSPM Control}. All entries are PCS entries with remote ids (hover to see the id), so
+they can be set from Python with \GxsmTT{gxsm.set('id', 'value')}.
 
 % OptPlugInNotes
-
-% OptPlugInHints
+Linear drift correction (\gui{Enable Linear Drift Correction (LDC)}) is not available on RPSPMC at this time.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

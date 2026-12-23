@@ -1282,6 +1282,54 @@ class gxsm_process():
                 """
                 return self.exec_pyshm_method ('chfname', (ch,))
 
+        #  info = gxsm.chinfo (ch)   /  gxsm.chinfo () -> all channels
+        def chinfo(self, ch=-1):
+                """Get the Channel Selector setup of a channel (gxsm.chinfo, gxsm4 from 2026-12-22 on).
+
+                Read-only: does not change instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method`` (see there for locking, timeouts, errors).
+
+                Args:
+                    ch (int, optional): channel index (0-based); -1 = all channels. Defaults to -1.
+
+                Returns:
+                    dict | list[dict] | None: per channel 'ch', 'mode' ('Off', 'Active', 'On', 'Math', 'X' or
+                    'Source'), 'mode_id', 'view' ('No', 'Grey 2D', 'Surface 3D'), 'dir' ('->', '<-', '2>', '<2'),
+                    'as' (int, 1 = autosave on), 'active', 'master', 'has_scan' (int 0/1), 'source' (HwI signal
+                    name, e.g. 'ZS-Topo'), 'source_label', 'source_unit', 'source_mask' (hex str), 'source_pos'
+                    (int, -1 = none), 'title' (e.g. 'X+ Current'), 'z_unit', 'filename' (str, '' if none);
+                    None on a gxsm error (e.g. an older gxsm4 without chinfo).
+                """
+                return self.exec_pyshm_method ('chinfo', (ch,))
+
+        #  ret = gxsm.screenshot_window ('title regex', 'path.png' [, scale])
+        def screenshot_window(self, title_regex, path, scale=0.0):
+                """Save a PNG of a gxsm4 window's content (gxsm.screenshot_window, gxsm4 from 2026-12-22 on).
+
+                Read-only: renders the window with the GTK4 snapshot API; changes no instrument or GUI state.
+                Transport: one PySHM transaction via ``exec_pyshm_method``.
+
+                Args:
+                    title_regex (str): regular expression matched against the visible window titles (first match).
+                    path (str): PNG file to write (path as seen by the gxsm4 process).
+                    scale (float, optional): render scale; 0 = the window's scale factor. Defaults to 0.0.
+
+                Returns:
+                    int | None: 0 ok, -1 bad arguments, -2 no visible window matches, -3 render/save failed;
+                    None on an older gxsm4 without this method.
+                """
+                return self.exec_pyshm_method ('screenshot_window', (title_regex, path, float(scale)))
+
+        #  titles = gxsm.list_windows ()
+        def list_windows(self):
+                """Titles of all visible gxsm4 windows (gxsm.list_windows, gxsm4 from 2026-12-22 on). Read-only.
+
+                Returns:
+                    list[str] | None: window titles; None on an older gxsm4.
+                """
+                r = self.exec_pyshm_method ('list_windows', ())
+                return None if r is None else [t for t in str(r).split("\n") if t]
+
         #  gxsm.chmodea (ch)
         def chmodea(self, ch):
                 """Set channel mode to Active (gxsm.chmodea).

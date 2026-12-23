@@ -36,24 +36,31 @@
 % PlugInName: quicktime_im_Export
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: File/Import/Quicktime
+% PlugInMenuPath: File/Export/Quicktime
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
  The \GxsmEmph{quicktime\_im\_export} plug-in allows exporting of single
- and multidimensional image data sets as Quicktime Movie.
+ and multidimensional image data sets (layers and/or time frames) as Quicktime movie (\file{.mov}), using
+ libquicktime. The plug-in is only built if libquicktime is found.
 
 % PlugInUsage
- The plug-in is called by \GxsmMenu{File/Import/Quicktime}.
+ Call \GxsmMenu{File/Export/Quicktime} or save the active scan as \file{.mov}. The export dialog asks for the
+ dimension to animate, the video codec, quality and frame rate, the layer/time index ranges, and offers
+ \gui{Contineous AutoDisp} (auto display for each frame) and \gui{Scan/OSD life grab mode} (grabs the scan view
+ window including its on-screen display; keep that window on top).
+ The \GxsmMenu{File/Import/Quicktime} entry exists, but the import is not implemented.
 
-\GxsmNote{Recommended Format: MJPEG-A, works fine with Power-Point and most Movie Players.}
+\GxsmNote{Recommended Format: MJPEG-A, works fine with PowerPoint and most movie players.}
 
 \GxsmScreenShot{quicktime_export_file}{QT Export File Dialog}
 \GxsmScreenShotDual{quicktime_export_setup1}{QT Export Setup step one.}{quicktime_export_setup2}{QT Export Setup step two.}
 
-%% OptPlugInKnownBugs
-There seam to be much more formats available from the lib-quicktime, 
-but for an unknown reason some are just not working or crashing the program if used.
-This seams to depend on the system and libquicktime version used, so please try it out.
+% OptPlugInKnownBugs
+There seem to be many more formats available from libquicktime,
+but for an unknown reason some are just not working or crash the program if used.
+This seems to depend on the system and the libquicktime version used, so please try it out.
 
 %% OptPlugInRefs
 

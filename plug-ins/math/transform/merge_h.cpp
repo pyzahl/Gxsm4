@@ -50,10 +50,13 @@ longhelp		=Merge two scans of same height horizontal
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Merge H
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Used to horizontal merge to scans together. The scan are expected to
-have same height.
+Used to merge two scans horizontally (side by side): the active scan
+left, the X channel scan right. The scans must have the same height
+(number of lines).
 
 % PlugInUsage
 Call \GxsmMenu{Math/Transformations/Merge H}.
@@ -61,19 +64,9 @@ Call \GxsmMenu{Math/Transformations/Merge H}.
 % OptPlugInSources
 The active and X channel are merged.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInNotes
-%The scan are expected to have same height.
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

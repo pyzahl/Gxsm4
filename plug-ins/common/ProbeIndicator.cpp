@@ -32,18 +32,20 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Probe Indicator
-
 % PlugInName: ProbeIndicator
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Tools/Probe Indicator
+% PlugInMenuPath: Windows/Probe Indicator
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
+
 % PlugInDescription
-The Probe Indicator (Note: head up display (HUD) as future option was designed to be overlayed on any scans canvas) 
-is intended to give a real time feedback and provide dedicated monitoring of the tip/probe conditions. 
-Visually indicating probe postion (Z), current and frequency.
-It also provides a contineous rolling graphical view of Z and current plus a (work in progress) spectral analysis.
-Plus a recording button allows to gapless record two channels (Current, Z,...) as selected for the Recorder Signals1 and 2 inputs.
-You will have to use currently the pyton spm control app/Oszi if you like to change the default channels used here.
+The Probe Indicator (window ``HUD Probe Indicator'', a head-up display style monitor) gives
+real time feedback on the tip/probe condition. It shows the tip Z position as a symbolic tip
+(``up'' is tip retracted; drawn red beyond 80\% of the Z range), the tunnel current on a
+logarithmic polar scale and the frequency shift $\Delta f$ as bar indicators.
+It also contains a small rolling oscilloscope (``KAO'') with two or four channels and an
+optional FFT (power spectrum) display.
 
 \begin{figure}[hbt]
 \center { \fighalf{ProbeIndicator}}
@@ -51,67 +53,45 @@ You will have to use currently the pyton spm control app/Oszi if you like to cha
 \label{fig:ProbeIndicator}
 \end{figure}
 
-
 % PlugInUsage
-Although this is a plugin it is opened automatically upon startup of GXSM automatically, you will need to open first time via Main menu Window/Probe-Hud.
+The window is created at startup when a hardware interface is active (not with
+hardware type ``no''); open it via \GxsmMenu{Windows/Probe Indicator}.
 
-Please have a look for a demo:
+Demo videos (recorded with an older version):
 
 \GxsmVideoURL{https://youtu.be/eB1FO76M7gI}
 
 \GxsmVideoURL{https://youtu.be/vTrldyKxrZ4}
 
+% OptPlugInSection: Indicators
+The current scale is logarithmic: the bar length is $25\log_{10}(|I/\mathrm{pA}|+1)$ on a
+scale of 100, i.e.\ the tics are 10\,pA, 100\,pA, 1\,nA, \dots; positive currents are
+drawn to one side, negative to the other. Markers on the outside show the min/max of the
+current as read by the scope. The $\Delta f$ indicators show values up to $\pm 10$\,Hz
+directly, larger values scaled by 1/10 (fine bar) and up to $\pm 200$\,Hz on the coarse bar.
 
-\GxsmNote{not included: a signal selector for Signal 1 and 2 (recorder). 
-Use the spm control python app, oscilloscope and setup teh channels there: 
-Select "MIX IN 0" for CH1 and "Z Servo Neg" for CH2.}
+% OptPlugInSection: Scope
+The tool bar buttons (from left) are: enable scope, FFT (log dB vs.\ log frequency),
+zoom into the low frequency part of the FFT, FFT peak detect, record (test mode,
+no data is written in this version), pause all updates, envelope trace mode,
+SPM info overlay and channel scale/DIV info.
 
-What the recorder does excatly:
-
-It records 2x 4096 data points (scope channel) at full BW, they are plotted in a 4096 to 128 decimated graph.
-
-And it records in a constant gap less continuous stream a 1:256 decimated data stream for both signals.
-
-Checking the [o] record button this data is (for ever, until you
-delete it) appended into two files located in the working directory
-(where you start gxsm4). It writes away plain integer numbers and
-occasional (every 60s) a line starting with a double comment \#\# nnnn
-absolute system time stamp in us. And for every read block a index \# $n \dots m$ range.
-That may be used to precisely align both data sets in two
-individual files. Sample rate is exactly 150kHz/256.
-
-Using the "Magnifying Button" (Zoom) you can choose to plot at FULL BW the first 128 points.
-
-
-The Signal Button turns the scope on.
-
-The Info Button toggles some text info overlay.
-
-The [x] Button (left) selects FULL BW FFT display.
-
-
-Scope scaling is fully automatic...
-
-FFT scale in double log dB(Freq).... but needs still some optimizations. FFT is run either on decimated 1:256 or FULL BW data.
-
-Also it shows a symbolic tip... indication the actual Z-position, up it tip "up".
-
-
-And a logarithmic current scale bar polar graph and indicators on the outside. Bottom is Zero, 1st tic is 10p, then 100p, ... left / right = pos/neg
-
-The markers and short polar indicator at the position indicated the current absolute min/max (low pass filtered) for the current as read by the scope!
-
-
+Per channel you can select the coupling (AC, DC, GND, OFF), the scale (Auto or fixed
+1M \dots 1$\mu$ per DIV with a factor x1, x2, x5 or inverted) and the signal
+(X, Y, Z, BIAS, CURR, IN1--IN4, AMP, EXEC, DFREQ, PHASE; RPSPMC signal names).
+Defaults are CH1 = CURR, CH2 = Z, CH3 = AMP, CH4 = DFREQ. In DC mode the button below
+the signal selector shows the offset; click it to center on the current average.
+The time base is set from about 50\,ms/DIV up to 4\,s/DIV (history length 256 to 16384
+samples, default 4096); the exact time per DIV is measured and shown.
+Further selectors set the display zoom (NORMAL, OVER, MAX) and 2 or 4 channels.
 
 % OptPlugInNotes
-MK3 only.
-
-% OptPlugInHints
-
+The data comes from the hardware interface via real time queries (\texttt{RTQuery}
+``zxy'', ``f0I'' and the scope channels ``S1''--``S4''). The signal selection is designed for
+the RPSPMC; other HwI plug-ins may provide only part of it.
 
 % OptPlugInKnownBugs
- None
-
+The record button only sets a flag; recording to files is not implemented in this version.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

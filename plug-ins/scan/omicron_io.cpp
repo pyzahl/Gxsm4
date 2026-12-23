@@ -43,11 +43,13 @@
 
 % PlugInAuthorEmail: klust@users.sf.net
 
-% PlugInMenuPath: File/Import/Omicron_SPM_Import
+% PlugInMenuPath: File/Import/Omicron Scala
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 
-This plug-in is responsible for the import and export of data in the SPM
+This plug-in is responsible for the import of data in the SPM
 format used by Omicron's Scala software.  It supports both conventional,
 two-dimensional data such as topographic images and gridded spectroscopic
 data.  Data acquired using the point spectroscopy mode of the Scala system
@@ -58,13 +60,14 @@ In the Scala SPM format, data is saved in two parts:  Firstly, the data
 itself as binary file.  Secondly, additional information, e.g.\ scan size,
 in an extra ASCII file with the filename suffix ".par".  This parameter file
 can contain information on several images.  Therefore, for importing SPM
-files, the binary file must be selected.  The parameter file contains many
+files, the binary file must be selected: topography forward/backward (\file{*.tf?}, \file{*.tb?}) or
+gridded spectroscopy forward/backward (\file{*.sf?}, \file{*.sb?}). The parameter file with the same base name
+must be in the same folder. The parameter file contains many
 comments making it human readable.
 
 % PlugInUsage
-When the Omicron\_IO plug-in is installed, Scala SPM files can be loaded like
-any other files supported by \Gxsm.  Alternatively, 
-\GxsmMenu{File/Import/Omicron SPM Import} can be used.
+Scala SPM files can be loaded like any other files supported by \Gxsm{} (open, drag and drop, command line).
+Alternatively, \GxsmMenu{File/Import/Omicron Scala} can be used.
 
 
 % OptPlugInKnownBugs

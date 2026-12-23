@@ -36,37 +36,28 @@
 % PlugInName: nano_manipulator
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionNano Manipulator
+% PlugInMenuPath: Windows/Nano Manipulator
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This is a tool to use your tip for nano manipulating.
+This is a tool to use your tip for nano manipulation.
 
-It will connect to the DSP/SPM and provide a realtime force feedback
-(using a modern Force Feedback Joystick Control Device) while
+It connects to the DSP/SPM and provides a real time force feedback
+(using a force feedback joystick) while
 moving/pushing things around\dots
 
 % PlugInUsage
+Open \GxsmMenu{Windows/Nano Manipulator}.
 
 % OptPlugInObjects
-Shows a trace and current tip position\dots
-
-%% OptPlugInDest
-
-%% OptPlugInConfig
-%
-
-%% OptPlugInFiles
-
-%% OptPlugInKnownBugs
+Shows a trace and the current tip position\dots
 
 % OptPlugInNotes
-This PlugIn is work in progress.
-
-%% OptPlugInHints
+This plug-in is work in progress and is not built in GXSM4 (not yet ported).
 
 % OptPlugInSubSection: Disclaimer
-This tool may ruin your tip and sample if impropper used!
-
+This tool may ruin your tip and sample if improperly used!
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

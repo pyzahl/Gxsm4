@@ -35,17 +35,22 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Template
+% PlugInDocuCaption: Template (math plug-in example, Filter 2D)
 % PlugInName: template
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Template
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Template action.
+Example source for a one-source math plug-in, a copy of the template in
+\file{plug-ins/math/filter1d/}. It is not built (not in the meson
+plugin list of \file{filter2d}). The action subtracts the minimum of each
+layer, $Z'_{x,y} = Z_{x,y} - \min Z$.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Template}.
+Not available in the menu. See the Template entry of Filter 1D.
 
 % OptPlugInSources
 The active channel is used as data source.

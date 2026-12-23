@@ -47,29 +47,34 @@ longhelp		=This is a detailed help for my Plugin.
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Multiply scans
+% PlugInDocuCaption: Rescale Z
 % PlugInName: Z_rescale
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Arithmetic/Mul X
+% PlugInMenuPath: Math/Arithmetic/Z Rescale
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Multiplys the Z-values of scans bt factor. May limit action to rectange -- will be used if any is found.
+Multiplies the Z values of all layers by a factor $f$:
+\[ Z_{\text{math}} = f \cdot Z_{\text{active}} \]
+If a rectangle object is found, the action is limited to the rectangle.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Z Rescale}.
+Call \GxsmMenu{Math/Arithmetic/Z Rescale} and enter the
+\GxsmEmph{Multiplier} (range $\pm 10^6$; the last value is kept for
+the session).
 
 % OptPlugInSources
-The "Z" of the active channel is rescaled by a given factor.
+The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+% OptPlugInObjects
+An optional rectangle limits the area that is rescaled. Pixels outside
+the rectangle are not written.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel. The result is of type \GxsmEmph{float}.
-
-%% OptPlugInNotes
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

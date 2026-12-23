@@ -43,19 +43,23 @@ longhelp		=Step counter
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Stepcount
-% PlugInName: baseinfo
+% PlugInName: stepcount
 % PlugInAuthor: Stefan Schr\"oder
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
-% PlugInMenuPath: Math/Statistics/stepcounter
+% PlugInMenuPath: Math/Statistics/Stepcounter
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This is a primitive plugin for the analysis of artificially
-generated scans. It counts the number of steps in x-direction,
-higher than 255 counts.
+This is a primitive plug-in for the analysis of artificially
+generated scans. It counts the number of steps up and down in X
+direction, i.e.\ neighbouring pixels with a height difference of more
+than 256 (raw data counts):
+$Z(x+1,y) - Z(x,y) > 256$ (up) or $Z(x,y) - Z(x+1,y) > 256$ (down).
 
 % PlugInUsage
-Use with
-active scan or a selected rectangle within the active scan.
+Use with the active scan or a selected rectangle within the active scan
+and call \GxsmMenu{Math/Statistics/Stepcounter}.
 
 % OptPlugInSources
 You need one active scan.
@@ -67,15 +71,8 @@ content of the rectangle. Otherwise, the whole scan is analyzed.
 % OptPlugInDest
 The result is printed on the console, so you better have one open!
 
-% OptPlugInConfig
-None.
-
-% OptPlugInKnownBugs
-None
-
 % OptPlugInNotes
-Is there interest in a more general approach? 
-
+Is there interest in a more general approach?
 % EndPlugInDocuSection
  *
 --------------------------------------------------------------------------------

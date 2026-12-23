@@ -36,26 +36,31 @@
 % PlugInAuthor: Andreas Klust
 % PlugInAuthorEmail: klust@users.sf.net
 % PlugInMenuPath: Math/Misc/Spectrocut
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugin:spectrocut}
-This plug-in is made for choosing areas from a topograhic scan using the
-\GxsmEmph{rectangle} object.  The spectra in the correspondent spectroscopic
+This plug-in is made for choosing areas from a topographic scan using the
+\GxsmEmph{rectangle} object. The spectra in the corresponding spectroscopic
 data taken simultaneously with the topographic data are then cut out and
-saved in a file.  Currently, only an index vector is saved in the GNU Octave
-ASCII format for further analysis of the data.  Its filename is hard coded
-("/tmp/spec.ivec").
+saved in a file. Currently, only an index vector is saved in the GNU Octave
+ASCII format for further analysis of the data. For the pixel range
+$x_l \dots x_r$, $y_t \dots y_b$ of the rectangle (in the X channel) the
+indices are $i = x + N_x (N_y - y - 1)$. The filename is hard coded
+(\texttt{/tmp/spec.ivec}).
+
+% PlugInUsage
+The topographic scan must be the active, the scan with the spectroscopic
+data the X channel; both must have the same scan range. Mark the area(s)
+with rectangles and call \GxsmMenu{Math/Misc/Spectrocut}.
+
+% OptPlugInFiles
+Writes \texttt{/tmp/spec.ivec}. With several rectangles the file is
+rewritten for each, so only the last one is kept.
 
 % OptPlugInHints
 This plug-in is in a very alpha stage.
-
-% PlugInUsage
-The topographic scan must be the active, the scan with the spectoscopic data
-the X channel.  The plug-in is called via \GxsmMenu{Math/Misc/Spectrocut}.
-
-%% OptPlugInKnownBugs
-%No known.
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

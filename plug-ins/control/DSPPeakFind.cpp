@@ -33,24 +33,29 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: SPA--LEED peak finder and monitor (OBSOLETE)
+% PlugInDocuCaption: SPA-LEED peak finder and monitor (obsolete)
 % PlugInName: DSPPeakFind
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionDSP PeakFind
+% PlugInMenuPath: Windows/DSP PeakFind
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
- For SPA--LEED users Gxsm offers a peak intensity monitor and peak
+ For SPA-LEED users GXSM offered a peak intensity monitor and peak
  finder to follow a shifting peak. It is designed for both: Focus
- adjustment and peak intensity monitoring. It can handle a unlimited
- number of peaks simultaneous.
+ adjustment and peak intensity monitoring. It can handle an unlimited
+ number of peaks simultaneously.
 
 
 % PlugInUsage
- Open \GxsmMenu{windows-sectionDSP PeakFind}.
+ Open \GxsmMenu{Windows/DSP PeakFind}.
+ Remote actions: \texttt{DSPPeakFind\_XY0\_N}, \texttt{DSPPeakFind\_OffsetFromMain\_N},
+ \texttt{DSPPeakFind\_OffsetToMain\_N}, \texttt{DSPPeakFind\_EfromMain\_N}, \texttt{DSPPeakFind\_RunPF\_N}
+ (N = peak finder folder number).
 
 % OptPlugInConfig
- Lots of controls\dots Since I do not know about other SPA--LEED users I'll
+ Lots of controls\dots Since I do not know about other SPA-LEED users I'll
  not spend more time here!
 
 %% OptPlugInFiles
@@ -61,18 +66,15 @@
 
 % OptPlugInKnownBugs
  The long term peak intensity monitor is unstable and beta. I need more
- feedback from SPA--LEED users\dots
+ feedback from SPA-LEED users\dots
 
 % OptPlugInNotes
- This code is still beta and was not tested for a long time with newer
- Gxsm version, except in simulation mode. There is a SPA--LEED
- simulator kernel module:\\
- \GxsmFile{Gxsm/plug-ins/hard/modules/dspspaemu.o}
+ This code was beta and not tested for a long time, except in simulation mode.
+ It is not built in GXSM4.
 
 
 % OptPlugInHints
  Set the X/Y sign checkbox correct if the finder corrects in the wrong direction.
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

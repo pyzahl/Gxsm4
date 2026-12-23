@@ -47,55 +47,39 @@ longhelp		=Automatic align an image series in time domain (drift correction)
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Auto Align
+% PlugInDocuCaption: Manual drift fix / align
 % PlugInName: mandriftfix
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@gxsm.sf.net
-% PlugInMenuPath: Math/Transformations/Auto Align
+% PlugInMenuPath: Math/Transformations/Manual Drift Fix/Align
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Apply a simple drift in pixels per frame.
+Applies a simple linear drift correction in pixels per frame to an
+image series in time. Frame $t$ (all layers) is shifted by the drift
+accumulated so far:
+\[ Z'_t(x,y) = Z_t(x - D_x(t),\ y - D_y(t)),\qquad
+   D(t) = \sum_{t' < t,\ t_i \le t' \le t_f} (d_x, d_y), \]
+using interpolation. So the shift grows by $(d_x, d_y)$ with every frame
+in the range $t_i \dots t_f$ and stays constant after it.
 
 % PlugInUsage
-Figure out the drift inbetween frames in pixels in X and Y dimension to compensate for.
+Figure out the drift between frames in pixels in X and Y to compensate
+for, call \GxsmMenu{Math/Transformations/Manual Drift Fix/Align} and
+enter the time bounds (t-initial, t-final) and the shift dx, dy
+(Pix/Frame, default 1, 0).
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel (an image series in time) is used as data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInNotes
+The layer bounds (lv-initial, lv-final) in the dialog are not used: all
+layers are shifted.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

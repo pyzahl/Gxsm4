@@ -50,18 +50,21 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Mul X
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Multiplys the Z-values of two scans.
+Multiplies the Z values of two scans pixel by pixel, for all layers
+both scans have:
+\[ Z_{\text{math}} = Z_{\text{active}} \cdot Z_{\text{X}} \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Arithmetic/Mul X}.
+Set the second scan to mode \GxsmEmph{X}, activate the first one and call
+\GxsmMenu{Math/Arithmetic/Mul X}.
 
 % OptPlugInSources
-The active channel is multiplied with the X-channel.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+The active channel is multiplied with the X channel. If more than one
+channel is in mode X, the first one (lowest channel number) is used.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else

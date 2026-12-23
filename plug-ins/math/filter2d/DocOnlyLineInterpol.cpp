@@ -32,66 +32,22 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Line Interpolation
+% PlugInDocuCaption: Line Interpolation (old doc-only entry)
 % PlugInName: (DocOnly) LineInterpol
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Filter 2D/Line Interpol
+% PlugInMenuPath: Math/Filter 2D/Lineinterpol
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
+% PlugInModuleIgnore
 
 % PlugInDescription
-Use this tool to replace distorted line(s) (i.e. caused be manual
-Z-Offset adjustments while scanning or tip changes) by interpolated
-data from the lines one before and one after the distorsion.
-
-If necessary you should remove line-shifts (use the Lins Shifts
-filter) before calling this tool. I.e. the average Z before and after
-the distorsion shaould be about the same.
-
-It can work manually on exactly one line or in a automatic mode with
-automatic line detection.
+Documentation-only placeholder from Gxsm-2. The plug-in exists now as
+\file{lineinterpol.cpp}; its documentation block was updated with this
+text and is the one used in the manual. This block is excluded.
 
 % PlugInUsage
-
-It works in two modes: 
-
-a) Assuming line 100 (in pixel corrdinates) to be broken as example,
-   mark exactly the line 99 and line 101 with exactly one rectangle
-   objects. You may want to use the rectangle-properties to set the
-   line numbers manually. Then execute it via \GxsmMenu{Math/Filter
-   2D/Line Interpol}.
-
-b) The automatic mode assumes a fairly well flatened image with only
-   distorted single lines. Mark the reference area including the
-   distorted lines using the rectangle object and call
-   \GxsmMenu{Math/Filter 2D/Line Interpol}. It will ask for an
-   threashold, which is used to determine if a line is distored,
-   therefore it compares the average Z withing the marked X range of
-   any line in the mared Y range and the line before.
-
-% OptPlugInSources
-The active channel is used as data source.
-
-% OptPlugInObjects
-
-% OptPlugInDest
-The computation result is placed into an existing math channel, else
-into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-% OptPlugInNotes
-The X position and size of the rectangle does not matter at all for method (a).
-
-
-%% OptPlugInHints
-%Any tips and tricks?
+See the Lineinterpol plug-in (\GxsmMenu{Math/Filter 2D/Lineinterpol}).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -1049,6 +1049,7 @@ class AgentLoopMixin:
                         st["finished_t"] = time.time()
                         st["map_due"] = time.time() + MAP_REFRESH_AFTER_S
                     st.update(scanning=True, settings=None, y=-1, hazards=set(), live_ids=[])
+                    self.runner.invalidate_channel_roles()          # channels are set up by the HwI at scan start
                     if getattr(self, "_ag_scanwatch", None) is not None:
                         self._ag_scanwatch.marks = {"scan": None, "items": []}     # marks belong to one scan
                     w.afm_mode = w.afm_mode and busy

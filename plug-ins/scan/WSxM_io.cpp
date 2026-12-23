@@ -37,32 +37,42 @@
 % PlugInName: WSxM_io
 % PlugInAuthor: Thorsten Wagner
 % PlugInAuthorEmail: stm@users.sf.net
-% PlugInMenuPath: File/Im,Export/WXsM
+% PlugInMenuPath: File/Import/WSxM
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Data import/export of the WSxM data format (version 2) used by Nanotec
-Electronica.
+Import and export of the WSxM data format (Nanotec Electronica, topography files \file{.top}).
 
 % PlugInUsage
-Call it from \GxsmMenu{File/Im,Export/WXsM}. Also a normal open or
-drag- and drop action from gmc, nautilus or Netscape (URL) will
-automatic import WSxM files. 
-Plugin uses nc2top to export WSxM files. Therefor, it saves a .nc file first, and then runs nc2top.
-If you want, you can change the path of nc2top in the configuration menu, and you can also set if the .nc files shall be deleted after conversion
+Call it from \GxsmMenu{File/Import/WSxM} or \GxsmMenu{File/Export/WSxM}. A normal open or
+drag and drop action also imports WSxM files automatically (extension \file{.top}).
 
+\pifield{Export}
+The export writes the \file{.top} file directly (since 2026-12-22; the external \cmd{nc2top} converter and its
+temporary \file{.nc} file are no longer needed). It saves the current layer of the active scan as a 16 bit
+WSxM topography image: the data range $[z_{\min}, z_{\max}]$ is mapped onto $[-32768, 32767]$,
+\[ n = \operatorname{round}\!\left(\frac{z - z_{\min}}{z_{\max} - z_{\min}}\cdot 65535\right) - 32768, \]
+and the header gives \texttt{Z Amplitude} $= z_{\max} - z_{\min}$ in the channel unit, \texttt{Maximum} and
+\texttt{Minimum}, the scan size (\texttt{X/Y Amplitude}), offset, rotation, bias, current set point, the scan
+comment and the instrument type. Data are little endian and point mirrored at the image centre, as WSxM expects.
+
+\pifield{Import}
+The import reads 16 bit (default), \texttt{float} or \texttt{double} images. It takes the scan size from
+\texttt{X/Y Amplitude} and scales 16 bit data with \texttt{Z Amplitude} and \texttt{Minimum}; lengths given in
+nm, pm or \textmu m are converted to \AA.
 
 % OptPlugInRefs
 \GxsmWebLink{www.nanotec.es}
 
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-The import algorithm is not complete yet. You will get the image, but the scan data are only fake.
+% OptPlugInKnownBugs
+Only the current layer and time frame are exported; WSxM movies (\file{.mpp}) and CITS spectroscopy images
+(\file{.gsi}) are not written (the old \cmd{nc2top} converter could). The import ignores the WSxM image
+processes list. Export and the new import scaling were tested offline only (2026-12-22): please check one file
+in WSxM.
 
 % OptPlugInNotes
-DnD and URL drops are not tested.
-
-%% OptPlugInHints
-%Any tips and tricks?
+The plug-in has nothing to configure any more. DnD and URL drops are not tested.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -142,12 +152,12 @@ GxsmPlugin WSxM_im_export_pi = {
 
 // Text used in Aboutbox, please update!!
 static const char *about_text = N_("Gxsm file import/export plugin for WSxM files\n\n"
-                                   "This plugin writes in WSxM datafiles using nc2top"
+                                   "Reads and writes WSxM topography files (.top) directly\n"
+                                   "(no external nc2top converter needed since 2026-12-22)."
                                    );
 
 static const char *file_mask = "*.top";
 
-char converter[WSXM_MAXCHARS];
 
 // Symbol "get_gxsm_plugin_info" is resolved by dlsym from Gxsm, used to get Plugin's info!! 
 // Essential Plugin Function!!
@@ -207,61 +217,13 @@ static void WSxM_im_export_about(void)
 }
 
 // configure-Function
+// 2026-12-22: the export writes .top files directly (nc2top converter path and temp .nc option removed)
 static void WSxM_im_export_configure(void)
 {
-        if(WSxM_im_export_pi.app){
-		XsmRescourceManager xrm("WSXM_IM_EXPORT");
-		GtkWidget *checkbox;
-		GtkDialogFlags flags =  (GtkDialogFlags) (GTK_DIALOG_MODAL | GTK_DIALOG_DESTROY_WITH_PARENT);
-		GtkWidget *dialog = gtk_dialog_new_with_buttons (N_("WSxM Import/Export Plugin Configuration"),
-								 GTK_WINDOW (main_get_gapp()->get_app_window ()),
-								 flags,
-								 _("_OK"),
-								 GTK_RESPONSE_ACCEPT,
-								 _("_Cancel"),
-								 GTK_RESPONSE_REJECT,
-								 NULL);
-		BuildParam bp;
-		gtk_box_append (GTK_BOX (gtk_dialog_get_content_area (GTK_DIALOG (dialog))), bp.grid);
-		
-		snprintf (converter, WSXM_MAXCHARS,"%s", xrm.GetStr ("converter_path", "0"));
-		GtkWidget *input = bp.grid_add_input ("Converter Path");
-		bp.new_line ();
-		
-		checkbox=gtk_check_button_new_with_label ("Delete temporary .nc files");
-		gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON(checkbox),xrm.GetBool ("remove_temp",FALSE));
-
-		bp.grid_add_widget (checkbox);
-		bp.new_line ();
-
-		if (!strcmp(converter,"")||!strcmp(converter,"0")){
-                        snprintf(converter,WSXM_MAXCHARS,"/usr/local/bin/./nc2top");
-		}
-                
-		gtk_entry_buffer_set_text (GTK_ENTRY_BUFFER (gtk_entry_get_buffer (GTK_ENTRY (input))), converter, -1);
-
-		gtk_widget_show (dialog);
-
-                int response = GTK_RESPONSE_NONE;
-                g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data_no_destroy), &response);
-        
-                // FIX-ME GTK4 ??
-                // wait here on response
-                while (response == GTK_RESPONSE_NONE)
-                        while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
-		
-		bool deltemp;		
-
-		deltemp=gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON(checkbox));
-		snprintf (converter,WSXM_MAXCHARS, "%s", gtk_entry_buffer_get_text (GTK_ENTRY_BUFFER (gtk_entry_get_buffer (GTK_ENTRY (input)))));
-
-		gtk_window_destroy (GTK_WINDOW(dialog));
-
-		xrm.Put("converter_path",converter);
-		xrm.PutBool ("remove_temp",deltemp);
-
-	}
-
+        if(WSxM_im_export_pi.app)
+                WSxM_im_export_pi.app->message("WSxM Import/Export Plugin:\n"
+                                                "nothing to configure. The export writes WSxM .top files directly\n"
+                                                "(current layer, 16 bit, Z range and scan parameters in the header).");
 }
 
 // cleanup-Function, make sure the Menustrings are matching those above!!!
@@ -306,6 +268,28 @@ private:
 };
 
 // d2d import :=)
+// 2026-12-22: parse a WSxM header value like "123.45 nm" or "1.2 \xc5" (Latin-1 Angstrom sign).
+// Returns the value; lengths are returned in Angstrom (*is_len = TRUE). fac (optional) gets the factor
+// from the header unit to the returned unit.
+static double wsxm_value_to_AA (const char *s, gboolean *is_len, double *fac){
+        gchar *t = g_strdup (s);
+        for (gchar *c=t; *c; ++c) if (*c == ',') *c = '.';
+        gchar *end = NULL;
+        double v = g_ascii_strtod (t, &end);
+        double f = 1.;
+        gboolean len = FALSE;
+        const gchar *u = end ? end : "";
+        while (*u == ' ') ++u;
+        if (!strncmp (u, "nm", 2))                                        { f = 10.;    len = TRUE; }
+        else if (!strncmp (u, "pm", 2))                                   { f = 0.01;   len = TRUE; }
+        else if (!strncmp (u, "um", 2) || !strncmp (u, "\xb5m", 2) || !strncmp (u, "\xc2\xb5m", 3)) { f = 1e4; len = TRUE; }
+        else if (!strncmp (u, "\xc5", 1) || !strncmp (u, "\xc3\x85", 2) || !strcmp (u, "A") || !strncmp (u, "A ", 2) || !strncmp (u, "AA", 2)) { f = 1.; len = TRUE; }
+        g_free (t);
+        if (is_len) *is_len = len;
+        if (fac) *fac = f;
+        return v * f;
+}
+
 FIO_STATUS WSxM_ImExportFile::Read(xsm::open_mode mode){
 	FIO_STATUS ret;
 	gchar *fname=NULL;
@@ -368,55 +352,79 @@ FIO_STATUS WSxM_ImExportFile::WSxMRead(const char *fname){
 	HeaderRead (&header,pSourceFile);
 
 	// close file and open it again in binary mode
+	fclose (pSourceFile);   // 2026-12-22: the text mode handle was never closed
 	pSourceFile = fopen (szSourceFileName,"rb");
 	if (pSourceFile == NULL){
+		HeaderDestroy (&header);
 		return FIO_OPEN_ERR;
         }
-		
+
 
         int iCol, iRow, iNumCols, iNumRows;
-        int maxDim;
-	short buffer;
-	char szComments[100] = "";
 
 	iNumCols = (int) HeaderGetAsNumber (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_NUM_COLUMNS);
 	iNumRows = (int) HeaderGetAsNumber (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_NUM_ROWS);
-        //printf("WSXM_IO_read: header size: %i\n",HeaderGetSize(&header));
-        //printf( "WSXM_IO_read: rows: %i\n",iNumRows);
-        //printf( "WSXM_IO_read: cols: %i\n",iNumCols);
-	// Lets allocate some memory for the scan data.The data of the type short
-	maxDim = iNumCols>iNumRows?iNumCols:iNumRows;
-        scan->mem2d->Resize (
-                             iNumCols,
-                             iNumRows,
-                             ZD_SHORT
-                             );
+	if (iNumCols < 1 || iNumRows < 1){
+		HeaderDestroy (&header);
+		fclose (pSourceFile);
+		return FIO_INVALID_FILE;
+	}
+
+	// 2026-12-22: use the header scaling (X/Y Amplitude, Z Amplitude, Minimum) and data type
+	// (short (default), float or double); lengths are converted to Angstrom.
+	char szValue[WSXM_MAXCHARS];
+	int bytes = 2;
+	gboolean is_double = FALSE, is_float = FALSE;
+	if (HeaderGetAsString (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_DATA_TYPE, szValue) == 0){
+		if (!g_ascii_strncasecmp (szValue, "double", 6)) { is_double = TRUE; bytes = 8; }
+		else if (!g_ascii_strncasecmp (szValue, "float", 5)) { is_float = TRUE; bytes = 4; }
+	}
+	gboolean z_is_len = FALSE, x_is_len = FALSE, y_is_len = FALSE;
+	double z_fac = 1.;   // multiplier from the header unit to the GXSM unit (Angstrom for lengths)
+	double zamp = 0., rx = iNumCols, ry = iNumRows, zmin = 0.;
+	if (HeaderGetAsString (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_Z_AMPLITUDE, szValue) == 0)
+		zamp = wsxm_value_to_AA (szValue, &z_is_len, &z_fac);
+	if (HeaderGetAsString (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_X_AMPLITUDE, szValue) == 0){
+		double v = wsxm_value_to_AA (szValue, &x_is_len, NULL);
+		if (x_is_len && v > 0.) rx = v;
+	}
+	if (HeaderGetAsString (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_Y_AMPLITUDE, szValue) == 0){
+		double v = wsxm_value_to_AA (szValue, &y_is_len, NULL);
+		if (y_is_len && v > 0.) ry = v;
+	}
+	if (HeaderGetAsString (&header, IMAGE_HEADER_MISC_INFO, IMAGE_HEADER_MISC_INFO_MINIMUM, szValue) == 0)
+		zmin = g_ascii_strtod (szValue, NULL) * z_fac;   // plain number in the Z Amplitude unit
+
+        scan->mem2d->Resize (iNumCols, iNumRows, ZD_FLOAT);
         scan->data.s.nx = iNumCols;
         scan->data.s.ny = iNumRows;
-        PI_DEBUG (DBG_L2, "WSXM_IO_read: Memory set to short.\n");
-	// this is mandatory.
 	scan->data.s.ntimes  = 1;
 	scan->data.s.nvalues = 1;
-        PI_DEBUG (DBG_L2, "WSXM_IO_read: only one layer.\n");
 
   	/* Set the position of file pointer after the image header */
-	fseek (pSourceFile, -iNumCols*iNumRows*sizeof(short), SEEK_END);
-        PI_DEBUG (DBG_L2, "WSXM_IO_read: set file pointer to beginning of binary data.\n");
-	// printf("WSxM header size: %i\n",HeaderGetSize(&header));
-	// Do not HeaderGetSize() because it does return the wrong number !!!
+	fseek (pSourceFile, -(long)iNumCols*iNumRows*bytes, SEEK_END);
 
-	/* Reads a point from the source file and writes it to the memory */
+	/* Reads a point from the source file and writes it to the memory (little endian data, point mirrored) */
 	for (iRow=0; iRow<iNumRows; iRow++)
-                {
-                        for (iCol=0; iCol<iNumCols; iCol++)
-                                {
-                                        fread (&buffer, sizeof (short), 1, pSourceFile);
-                                        scan->mem2d->PutDataPkt (
-                                                                 (double)buffer,
-                                                                 iNumCols-iCol-1, iNumRows-iRow-1); 
-                                        // You need to mirror the image in the center
-				}
+                for (iCol=0; iCol<iNumCols; iCol++){
+                        unsigned char b[8];
+                        if (fread (b, 1, bytes, pSourceFile) != (size_t)bytes) break;
+                        double z;
+                        if (is_double){
+                                double d; memcpy (&d, b, 8); z = d * z_fac;
+                        } else if (is_float){
+                                float d; memcpy (&d, b, 4); z = d * z_fac;
+                        } else {
+                                short raw = (short)(b[0] | (b[1] << 8));
+                                z = zamp > 0. ? zmin + ((double)raw + 32768.) / 65535. * zamp : (double)raw;
+                        }
+                        scan->mem2d->PutDataPkt (z, iNumCols-iCol-1, iNumRows-iRow-1);
                 }
+	if (z_is_len){
+		UnitObj *u = main_get_gapp()->xsm->MakeUnit ("AA", "Z");
+		scan->data.SetZUnit (u);
+		delete u;
+	}
 	PI_DEBUG (DBG_L2, "WSXM_IO_read: Data has been read succesfully!\n");
 	// put some usefull values in the ui structure
 	if(getlogin()){
@@ -433,7 +441,7 @@ FIO_STATUS WSxM_ImExportFile::WSxMRead(const char *fname){
 	g_free (tmp);
 	scan->data.ui.SetName (fname);
 	scan->data.ui.SetOriginalName (fname);
-	scan->data.ui.SetType ("WSxM Type: SHORT ");
+	scan->data.ui.SetType (is_double ? "WSxM Type: DOUBLE " : is_float ? "WSxM Type: FLOAT " : "WSxM Type: SHORT ");
 	tmp = g_strconcat (scan->data.ui.comment,
 			   "Imported by gxsm WSxM import plugin from:\n",
 			   fname,
@@ -441,12 +449,12 @@ FIO_STATUS WSxM_ImExportFile::WSxMRead(const char *fname){
 	scan->data.ui.SetComment (tmp);
 	g_free (tmp);
 
-	// initialize scan structure -- this is a minimum example
-	scan->data.s.dx = 1;
-	scan->data.s.dy = 1;
+	// scan geometry from the header (pixels if the header has no length units)
+	scan->data.s.rx = rx;
+	scan->data.s.ry = ry;
+	scan->data.s.dx = rx / scan->data.s.nx;
+	scan->data.s.dy = ry / scan->data.s.ny;
 	scan->data.s.dz = 1;
-	scan->data.s.rx = scan->data.s.nx;
-	scan->data.s.ry = scan->data.s.ny;
 	scan->data.s.x0 = 0;
 	scan->data.s.y0 = 0;
 	scan->data.s.alpha = 0;
@@ -475,10 +483,11 @@ FIO_STATUS WSxM_ImExportFile::WSxMRead(const char *fname){
   ----------------------------------------------------------------------*/
 
 FIO_STATUS WSxM_ImExportFile::Write(){
+	// 2026-12-22: native WSxM .top writer (replaces the external nc2top converter, which used the retired
+	// netCDF C++ legacy API). Writes the current layer (time frame 0) as 16 bit WSxM topography file:
+	// ASCII header (WSxM_header.cpp) + little endian int16 data. The data range [min, max] is mapped onto
+	// [-32768, 32767]; "Z Amplitude" = max - min in the channel unit, as WSxM expects for short data.
 	const gchar *fname;
-	char ncfile[WSXM_MAXCHARS];
-	char command[WSXM_MAXCHARS];
-	bool saved=false;
 	if(strlen(name)>0)
 		fname = (const char*)name;
 	else
@@ -486,65 +495,110 @@ FIO_STATUS WSxM_ImExportFile::Write(){
 	if (fname == NULL) return FIO_NO_NAME;
 
 	// check if we like to handle this
-	if (strncmp(fname+strlen(fname)-4,".top",4))
+	if (strlen(fname) < 4 || strncmp(fname+strlen(fname)-4,".top",4))
 		return FIO_NOT_RESPONSIBLE_FOR_THAT_FILE;
 
+	Mem2d *m = scan->mem2d;
+	const int nx = m->GetNx ();
+	const int ny = m->GetNy ();
+	if (nx < 1 || ny < 1)
+		return FIO_WRITE_ERR;
 
-        XsmRescourceManager xrm("WSXM_IM_EXPORT");
-        snprintf(ncfile,strlen(fname)-3,"%s",fname);
-        strcat(ncfile,".nc");
+	double lo = m->GetDataPkt (0, 0), hi = lo;
+	for (int y=0; y<ny; ++y)
+		for (int x=0; x<nx; ++x){
+			double v = m->GetDataPkt (x, y);
+			if (v < lo) lo = v;
+			if (v > hi) hi = v;
+		}
+	const double dz   = scan->data.s.dz;
+	const double span = hi > lo ? hi - lo : 1.;
 
-        FILE *testfile=fopen(ncfile,"r"); //test if nc file exists. if it does dont overwrite it.
-        FIO_STATUS state;
-        if (testfile==NULL)
-                {
-                        PI_DEBUG (DBG_L2, "Saving temporary file as nc");
-                        saved =true;
-                        NetCDF file(scan,ncfile);
-                        state= file.Write();
-                        if (state!=FIO_OK)
-                                {
-                                        PI_DEBUG (DBG_L2, "ERROR: write error");
-                                        return FIO_WRITE_ERR;
-                                }
-                }
-        else fclose(testfile);
+	const gchar *zalias = (scan->data.Zunit && scan->data.Zunit->Alias ()) ? scan->data.Zunit->Alias () : "1";
+	const gboolean is_length = !strcmp (zalias, "AA") || !strcmp (zalias, "nm") || !strcmp (zalias, "um");
 
+	WSxM_HEADER header;
+	HeaderInit (&header);
+	gchar buf[WSXM_MAXCHARS];
 
+	// General Info
+	snprintf (buf, WSXM_MAXCHARS, "%s", is_length ? "TOPO"
+		  : (scan->data.Zunit && scan->data.Zunit->Label ()) ? scan->data.Zunit->Label () : "DATA");
+	HeaderAddValue (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_ACQ_CHANNEL, buf);
+	snprintf (buf, WSXM_MAXCHARS, "%s", strlen (xsmres.InstrumentType) ? xsmres.InstrumentType : "STM");
+	HeaderAddValue (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_HEAD_TYPE, buf);
+	snprintf (buf, WSXM_MAXCHARS, "%d", nx);
+	HeaderAddValue (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_NUM_COLUMNS, buf);
+	snprintf (buf, WSXM_MAXCHARS, "%d", ny);
+	HeaderAddValue (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_NUM_ROWS, buf);
+	ClearString (buf); SetUnit (buf, (gchar*)zalias, (hi-lo)*dz); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_GENERAL_INFO, IMAGE_HEADER_GENERAL_INFO_Z_AMPLITUDE, buf);
 
-        snprintf(converter,WSXM_MAXCHARS,"%s",xrm.GetStr ("converter_path", "0"));
-        if (!strcmp(converter,"")||!strcmp(converter,"0"))WSxM_im_export_configure(); // if no converter path was specified, run config menu
-	
-	
-
-
-        //check if nc2top was found
-        testfile=fopen(converter,"r");
-        if (testfile==NULL) { 
-                //	PI_DEBUG (DBG_L2, "ERROR: could not find converter");
-                printf("ERROR: could not find converter");
-                return FIO_WRITE_ERR;
+	// Miscellaneous
+	snprintf (buf, WSXM_MAXCHARS, "%f", hi*dz); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_MISC_INFO, IMAGE_HEADER_MISC_INFO_MAXIMUM, buf);
+	snprintf (buf, WSXM_MAXCHARS, "%f", lo*dz); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_MISC_INFO, IMAGE_HEADER_MISC_INFO_MINIMUM, buf);
+	if (scan->data.ui.comment && strlen (scan->data.ui.comment)){
+		snprintf (buf, WSXM_MAXCHARS-8, "%s", scan->data.ui.comment);
+		for (gchar *c=buf; *c; ++c) if (*c=='\n' || *c=='\r') *c=' ';   // one header line
+		HeaderAddValue (&header, IMAGE_HEADER_MISC_INFO, IMAGE_HEADER_MISC_INFO_COMMENTS, buf);
 	}
-        else fclose(testfile);
-        snprintf(command, WSXM_MAXCHARS, "%s -v \"%s\" \"%s\"", converter, ncfile, fname);
+	snprintf (buf, WSXM_MAXCHARS, "GXSM4 WSxM_io %s", VERSION);
+	HeaderAddValue (&header, IMAGE_HEADER_MISC_INFO, IMAGE_HEADER_MISC_INFO_SAVEDWITH, buf);
 
-        int error=system(command); // run converter)
+	// Control
+	ClearString (buf); SetUnit (buf, (gchar*)"AA", scan->data.s.rx); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_X_AMPLITUDE, buf);
+	ClearString (buf); SetUnit (buf, (gchar*)"AA", scan->data.s.ry); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_Y_AMPLITUDE, buf);
+	ClearString (buf); SetUnit (buf, (gchar*)"AA", scan->data.s.x0); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_X_OFFSET, buf);
+	ClearString (buf); SetUnit (buf, (gchar*)"AA", scan->data.s.y0); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_Y_OFFSET, buf);
+	ClearString (buf);
+	if (scan->data.s.Current > -9.999e10)
+		SetUnit (buf, (gchar*)"nA", scan->data.s.Current);
+	else if (scan->data.s.SetPoint > -9.999e10)
+		SetUnit (buf, (gchar*)"V", scan->data.s.SetPoint);
+	else
+		SetUnit (buf, (gchar*)"V", 0.0);
+	ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_SET_POINT, buf);
+	ClearString (buf); SetUnit (buf, (gchar*)"V", scan->data.s.Bias > -9.999e10 ? scan->data.s.Bias : 0.); ReplaceChar (buf);
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_BIAS, buf);
+	snprintf (buf, WSXM_MAXCHARS, "1.0");
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_Z_GAIN, buf);
+	snprintf (buf, WSXM_MAXCHARS, "%g %c", scan->data.s.alpha, 176); ReplaceChar (buf);  // Latin-1 degree sign, as WSxM
+	HeaderAddValue (&header, IMAGE_HEADER_CONTROL, IMAGE_HEADER_CONTROL_ROTATION, buf);
 
-        if (error !=0) 
-                {
-                        //	PI_DEBUG (DBG_L2, "ERROR: converter error");
-                        printf("ERROR: converter error");
-                        return FIO_STATUS(error);
-                }
+	// write header (ASCII), then the binary data
+	FILE *f = fopen (fname, "wt");
+	if (!f){
+		HeaderDestroy (&header);
+		return FIO_OPEN_ERR;
+	}
+	HeaderWrite (&header, f);
+	HeaderDestroy (&header);
+	fclose (f);
 
-
-        if (xrm.GetBool ("remove_temp",FALSE) && saved==true)	//remove temp file
-                {	
-                        snprintf(command,WSXM_MAXCHARS,"rm -rf \"%s\"",ncfile);
-                        system(command);
-                }
-
-        return FIO_OK; 
+	f = fopen (fname, "ab");
+	if (!f)
+		return FIO_OPEN_ERR;
+	// WSxM stores the image point mirrored at the centre (as the reader below and nc2top did)
+	for (int y=0; y<ny; ++y)
+		for (int x=0; x<nx; ++x){
+			double v = (m->GetDataPkt (nx-1-x, ny-1-y) - lo) / span * 65535. - 32768.;
+			long iv = lround (v);
+			if (iv < -32768) iv = -32768;
+			if (iv >  32767) iv =  32767;
+			unsigned short u = (unsigned short)(short)iv;
+			unsigned char le[2] = { (unsigned char)(u & 0xff), (unsigned char)(u >> 8) };   // little endian
+			fwrite (le, 1, 2, f);
+		}
+	int err = ferror (f);
+	fclose (f);
+	return err ? FIO_WRITE_ERR : FIO_OK;
 }
 
 

@@ -35,43 +35,37 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: OpenCV Re-Center Feature
-
 % PlugInName: opencvrecenter
-
 % PlugInAuthor: Percy Zahl
-
 % PlugInAuthorEmail: zahl@users.sf.net
-
-% PlugInMenuPath: Math/Statistics/Opencvrecenter
+% PlugInMenuPath: Math/Statistics/feature recenter
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 The OpenCV Recenter Feature identifies the most likely position of a
-given template feature (hold in a Channel set to Mode-X) in the active
-channel and sets the Scan-Offset to the resulting position.
+given template feature (held in a channel set to Mode-X) in the active
+channel and sets the scan offset (X0, Y0) to the resulting position.
+Both images are normalized to $0 \dots 1$ (min \dots max), matched with
+OpenCV \texttt{matchTemplate} (method CCOEFF\_NORMED), and the peak of
+the match map $M^3$ above the threshold 0.9 is taken. A point marker
+``Center'' is placed there.
 
 % PlugInUsage
-Call it from Gxsm Math/Statistics menu.
+Set the template channel to Mode-X, activate the scan to search in and
+call \GxsmMenu{Math/Statistics/feature recenter}. There is no dialog;
+the parameters are fixed (threshold 0.9, method 5).
 
 % OptPlugInSources
-The active channel is used as data source. Channel set to X-Mode is used as template.
-
-% OptPlugInObjects
+The active channel is used as data source. The channel set to Mode-X
+is used as template.
 
 % OptPlugInDest
-The computation result of matching threasholds is placed into an new math channel for reference.
+The thresholded match map is placed into a math channel for reference.
+The main scan offset is changed if a match is found.
 
-%% OptPlugInConfig
-
-%% OptPlugInFiles
-
-%% OptPlugInRefs
-
-%% OptPlugInKnownBugs
-
-%% OptPlugInNotes
-
-% OptPlugInHints
-
+% OptPlugInNotes
+Only built if OpenCV is found.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

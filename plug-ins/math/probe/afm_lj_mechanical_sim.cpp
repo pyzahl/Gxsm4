@@ -35,62 +35,59 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: AFM (NC-AFM) mechanical tip apex/molecule imaging simulations
-% PlugInName:afm_lj_mechanical_sim
+% PlugInName: afm_lj_mechanical_sim
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Probe/AFM_mechanical_sim
+% PlugInMenuPath: Math/Probe/AFM Mechanical Simulation
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Simulating NC-AFM images and force curves. Based on publication:
-
-PHYSICAL REVIEW B 90, 085421 (2014)
-Mechanism of high-resolution STM/AFM imaging with functionalized tips
-Prokop Hapala --Institute of Physics, Academy of Sciences of the Czech Republic, v.v.i., Cukrovarnick a 10, 162 00 Prague, Czech Republic;
-Georgy Kichin, Christian Wagner, F. Stefan Tautz, and Ruslan Temirov -- Peter Gr\"unberg Institut (PGI-3), Forschungszentrum J\"ulich, 52425 J\"ulich, Germany
-and J\"ulich Aachen Research Alliance (JARA), Fundamentals of Future Information Technology, 52425 J\"ulich, Germany;
-Pavel Jelinek -- Institute of Physics, Academy of Sciences of the Czech Republic, v.v.i., Cukrovarnick a 10, 162 00 Prague, Czech Republic and Graduate School of Engineering, Osaka University 2-1, Yamada-Oka, Suita, Osaka 565-0871, Japan
-
-High-resolution atomic force microscopy (AFM) and scanning tunneling microscopy (STM) imaging with
-functionalized tips is well established, but a detailed understanding of the imaging mechanism is still missing. We
-present a numerical STM/AFM model, which takes into account the relaxation of the probe due to the tip-sample
-interaction. We demonstrate that the model is able to reproduce very well not only the experimental intra- and
-intermolecular contrasts, but also their evolution upon tip approach. At close distances, the simulations unveil a
-significant probe particle relaxation towards local minima of the interaction potential. This effect is responsible
-for the sharp submolecular resolution observed in AFM/STM experiments. In addition, we demonstrate that sharp
-apparent intermolecular bonds should not be interpreted as true hydrogen bonds, in the sense of representing
-areas of increased electron density. Instead, they represent the ridge between two minima of the potential energy
-landscape due to neighboring atoms.
-
-and
-
-related Supplementary Material: The mechanism of high-resolution STM/AFM imaging with functionalized tips.
+Simulates NC-AFM images and force curves with a flexible (relaxing)
+probe particle at the tip apex, following the model of Hapala et al.,
+Phys.\ Rev.\ B 90, 085421 (2014) (see references). The sample is an
+atomic model read from a file; the tip--sample interaction is a
+Lennard-Jones (L-J) model, optionally plus Coulomb, and the probe
+particle is attached by a lateral spring. For each tip height $z$ (from
+the start height down in steps of $dz$) a set of layers is computed:
+frequency shift [Hz], apex forces (total, L-J, Coulomb, relaxed and
+fixed probe) [pN], probe position X, Y, Z [\AA] and force field
+components.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Probe/AFM mechanical sim}
-
-% OptPlugInSources
-The active channel is used as geometry/size/offset template only. Must be of type DOUBLE.
+Call \GxsmMenu{Math/Probe/AFM Mechanical Simulation} and select the
+model file, calculation mode (NO-OPT, NL-OPT, IPF-NL-OPT, TOPO, CTIS,
+NONE), the interaction model (L-J or L-J+Coulomb) and the probe model in
+the dialog.
 
 % OptPlugInObjects
-Input data file to load as external molecule/structure model.
-
-"model.xyz" type file. 1st line: "N" number of atoms, 2nd line comment/name/info -- ignored.
-Then atom 1...N in following lines. Format:
-
-El X Y Z   
+Input data file to load as external molecule/structure model:
+a \texttt{model.xyz} type file. 1st line: number of atoms $N$, 2nd line
+comment / name / info (ignored). Then atoms 1 \dots $N$, one per line:
+\begin{verbatim}
+El X Y Z [C]
  C 0 0 0
  O 2.365 0.213 0.03
 Cu 0.1 0.7 -3.5
-...   
-
-El=Element Symbol, mut be two characters like " C" " O" "Cu", then X Y Z  coordinates in Angstroem
+...
+\end{verbatim}
+El is the element symbol, two characters like `` C'', `` O'', ``Cu'',
+then the X Y Z coordinates in \AA{} and an optional partial charge C
+[e]. The model is centered and shifted so that the top most atom is at
+$Z = -1$\,\AA.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel (double, one layer per result quantity
+and one time frame per $z$).
 
-% OptPlugInConfig
-The PlugIn configurator...
+% OptPlugInRefs
+P. Hapala, G. Kichin, C. Wagner, F. S. Tautz, R. Temirov, P. Jel\'inek,
+\emph{Mechanism of high-resolution STM/AFM imaging with functionalized
+tips}, Phys.\ Rev.\ B 90, 085421 (2014), and its Supplementary Material.
 
+% OptPlugInNotes
+Not built in GXSM4 (commented out in the meson plug-in list).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

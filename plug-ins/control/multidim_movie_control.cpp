@@ -37,29 +37,29 @@
 
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Multi Dimensional Movie Control
-% PlugInName: Multidim_Movie_Control
+% PlugInName: multidim_movie_control
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionMovie Control
+% PlugInMenuPath: Windows/Movie Control
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Convenience panel for Multi Dimensional Movie Control and playback.
+Convenience panel for multi dimensional movie control and playback: it steps or plays
+through the layers (value dimension) and the time frames of the active scan.
 
-\GxsmScreenShot{Multidim_Movie_Control}{The CCD Control window.}
+\GxsmScreenShot{Multidim_Movie_Control}{The Multi Dimensional Movie Control window.}
 
-%% PlugInUsage
-%Write how to use it.
+% PlugInUsage
+Open the panel via \GxsmMenu{Windows/Movie Control}.
+Select the displayed \GxsmEmph{Layer} and \GxsmEmph{Time} frame with the entries or sliders,
+or use the play, stop and rewind buttons next to each to play through that dimension.
+\GxsmEmph{Delay} sets the time between frames in ms (default 20\,ms), the play mode
+selects \GxsmEmph{Once}, \GxsmEmph{Loop} or \GxsmEmph{Rock} (back and forth), and
+\GxsmEmph{Contineous AutoDisp} runs the auto display for every frame.
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInRefs
-
-%% OptPlugInKnownBugs
-
-%% OptPlugInNotes
-%If you have any additional notes
-
+% OptPlugInNotes
+The controls are frozen while a scan is running.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

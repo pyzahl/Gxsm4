@@ -3,7 +3,12 @@
  * this is a LaTeX style section used for auto generation of the PlugIn Manual 
  * Chapter. Add a complete PlugIn documentation inbetween the Begin/End marks!
  * All "% PlugInXXX" commentary tags are mandatory
- * All "% OptPlugInXXX" tags are optional
+ * All "% OptPlugInXXX" tags are optional; write a tag as "%% ..." to disable it
+ * PlugInStatus: current | needs-review | experimental | legacy, PlugInReviewed: date of the last review (GXSM4 manual, 2026-12)
+ * Markup: plain LaTeX; for GUI labels use \gui{Label} (as the program shows it), \cmd{...} for things to type,
+ * \file{...} for files, \begin{tip}/\begin{note}/\begin{caution} ... \end{...} for boxes, and
+ * \GxsmScreenShot{name}{caption} with the image in docs/manual/figures/plugins/name.png.
+ * Extract and check: make -C docs/manual plugins | check-docs   (docs/manual/tools/plugin_docs.py)
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: replace this with a intuitive and short caption!
@@ -11,6 +16,8 @@
 % PlugInAuthor: Free Willy
 % PlugInAuthorEmail: freewilly@ocean.org
 % PlugInMenuPath: Math/Misc/My PlugIn
+% PlugInStatus: needs-review
+% PlugInReviewed: YYYY-MM-DD
 
 % PlugInDescription
 A brief description goes here.

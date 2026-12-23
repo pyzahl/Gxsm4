@@ -37,15 +37,21 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/ASCII
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:ascii_data_im_export}
-The \GxsmEmph{ascii\_data\_im\_export} plug-in supports reading of ASCII data files.
+The \GxsmEmph{ascii\_data\_im\_export} plug-in reads and writes plain ASCII data files.
 
-It auto detects the text header "Reuben-NSNOM" as described below -- if this fails, it attempts to auto read a plain matrix of values, line by line.
-Space or "CSV" separated numbers, dimensions are auto determined by max elements per line and number of lines found. File extension must be ".asc" or ".csv".
+On import it first looks for the simple text header "Reuben-NSNOM" described below. Lengths in this header are
+in micrometers (um); the scan is centered at the origin and the X/Y/Z units are set to um.
+If no header is found, it reads a plain matrix of values line by line:
+numbers separated by spaces, tabs, commas, semicolons or quotes; the dimensions are taken from the maximum
+number of elements per line and the number of lines found (pixel spacing 1\,\AA).
+The file extension must be \file{.asc} or \file{.csv}.
 
-Special but simple text header "Reuben-NSNOM" is suggested. Here is a sample file:
+The simple text header "Reuben-NSNOM" is suggested. Here is a sample file:
 
 {\tiny
 \begin{verbatim}
@@ -91,8 +97,11 @@ end
 }
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/ASCII}. 
-Only import direction is implemented.
+Call \GxsmMenu{File/Import/ASCII} or \GxsmMenu{File/Export/ASCII}, or simply open or save a file with the
+extension \file{.asc} (import also \file{.csv}): the file type is detected automatically.
+
+The export writes the raw data values of the active channel as a plain matrix (one line per scan line,
+values separated by spaces), without any header. Only the \file{.asc} extension is accepted for export.
 
 %% OptPlugInKnownBugs
 %Not yet tested.

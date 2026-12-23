@@ -36,34 +36,43 @@
 % PlugInName: rotate
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Transformation/Rotate
+% PlugInMenuPath: Math/Transformations/Rotate
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 To rotate a selected area select a \GxsmEmph{Rectangle} of the area to
-be rotated into. Think inverse, the result is the cropped area of the
+be rotated into. Think inverse: the result is the cropped area of the
 source scan, which is rotated before around the center of the selected
-area. If needed data points are outside, they are replaced by the
-value found a the closed edge.
+area. With the angle $\varphi$ and the offset $(d_x, d_y)$ of a result
+pixel from the area center $\vec c$ the source is sampled (interpolated)
+at
+\[ x = c_x + d_x \cos\varphi + d_y \sin\varphi,\qquad
+   y = c_y - d_x \sin\varphi + d_y \cos\varphi, \]
+which rotates the image content clockwise on screen. If needed data
+points are outside, they are replaced by the value found at the closest
+edge. Without a rectangle the whole scan is rotated into a result large
+enough to hold the rotated scan.
 
 % PlugInUsage
-Place a rectangle object and call
-\GxsmMenu{Math/Transformation/Rotate}. It prompts for the rotation
-angle (clockwise) if not set to any other default than zero via the
-PlugIn configurator.
+Place a rectangle object (optional) and call
+\GxsmMenu{Math/Transformations/Rotate}. It prompts for the rotation
+angle (clockwise, degrees) if not set to any other default than zero
+via the plug-in configurator.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-A rectangle object is needed.
+An optional rectangle object selects the area.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 % OptPlugInConfig
-The PlugIn configurator allows to set a default angle. If this is non
+The plug-in configurator allows to set a default angle. If this is non
 zero the user is not prompted for a rotation angle!
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

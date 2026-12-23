@@ -30,9 +30,9 @@ class TipSkillMixin:
         guard = self._ag_stm_guard("tip move to a dip site", force=True)
         if guard and guard.get("stop"):
             return guard
-        geo = ScanGeometry.from_settings(self.runner._scan_settings(0))
+        geo = ScanGeometry.from_settings(self.runner._scan_settings(None))
         loc = geo.world_to_local(*wxy)
-        S = self.runner._scan_settings(0)
+        S = self.runner._scan_settings(None)
         hx, hy = float(S.get("RangeX")) / 2, float(S.get("RangeY")) / 2
         if abs(loc.x_A) > hx - 10 or abs(loc.y_A) > hy - 10:
             return {"error": f"dip site is outside the current frame (local {loc.x_A:.0f}, {loc.y_A:.0f} A) -- "
@@ -149,7 +149,7 @@ class TipSkillMixin:
             busy = self.scan_is_busy_report()
             if busy.get("busy"):
                 return {"stop": "scan/GVP still busy: " + busy.get("reason", "")}
-        loc = ScanGeometry.from_settings(self.runner._scan_settings(0)).world_to_local(center[0], center[1])
+        loc = ScanGeometry.from_settings(self.runner._scan_settings(None)).world_to_local(center[0], center[1])
         guard = self._ag_stm_guard(f"tip move to ({center[0]:.0f}, {center[1]:.0f}) A",
                                    move_A=math.hypot(loc.x_A, loc.y_A))
         if guard and guard.get("stop"):

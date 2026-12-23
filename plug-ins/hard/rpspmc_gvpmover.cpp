@@ -34,22 +34,33 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: RPSPMC PACPLL GVP Mover
+% PlugInDocuCaption: RPSPMC GVP Mover and Slider Control
 % PlugInName: rpspmc_pacpll
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-section Mover
-Mover/Slider analog signal/wave generation via GVP.
+% PlugInMenuPath: Windows/RPSPM Control
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
+Coarse positioning (slider / mover, auto approach) driven by GVP generated wave forms on the RPSPMC analog
+outputs. The window shows as \gui{Mover Control} or \gui{Slider Control}, depending on the configured mode.
+Frames:
+\begin{itemize}
+\item \gui{Auto Approach Timings}: delays and timings of the step series fired during an auto approach;
+\item \gui{Direction \& Action Control}: the step buttons per axis and direction;
+\item \gui{Mover Timing}, \gui{Waveform selection} and \gui{Output Configuration}: wave form, timing, and which
+  output channels drive which axis, with a wave preview;
+\item \gui{Z-Offset Control}.
+\end{itemize}
 
 % PlugInUsage
-
-% OptPlugInRefs
+Configure wave form, timing and output mapping once for the mover hardware; then step with the direction
+buttons or start the auto approach.
 
 % OptPlugInNotes
-
-% OptPlugInHints
+The GPIO configuration frame is a leftover of the DSP mover and has no function with RPSPMC (\gui{no IO with
+RPSPMC}).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

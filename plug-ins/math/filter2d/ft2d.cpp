@@ -51,16 +51,26 @@ longhelp		=2D Fourier Transform
 % PlugInName: ft2d
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sourceforge.net
-% PlugInMenuPath: math-filter2d-sectionFT 2D
+% PlugInMenuPath: Math/Filter 2D/FT 2D
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Two dimensional forward Fourier Transformation. Results in three layers (PSD, Re, Im):
-
-Layer 0 is the Power Spectral Density, layer 1 (Re) and 2 (Im) are the
-Complex numbers of the FT data. This data can be used for reverse
-transformation after (background) stopp and/or pass operations.
+Two dimensional forward Fourier transform (FFTW, real to complex):
+\[ F_{k_x,k_y} = \sum_{x=0}^{N_x-1}\sum_{y=0}^{N_y-1} Z_{x,y}\,
+   e^{-2\pi i \left(k_x x/N_x + k_y y/N_y\right)} . \]
+For a single layer source the result has three layers:
+\begin{itemize}
+\item layer 0: amplitude $|F|/(N_x N_y)$ (called PSD in older versions),
+\item layer 1: $\mathrm{Re}\,F/(N_x N_y)$,
+\item layer 2: $\mathrm{Im}\,F/(N_x N_y)$.
+\end{itemize}
+The zero frequency is moved to the image center. Layers 1 and 2 can be
+used for the inverse transform (IFT 2D) after stop or pass operations.
+For a multi-layer source only the amplitude of each layer is computed.
 
 % PlugInUsage
+Call \GxsmMenu{Math/Filter 2D/FT 2D}. There are no parameters.
 
 %% OptPlugInSection: replace this by the section caption
 %all following lines until next tag are going into this section
@@ -72,14 +82,15 @@ transformation after (background) stopp and/or pass operations.
 
 %% you can repeat OptPlugIn(Sub)Sections multiple times!
 
-%% OptPlugInSources
-%The active channel is used as data source.
+% OptPlugInSources
+The active channel is used as data source.
 
 %% OptPlugInObjects
 %A optional rectangle is used for data extraction...
 
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 %% OptPlugInConfig
 %describe the configuration options of your plug in here!
@@ -90,8 +101,11 @@ transformation after (background) stopp and/or pass operations.
 %% OptPlugInRefs
 %Any references?
 
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
+% OptPlugInKnownBugs
+The left half ($k_x < 0$) is filled by symmetry but without the sign
+change of the imaginary part, so layer 2 there shows $+\mathrm{Im}$
+instead of $-\mathrm{Im}$ of the true spectrum. IFT 2D only reads the
+right half, so the round trip is not affected.
 
 %% OptPlugInNotes
 %If you have any additional notes

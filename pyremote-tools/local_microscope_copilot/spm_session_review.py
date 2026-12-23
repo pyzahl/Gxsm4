@@ -2409,6 +2409,78 @@ ACTION_LOG = "action-log.md"
 NOTES_MARK = "## Notes (operator remarks + analysis notes -- preserved on regeneration)"
 
 
+SECTIONS_FILE = "session-sections.txt"
+SECTION_LINE_RE = re.compile(r"^\s*#?\s*(\d+)\s*[:|]\s*(.+?)\s*$")
+
+
+def _scan_number(name):
+    """Scan number of a scan record name (trailing digits, e.g. 'Au111-3F-Chevron2005' -> 2005).
+
+    Args:
+        name (str): scan name.
+
+    Returns:
+        int | None: the number, None without trailing digits."""
+    m = re.search(r"(\d+)$", name or "")
+    return int(m.group(1)) if m else None
+
+
+def read_sections(folder, scans):
+    """Read the operator section breaks of a session (data folder file SECTIONS_FILE).
+
+    Operator request 2026-12-22: a clear break in one session folder (e.g. sample re-processed, scan counter
+    advanced by hand to 2000) starts a new section of the action log. File format, one break per line:
+    '<first scan number>: <description>', e.g. '2000: second anneal ~600 C / 7 min'. Lines starting with '//'
+    and blank lines are ignored. The break time is the earliest start of any scan with a number >= the break
+    number (scan numbers are not chronological in general, but a manual counter jump is).
+
+    Args:
+        folder (str): session data folder.
+        scans (list[dict]): scan records (uses 'name', 't_start').
+
+    Returns:
+        list[dict]: breaks sorted by number: 'num' (int), 'text' (str), 't' (float | None, None if no scan yet),
+        'n_scans' (int, scans in this section)."""
+    path = os.path.join(folder, SECTIONS_FILE)
+    if not os.path.exists(path):
+        return []
+    secs = []
+    for l in open(path, encoding="utf-8", errors="replace"):
+        if l.strip().startswith("//"):
+            continue
+        m = SECTION_LINE_RE.match(l)
+        if m:
+            secs.append({"num": int(m.group(1)), "text": m.group(2)})
+    secs.sort(key=lambda x: x["num"])
+    nums = [(_scan_number(sc.get("name")), sc.get("t_start")) for sc in scans]
+    for i, sc_ in enumerate(secs):
+        hi = secs[i + 1]["num"] if i + 1 < len(secs) else None
+        inside = [t for n, t in nums if n is not None and t and n >= sc_["num"] and (hi is None or n < hi)]
+        after = [t for n, t in nums if n is not None and t and n >= sc_["num"]]
+        sc_["t"] = min(after) if after else None
+        sc_["n_scans"] = len(inside)
+    return secs
+
+
+def sections_summary(secs):
+    """Markdown overview of the operator section breaks (top of the action log).
+
+    Args:
+        secs (list[dict]): result of read_sections().
+
+    Returns:
+        list[str]: markdown lines; [] without breaks."""
+    if not secs:
+        return []
+    L = ["## Session sections (operator breaks, from " + SECTIONS_FILE + ")", "",
+         "Data before and after a break are from different sample states: do not mix them in statistics.", "",
+         "| section | from scan | started | scans | description |", "|---|---|---|---|---|"]
+    for i, s_ in enumerate(secs):
+        L.append(f"| {i + 2} | #{s_['num']} | {fmt_time(s_['t'])[:16] if s_.get('t') else '(no scan yet)'} | "
+                 f"{s_['n_scans']} | {s_['text']} |")
+    return L + ["", "Section 1 = everything before the first break.", ""]
+
+
 def _ff(x, f="{:.2f}", d="-"):
     """Format a number, with a placeholder for None / non-finite / non-numeric values.
 
@@ -2425,7 +2497,7 @@ def _ff(x, f="{:.2f}", d="-"):
         return d
 
 
-def write_action_log(folder, scans, groups, events, extra_notes=None, best_section=None):
+def write_action_log(folder, scans, groups, events, extra_notes=None, best_section=None, sections=None):
     """Write the chronological action log (markdown + HTML) into the data folder.
 
     Chronological action log in the DATA folder (operator request). Everything above NOTES_MARK is regenerated;
@@ -2441,6 +2513,8 @@ def write_action_log(folder, scans, groups, events, extra_notes=None, best_secti
         extra_notes (list[str] | None, optional): note lines to append. Defaults to None.
         best_section (list[str] | None, optional): markdown lines inserted before the log (prep + best-of).
             Defaults to None.
+        sections (list[dict] | None, optional): operator breaks from read_sections(); the chronological log
+            gets a sub heading (and a fresh table) at each break time. Defaults to None.
 
     Returns:
         str: path of action-log.md."""
@@ -2627,11 +2701,19 @@ def write_action_log(folder, scans, groups, events, extra_notes=None, best_secti
           "(~/Ev_*.log) and the data files.",
           "Everything above the Notes section is regenerated; add remarks below the Notes heading.", ""] + \
          (best_section or []) + ["## Chronological log", "", "| time | type | action / result |", "|---|---|---|"]
+    brk = [x for x in (sections or []) if x.get("t")]
+    if brk:
+        L[-4:-2] = ["## Chronological log", "", "### Section 1 (before the first operator break)", ""]
     for t, typ, txt in items:
         key = (int(t), typ, txt[:60])
         if key in seen:
             continue
         seen.add(key)
+        while brk and t >= brk[0]["t"] - 1.0:
+            b = brk.pop(0)
+            k = len([x for x in sections if x.get("t")]) - len(brk) + 1
+            L += ["", f"### Section {k}: {b['text']} (from scan #{b['num']}, {fmt_time(b['t'])[:16]})", "",
+                  "| time | type | action / result |", "|---|---|---|"]
         L.append(f"| {fmt_time(t)} | {typ} | {txt} |")
     L += ["", NOTES_MARK, ""] + old_notes + [""]
     open(path, "w", encoding="utf-8").write("\n".join(L))
@@ -4082,9 +4164,14 @@ def run_once(a):
         for f_ in glob.glob(os.path.join(out, sub, "*.png")):
             if os.path.realpath(f_) not in keep:
                 os.unlink(f_)
+    secs = read_sections(folder, scans)
+    for sc in scans:                       # 1-based section number per scan (1 = before the first break)
+        n_ = _scan_number(sc.get("name"))
+        sc["section"] = 1 + sum(1 for b in secs if n_ is not None and n_ >= b["num"])
     if not a.no_action_log:
         print("action log:", write_action_log(folder, scans, groups, events, [f"- {n}" for n in (a.note or [])],
-                                              best_section=prep_section(folder, stages) + best_of_section(folder, scans, best)))
+                                              best_section=sections_summary(secs) + prep_section(folder, stages) +
+                                                           best_of_section(folder, scans, best), sections=secs))
     unplaced = [v for v in vps if not v["t"]]
     write_report(out, folder, scans, groups, unplaced, t_section)
     js = json.dumps(to_jsonable({"folder": urel or folder, "user_root": os.path.basename(uroot) if uroot else None,

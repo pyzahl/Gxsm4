@@ -39,529 +39,361 @@
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Python remote control
 % PlugInName: pyremote
-% PlugInAuthor: Stefan Schr\"oder
+% PlugInAuthor: Stefan Schr\"oder, Percy Zahl
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
 % PlugInMenuPath: Tools/Pyremote Console
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
- This plugin is an interface to an embedded Python
- Interpreter.
+This plug-in embeds a Python 3 interpreter into GXSM4 and provides the \texttt{gxsm} module
+for remote control and scripting: setting and reading any remote enabled entry, triggering
+actions and menu functions, starting and stopping scans, loading and saving files, and
+direct numpy access to live scan and probe data.
+
+It has three parts:
+\begin{itemize}
+\item the \GxsmEmph{Pyremote Console}: an editor/console window to write, load, save and run
+  scripts. Scripts run in their own threads, so GXSM4 stays responsive;
+\item \GxsmEmph{action scripts}: Python files in \GxsmFile{\textasciitilde/.gxsm4/pyaction/}
+  that are run by name from menus, key bindings or other plug-ins, plus a script library
+  that other scripts can include;
+\item the \GxsmEmph{PySHM} interface: a shared memory bridge for external Python processes
+  (\GxsmFile{pyremote-tools/gxsm4process.py}) to call the same \texttt{gxsm} functions from
+  outside of GXSM4.
+\end{itemize}
 
 % PlugInUsage
- Choose Pyremote Console from the \GxsmMenu{Tools} menu to enter a
- python console. A default command script is loaded when the console
- is started for the first time, but is not executed automatically. In
- the appendix you will find a tutorial with examples and tips and
- tricks.
+Choose \GxsmMenu{Tools/Pyremote Console} to open the console. The last used script
+is loaded again when the console opens, but is not executed automatically.
+Type a single command in the command line or run the whole script in the editor.
+\verb+print(gxsm.help())+ lists all functions of the \texttt{gxsm} module with a short
+signature and description.
 
- Python Venv is supported if setup:
+A dedicated Python virtual environment is used if it exists:
 \begin{alltt}
- Create using: $ python3 -m venv .gxsm4/pyaction/GxsmPythonVenv
+python3 -m venv ~/.gxsm4/pyaction/GxsmPythonVenv
 \end{alltt}
-
 
 % OptPlugInSection: Reference
 
-The following script shows you all commands that the gxsm-module supports:
+The \texttt{gxsm} module provides the following functions (see \verb+gxsm.help()+ for the
+exact argument lists). Channel numbers count from 0, while the GXSM4 GUI numbers channels from 1.
 
-% 
-%% \begin{verbatim}
-\begin{alltt}
-print dir(gxsm)
-\end{alltt}
+\begin{longtable}{p{0.36\linewidth}p{0.58\linewidth}} \hline
+\multicolumn{2}{l}{\GxsmEmph{Entries and actions}}\\
+\texttt{set(id, 'value')}       & Set a remote enabled entry; the value is a string and may include a unit.\\
+\texttt{get(id)}                & Get the entry value as number (in the entry's unit).\\
+\texttt{gets(id)}               & Get the entry text as string, including the unit.\\
+\texttt{list\_refnames()}       & List all entry ids.\\
+\texttt{action(id)}             & Trigger a remote enabled button or remote action.\\
+\texttt{list\_actions()}        & List all remote action ids.\\
+\texttt{signal\_emit(key)}      & Activate a menu action by its action key (see table below).\\
+\texttt{rtquery(what)}          & Real time query to the active HwI; returns three values (more for some queries).\\
+\texttt{y\_current()}           & Current scan line index of a scan in progress.\\
+\texttt{moveto\_scan\_xy(x,y)}  & Move the tip to the scan coordinate x, y.\\ \hline
+\multicolumn{2}{l}{\GxsmEmph{Scan control}}\\
+\texttt{startscan()}, \texttt{stopscan()} & Start / stop a scan.\\
+\texttt{waitscan(blocking)}     & Returns $-1$ if no scan is in progress, else the current line index.\\
+\texttt{scaninit()}, \texttt{scanupdate()}, \texttt{scanylookup()}, \texttt{scanline()} & Low level scan setup calls.\\ \hline
+\multicolumn{2}{l}{\GxsmEmph{Files}}\\
+\texttt{save()}                 & Auto save all scan channels.\\
+\texttt{autosave()}, \texttt{autoupdate()} & Auto save / update scans; return the current line and file name(s).\\
+\texttt{saveas(ch, 'file.nc')}  & Save channel ch as file.\\
+\texttt{load(ch, 'file.nc')}    & Load a file into channel ch.\\
+\texttt{import(ch, file)}, \texttt{export(ch, file)} & Import / export using the file format plug-ins.\\
+\texttt{save\_drawing(ch, t, l, file)} & Save the channel view as png, pdf or svg.\\ \hline
+\multicolumn{2}{l}{\GxsmEmph{Channels and views}}\\
+\texttt{chfname(ch)}            & File name of channel ch.\\
+\texttt{chinfo(ch)}             & Read-only channel setup as dict (mode, view, scan direction, auto save flag, source signal name, label, unit, title, Z unit, file name, \dots); \texttt{chinfo()} returns a list for all channels.\\
+\texttt{chmodea(ch)}, \texttt{chmodex(ch)}, \texttt{chmodem(ch)}, \texttt{chmoden(ch,n)}, \texttt{chmodeno(ch)} & Set channel mode: active, X, math, data channel X+n, no.\\
+\texttt{chview1d(ch)}, \texttt{chview2d(ch)}, \texttt{chview3d(ch)} & Set the view mode.\\
+\texttt{set\_view\_indices(ch, t, l)} & Set the displayed time and layer index.\\
+\texttt{autodisplay()}          & Auto display the active channel.\\
+\texttt{quick()}, \texttt{direct()}, \texttt{log()} & Set the display mode of the active channel.\\
+\texttt{crop(src, dst)}         & Crop.\\
+\texttt{unitbz()}, \texttt{unitvolt()}, \texttt{unitev()}, \texttt{units()} & SPA-LEED unit selection.\\ \hline
+\multicolumn{2}{l}{\GxsmEmph{Data access}}\\
+\texttt{createscan(...)}, \texttt{createscanf(...)} & Create a scan from an integer / float array (see below).\\
+\texttt{get\_geometry(ch)}      & [rx, ry, x0, y0, alpha].\\
+\texttt{get\_differentials(ch)} & [dx, dy, dz, dl].\\
+\texttt{get\_dimensions(ch)}    & [nx, ny, nv, nt].\\
+\texttt{get\_instrument\_gains()} & Current instrument gain settings.\\
+\texttt{get\_data\_pkt(ch,x,y,v,t)}, \texttt{put\_data\_pkt(value,ch,x,y,v,t)} & Read / write one data value.\\
+\texttt{get\_slice(ch,v,t,yi,yn)}, \texttt{get\_slice\_v(ch,x,t,yi,yn)} & Get lines yi \dots yi+yn as numpy array.\\
+\texttt{get\_probe\_event(ch, n)} & Probe event data (sets, labels, units, position) attached to the scan.\\
+\texttt{get\_x|y|v\_lookup(ch,i)}, \texttt{set\_x|y|v\_lookup(ch,i,v)} & Index to world coordinate mapping.\\
+\texttt{get\_scan\_unit}, \texttt{set\_scan\_unit}, \texttt{set\_scan\_lookup} & Units and lookup of a scan dimension.\\
+\texttt{get\_object(ch, n)}, \texttt{add\_marker\_object(...)}, \texttt{marker\_getobject\_action(...)} & Read / place / manage view objects and markers.\\
+\texttt{add\_layerinformation(text, ch)} & Add layer information text.\\
+\texttt{set\_global\_share\_parameter(key, x)} & Set a global parameter shared with plug-ins.\\ \hline
+\multicolumn{2}{l}{\GxsmEmph{Misc}}\\
+\texttt{echo(text)}             & Print to the terminal.\\
+\texttt{logev(text)}            & Write to the GXSM4 log file and log monitor.\\
+\texttt{progress(text, f)}      & Progress info: $f<0$ open, $0\dots1$ progress, $f>1$ close.\\
+\texttt{sleep(n)}               & Sleep $n/10$ seconds.\\
+\texttt{set\_sc\_label(id, text)} & Set one of the console's script control labels (1..8).\\
+\texttt{da0(x)}                 & Not available.\\ \hline
+\end{longtable}
 
-The result will look like this:
+% OptPlugInSubSection: The set and get commands
 
-\begin{alltt}
-['__doc__', '__name__', 'autodisplay', 'chmodea',
-'chmodem', 'chmoden', 'chmodeno', 'chmodex',
-'chview1d', 'chview2d', 'chview3d', 'da0', 'direct',
-'echo', 'export', 'import', 'load', 'log',
-'logev', 'quick', 'save', 'saveas',
-'scaninit', 'scanline', 'scanupdate', 'scanylookup',
-'set', 'sleep', 'startscan', 'stopscan', 'unitbz',
-'unitev', 'units', 'unitvolt', 'waitscan', 'createscan']
-\end{alltt}
-
-
-The following list shows a brief explanation of the commands, together with
-the signature (that is the type of arguments).
-
-'()' equals no argument. E.g. \verb+startscan()+
-
-'(N)' equals one Integer arument. E.g. \verb+chview1d(2)+
-
-'(X)' equals one Float argument. No example.
-
-'(S)' equals a string. Often numbers are evaluated as strings first. Like
-in \verb+set("RangeX", "234.12")+
-
-'(S,N)' equals two parameters. E.g. \verb+gnuexport("myfilename.nc", 1)+
-
-\begin{tabular}{ll} \hline
-Scan operation\\
-\texttt{startscan() }   &       Start a scan.\\
-\texttt{stopscan() }    &       Stop scanning.\\
-\texttt{waitscan}       &       is commented out in app\_remote.C\\
-\texttt{initscan() }    &       only initialize.\\
-\texttt{scanupdate() }  &       Set hardware parameters on DSP.\\
-\texttt{setylookup(N,X)}&       ?\\
-\texttt{scanline}       &       Not implemented.\\ \hline
-File operation\\
-\texttt{save() }  &       Save all.\\
-\texttt{saveas(S,N) }    &       Save channel N with filename S.\\
-\texttt{load(S,N)   }    &       Load file S to channel N.\\
-\texttt{import(S,N) } &       Import file S to channel N.\\
-\texttt{export(S,N) } &       Export channel N to file S.\\ \hline
-Channel operation\\
-\texttt{chmodea(N)}      &       Set channel(N) as active.\\
-\texttt{chmodex(N)}      &       Set channel(N) to X.\\
-\texttt{chmodem(N)}      &       Set channel(N) to Math.\\
-\texttt{chmoden(N),N}    &       Set channel(N) to mode(N).\\
-\texttt{chmodeno(N)}     &       Set channel(N) to mode 'No'.\\
-\texttt{chview1d(N)}     &       View channel(N) in 1d-mode.\\
-\texttt{chview2d(N)}     &       View channel(N) in 2d-mode.\\
-\texttt{chview3d(N)}     &       View channel(N) in 3d-mode.\\ \hline
-Views\\
-\texttt{autodisplay()}  &       Autodisplay.\\
-\texttt{quick()}        &       Set active display to quickview.\\
-\texttt{direct()}       &       Set active display to directview.\\
-\texttt{log()}          &       Set active display to logview.\\ \hline
-Units\\
-\texttt{unitbz() }      &       Set units to BZ.\\
-\texttt{unitvolt()}     &       Set units to Volt.\\
-\texttt{unitev()}       &       Set units to eV.\\
-\texttt{units()}        &       Set units to S.\\ \hline
-Others\\
-\texttt{createscan(N,N,N,N,A) }  &  Create scan from array.\\
-\texttt{list() }  &  Get list of known parameters for get/set.\\
-\texttt{set(S,S)}       &  Set parameter to value.\\
-\texttt{get(S)}         &  Get parameter, returns floating point value in current user unit .\\
-\texttt{gets(S)}         &  Get parameter, returns string with user unit.\\
-\texttt{action(S)}         &  Initiate Action (S): trigger menu actions and button-press events (refer to GUI tooltips in buttons and menu action list below).\\
-\texttt{rtquery(S)}     &  Ask current HwI to run RTQuery with parameter S, return vector of three values depening on query.\\
-\texttt{y\_current()}    &  Ask current HwI to run RTQuery what shall return the actual scanline of a scan in progress, undefined return otherwise.\\
-\texttt{echo(S)  }  &       Print S to console.\\
-\texttt{logev(S) }  &       Print S to logfile.\\
-\texttt{sleep(N) }  &       Sleep N/10 seconds.\\
-\texttt{add\_layerinformation(S,N)   }  &       Add Layerinformation string S to active scan, layer N.\\
-\texttt{da0(X)   }  &       Set Analog Output channel 0 to X Volt. (not implemented).\\
-\end{tabular}
-
-% OptPlugInSubSection: The set-command
-
-The set command can modify the following parameters:
-
-\begin{tabular}{ll}
-\texttt{ACAmp} & \texttt{ACFrq} \\
-\texttt{ACPhase} & \texttt{} \\
-\texttt{CPShigh} & \texttt{CPSlow} \\
-\texttt{Counter} & \texttt{Energy} \\
-\texttt{Gatetime} & \texttt{Layers} \\
-\texttt{LengthX} & \texttt{LengthY} \\
-\texttt{Offset00X} & \texttt{Offset00Y} \\
-\texttt{OffsetX} & \texttt{OffsetY} \\
-\texttt{PointsX} & \texttt{PointsY} \\
-\texttt{RangeX} & \texttt{RangeY} \\
-\texttt{Rotation} & \texttt{} \\
-\texttt{StepsX} & \texttt{StepsY} \\
-\texttt{SubSmp} & \texttt{VOffsetZ} \\
-\texttt{VRangeZ} & \texttt{ValueEnd} \\
-\texttt{ValueStart} & \texttt{nAvg} \\
-\end{tabular}
-
-These parameters are case-sensitive.
-To help the python remote programmer to figure out the correct
-set-names of all remote enabled entry fields a nifty option
-was added to the Help menu to show tooltips with the correct "remote set name"
-if the mouse is hovering over the entry.
-
-% OptPlugInSubSection: The get-command
-
-The \texttt{get()} command can retrieve the value of the remote control parameters.
-While \texttt{get()} retrieves the internal value as a floating points number,
-\texttt{gets()} reads the actual string from the text entry including units.
-The list of remote control accessible parameters can be retrieved with \texttt{list()}.
+Every entry field built as a remote enabled (PCS) entry has a unique id. Hover the mouse over an
+entry to see its id in the tooltip, or list all ids with \texttt{gxsm.list\_refnames()}.
+The ids are case-sensitive.
+\texttt{get()} returns the value as floating point number, \texttt{gets()} returns the text of the
+entry including the unit. \texttt{set()} takes the value as string:
 
 \begin{alltt}
-print "OffsetX = ", gxsm.get("OffsetX")
+print("OffsetX = ", gxsm.get("OffsetX"))
 gxsm.set("OffsetX", "12.0")
-print "Now OffsetX = ", gxsm.get("OffsetX")
+print("Now OffsetX = ", gxsm.gets("OffsetX"))
 
-for i in gxsm.list():
-    print i, " ", gxsm.get(i), " as string: ", gxsm.gets(i)
+for i in gxsm.list_refnames():
+    print(i, " ", gxsm.get(i), " as string: ", gxsm.gets(i))
 \end{alltt}
 
-On my machine (without hardware attached) this prints:
-
-\begin{alltt}
-OffsetX =  0.0
-Now OffsetX =  12.0
-Counter   0.0  as string:  00000
-VOffsetZ   0.0  as string:  0 nm
-VRangeZ   500.0  as string:  500 nm
-Rotation   1.92285320764e-304  as string:  1.92285e-304 °
-TimeSelect   0.0  as string:  0
-Time   1.0  as string:  1
-LayerSelect   0.0  as string:  0
-Layers   1.0  as string:  1
-OffsetY   0.0  as string:  0.0 nm
-OffsetX   12.0  as string:  12.0 nm
-PointsY   1000.0  as string:  1000
-PointsX   1000.0  as string:  1000
-StepsY   0.519863986969  as string:  0.52 nm
-StepsX   0.519863986969  as string:  0.52 nm
-RangeY   64.9830993652  as string:  65.0 nm
-RangeX   64.9830993652  as string:  65.0 nm
-\end{alltt}
-
-All entry fields with assigned id can now be queried.
-
+Buttons and check buttons with an action id are triggered the same way with \texttt{gxsm.action(id)}.
 
 % OptPlugInSubSection: Creating new scans
 
-Pyremote can create new images from scratch using the
-\verb+createscan+ command. Its arguments are
-pixels in x-direction, pixels in y-direction,
-range in x-direction (in Angstrom),
-range in y-direction (in Angstrom) and finally
-a flat, numeric array that must contain
-as many numbers as needed to fill the matrix.
+Pyremote can create new images from scratch using \verb+createscan+ (integer data) or
+\verb+createscanf+ (float data). The arguments are the channel, the number of pixels
+in x, y and v (layers), the range in x and y (in \AA), a flat array that holds
+nx$\cdot$ny$\cdot$nv values, and an append flag.
 
-This example creates a new scan employing sine to
-show some pretty landscape.
+This example creates a new scan with a sine landscape:
 
 \begin{alltt}
-import array   # for array
-import numpy # for fromfunction
-import math    # for sin
+import array
+import numpy
 
 def dist(x,y):
-   return ((numpy.sin((x-50)/15.0) + numpy.sin((y-50)/15.0))*100)
+    return ((numpy.sin((x-50)/15.0) + numpy.sin((y-50)/15.0))*100)
 
 m = numpy.fromfunction(dist, (100,100))
-n = numpy.ravel(m) # make 1-d
-p = n.tolist()       # convert to list
+p = numpy.ravel(m).tolist()
 
-examplearray = array.array('l', p) #
-gxsm.createscan(100, 100, 10000, 10000, examplearray)
+gxsm.createscanf(0, 100, 100, 1, 10000, 10000, array.array('f', p), 0)
 \end{alltt}
-
 
 \GxsmScreenShot{GxsmPI_pyremote01}{An autogenerated image.}
 
-This command can be easily extended to create an importer for arbitrary
-file formats via python. The scripts directory contains an elaborate
-example how to use this facility to import the file format employed
-by Nanonis.
+This can be used to write importers for arbitrary file formats in Python.
 
+% OptPlugInSubSection: Math plug-ins and menu actions
 
-% OptPlugInSubSection: Menupath and Plugins
+Any plug-in that has a menu entry can be executed via \texttt{gxsm.signal\_emit(key)}. Several of
+them open a dialog and ask for parameters. A few math plug-ins also register a remote action
+that runs them with the last used (or default) parameters and no user interaction:
 
-Any plugin, that has a menuentry can be
-executed via the
-\GxsmTT{menupath}-action command. Several of them, however, open a dialog and ask
-for a specific parameter, e.g. the diff-PI in \GxsmMenu{Math/Filter1D}.
-This can become annoying, when you want to batch process a greater number
-of files. To execute a PI non-interactively it is possible to
-call a plugin from scripts with default parameters and no user interaction.
-
-The \GxsmTT{diff}-PI can be called like this:
+\begin{tabular}{ll}
+\GxsmTT{diff\_PI} & Math/Filter 1D/Diff, kernel size 5+1\\
+\GxsmTT{MATH\_FILTER2D\_Smooth} & Math/Filter 2D/Smooth, radius 5\\
+\end{tabular}
 
 \begin{alltt}
-print "Welcome to Python."
 gxsm.logev('my logentry')
-gxsm.startscan()
 gxsm.action('diff_PI')
 \end{alltt}
 
-The \GxsmTT{diff}- and \GxsmTT{smooth}-function are, at the time of this
-writing, the only Math-PI, that have such an 'action'-callback. Others
-will follow. See \GxsmFile{diff.C} to find out, how to extend your
-favourite PI with action-capabilities.
-
-The action-command can execute the following PI:
-
-\begin{tabular}{ll}
-\GxsmTT{diff\_PI} & kernel-size set to 5+1\\
-\GxsmTT{smooth\_PI} & kernel-size set to 5+1\\
-\GxsmTT{print\_PI} & defaults are read from gconf\\
-\end{tabular}
-
-GXSM4 Menu Action Table Information -- remote menu action/math/... call via action key, see table below for list, example:
+The action key of a menu entry is the menu section id, a dash and the menu entry, with blanks,
+slashes and colons replaced by dashes, for example:
 
 \begin{alltt}
 gxsm.signal_emit("math-filter1d-section-Koehler")
 \end{alltt}
 
-\begin{tabular}{l|l||l}
-Section ID & Menu Entry & Action Key\\
+{\small
+\begin{longtable}{l|l}
+Menu Entry & Action Key (\texttt{gxsm.signal\_emit})\\
 \hline\hline
-math-filter2d-section & Stat Diff & math-filter2d-section-Stat-Diff\\
-math-convert-section & to float & math-convert-section-to-float\\
-math-arithmetic-section & Z Rescale & math-arithmetic-section-Z-Rescale\\
-math-statistics-section & Add Trail & math-statistics-section-Add-Trail\\
-math-transformations-section & OctoCorr & math-transformations-section-OctoCorr\\
-math-arithmetic-section & Mul X & math-arithmetic-section-Mul-X\\
-math-filter2d-section & Edge & math-filter2d-section-Edge\\
-math-arithmetic-section & Max & math-arithmetic-section-Max\\
-math-statistics-section & Stepcounter & math-statistics-section-Stepcounter\\
-math-convert-section & to double & math-convert-section-to-double\\
-math-filter1d-section & Koehler & math-filter1d-section-Koehler\\
-math-statistics-section & Histogram & math-statistics-section-Histogram\\
-math-background-section & Line: 2nd order & math-background-section-Line--2nd-order\\
-math-filter2d-section & Despike & math-filter2d-section-Despike\\
-math-transformations-section & Auto Align & math-transformations-section-Auto-Align\\
-math-background-section & Plane Regression & math-background-section-Plane-Regression\\
-math-statistics-section & Cross Correlation & math-statistics-section-Cross-Correlation\\
-math-arithmetic-section & Z Usr Rescale & math-arithmetic-section-Z-Usr-Rescale\\
-math-filter1d-section & Diff & math-filter1d-section-Diff\\
-math-filter2d-section & T derive & math-filter2d-section-T-derive\\
-math-background-section & Pass CC & math-background-section-Pass-CC\\
-math-statistics-section & Auto Correlation & math-statistics-section-Auto-Correlation\\
-math-transformations-section & Rotate 90deg & math-transformations-section-Rotate-90deg\\
-math-arithmetic-section & Invert & math-arithmetic-section-Invert\\
-math-background-section & Plane max prop & math-background-section-Plane-max-prop\\
-math-convert-section & U to float & math-convert-section-U-to-float\\
-math-transformations-section & Movie Concat & math-transformations-section-Movie-Concat\\
-math-transformations-section & Shear Y & math-transformations-section-Shear-Y\\
-math-statistics-section & NN-distribution & math-statistics-section-NN-distribution\\
-math-background-section & Waterlevel & math-background-section-Waterlevel\\
-math-transformations-section & Quench Scan & math-transformations-section-Quench-Scan\\
-math-arithmetic-section & Div X & math-arithmetic-section-Div-X\\
-math-statistics-section & Vacancy Line Analysis & math-statistics-section-Vacancy-Line-Analysis\\
-math-transformations-section & Shear X & math-transformations-section-Shear-X\\
-math-convert-section & to complex & math-convert-section-to-complex\\
-math-convert-section & make test & math-convert-section-make-test\\
-math-misc-section & Spectrocut & math-misc-section-Spectrocut\\
-math-arithmetic-section & Log & math-arithmetic-section-Log\\
-math-statistics-section & Average X Profile & math-statistics-section-Average-X-Profile\\
-math-filter2d-section & Lineinterpol & math-filter2d-section-Lineinterpol\\
-math-background-section & Z drift correct & math-background-section-Z-drift-correct\\
-math-background-section & Line Regression & math-background-section-Line-Regression\\
-math-statistics-section & SPALEED Simkz & math-statistics-section-SPALEED-Simkz\\
-math-convert-section & to byte & math-convert-section-to-byte\\
-math-statistics-section & Slope Abs & math-statistics-section-Slope-Abs\\
-math-filter2d-section & Small Convol & math-filter2d-section-Small-Convol\\
-math-convert-section & to long & math-convert-section-to-long\\
-math-transformations-section & Multi Dim Transpose & math-transformations-section-Multi-Dim-Transpose\\
-math-arithmetic-section & Sub X & math-arithmetic-section-Sub-X\\
-math-background-section & Stop CC & math-background-section-Stop-CC\\
-math-filter2d-section & FT 2D & math-filter2d-section-FT-2D\\
-math-convert-section & to short & math-convert-section-to-short\\
-math-transformations-section & Volume Transform & math-transformations-section-Volume-Transform\\
-math-background-section & Gamma & math-background-section-Gamma\\
-math-background-section & Plane 3 Points & math-background-section-Plane-3-Points\\
-math-transformations-section & Affine & math-transformations-section-Affine\\
-math-misc-section & Shape & math-misc-section-Shape\\
-math-background-section & Sub Const & math-background-section-Sub-Const\\
-math-transformations-section & Flip Diagonal & math-transformations-section-Flip-Diagonal\\
-math-background-section & Timescale FFT & math-background-section-Timescale-FFT\\
-math-misc-section & Layersmooth & math-misc-section-Layersmooth\\
-math-filter1d-section & Lin stat diff & math-filter1d-section-Lin-stat-diff\\
-math-filter2d-section & Smooth & math-filter2d-section-Smooth\\
-math-transformations-section & Manual Drift Fix/Align & math-transformations-section-Manual-Drift-Fix-Align\\
-math-statistics-section & Polar Histogramm & math-statistics-section-Polar-Histogramm\\
-math-statistics-section & feature match & math-statistics-section-feature-match\\
-math-statistics-section & Angular Analysis & math-statistics-section-Angular-Analysis\\
-math-transformations-section & Merge V & math-transformations-section-Merge-V\\
-math-filter2d-section & Local height & math-filter2d-section-Local-height\\
-math-filter2d-section & IFT 2D & math-filter2d-section-IFT-2D\\
-math-statistics-section & Baseinfo & math-statistics-section-Baseinfo\\
-math-transformations-section & Scale Scan & math-transformations-section-Scale-Scan\\
-math-filter2d-section & Curvature & math-filter2d-section-Curvature\\
-math-arithmetic-section & Add X & math-arithmetic-section-Add-X\\
-math-transformations-section & Mirror X & math-transformations-section-Mirror-X\\
-math-transformations-section & Merge H & math-transformations-section-Merge-H\\
-math-statistics-section & feature recenter & math-statistics-section-feature-recenter\\
-math-transformations-section & Shift-Area & math-transformations-section-Shift-Area\\
-math-misc-section & Workfuncextract & math-misc-section-Workfuncextract\\
-math-filter1d-section & t dom filter & math-filter1d-section-t-dom-filter\\
-math-statistics-section & SPALEED Sim. & math-statistics-section-SPALEED-Sim.\\
-math-statistics-section & Slope Dir & math-statistics-section-Slope-Dir\\
-math-transformations-section & Reverse Layers & math-transformations-section-Reverse-Layers\\
-math-filter1d-section & Despike & math-filter1d-section-Despike\\
-math-background-section & Rm Line Shifts & math-background-section-Rm-Line-Shifts\\
-math-transformations-section & Rotate & math-transformations-section-Rotate\\
-math-transformations-section & Mirror Y & math-transformations-section-Mirror-Y\\
-math-arithmetic-section & Z Limiter & math-arithmetic-section-Z-Limiter\\
-math-probe-section & AFM Mechanical Simulation & math-probe-section-AFM-Mechanical-Simulation\\
-math-probe-section & Image Extract & math-probe-section-Image-Extract\\
+\endhead
+Stat Diff & \texttt{math-filter2d-section-Stat-Diff}\\
+to float & \texttt{math-convert-section-to-float}\\
+Z Rescale & \texttt{math-arithmetic-section-Z-Rescale}\\
+Add Trail & \texttt{math-statistics-section-Add-Trail}\\
+OctoCorr & \texttt{math-transformations-section-OctoCorr}\\
+Mul X & \texttt{math-arithmetic-section-Mul-X}\\
+Edge & \texttt{math-filter2d-section-Edge}\\
+Max & \texttt{math-arithmetic-section-Max}\\
+Stepcounter & \texttt{math-statistics-section-Stepcounter}\\
+to double & \texttt{math-convert-section-to-double}\\
+Koehler & \texttt{math-filter1d-section-Koehler}\\
+Histogram & \texttt{math-statistics-section-Histogram}\\
+Line: 2nd order & \texttt{math-background-section-Line--2nd-order}\\
+Despike & \texttt{math-filter2d-section-Despike}\\
+Auto Align & \texttt{math-transformations-section-Auto-Align}\\
+Plane Regression & \texttt{math-background-section-Plane-Regression}\\
+Cross Correlation & \texttt{math-statistics-section-Cross-Correlation}\\
+Z Usr Rescale & \texttt{math-arithmetic-section-Z-Usr-Rescale}\\
+Diff & \texttt{math-filter1d-section-Diff}\\
+T derive & \texttt{math-filter2d-section-T-derive}\\
+Pass CC & \texttt{math-background-section-Pass-CC}\\
+Auto Correlation & \texttt{math-statistics-section-Auto-Correlation}\\
+Rotate 90deg & \texttt{math-transformations-section-Rotate-90deg}\\
+Invert & \texttt{math-arithmetic-section-Invert}\\
+Plane max prop & \texttt{math-background-section-Plane-max-prop}\\
+U to float & \texttt{math-convert-section-U-to-float}\\
+Movie Concat & \texttt{math-transformations-section-Movie-Concat}\\
+Shear Y & \texttt{math-transformations-section-Shear-Y}\\
+NN-distribution & \texttt{math-statistics-section-NN-distribution}\\
+Waterlevel & \texttt{math-background-section-Waterlevel}\\
+Quench Scan & \texttt{math-transformations-section-Quench-Scan}\\
+Div X & \texttt{math-arithmetic-section-Div-X}\\
+Vacancy Line Analysis & \texttt{math-statistics-section-Vacancy-Line-Analysis}\\
+Shear X & \texttt{math-transformations-section-Shear-X}\\
+to complex & \texttt{math-convert-section-to-complex}\\
+make test & \texttt{math-convert-section-make-test}\\
+Spectrocut & \texttt{math-misc-section-Spectrocut}\\
+Log & \texttt{math-arithmetic-section-Log}\\
+Average X Profile & \texttt{math-statistics-section-Average-X-Profile}\\
+Lineinterpol & \texttt{math-filter2d-section-Lineinterpol}\\
+Z drift correct & \texttt{math-background-section-Z-drift-correct}\\
+Line Regression & \texttt{math-background-section-Line-Regression}\\
+SPALEED Simkz & \texttt{math-statistics-section-SPALEED-Simkz}\\
+to byte & \texttt{math-convert-section-to-byte}\\
+Slope Abs & \texttt{math-statistics-section-Slope-Abs}\\
+Small Convol & \texttt{math-filter2d-section-Small-Convol}\\
+to long & \texttt{math-convert-section-to-long}\\
+Multi Dim Transpose & \texttt{math-transformations-section-Multi-Dim-Transpose}\\
+Sub X & \texttt{math-arithmetic-section-Sub-X}\\
+Stop CC & \texttt{math-background-section-Stop-CC}\\
+FT 2D & \texttt{math-filter2d-section-FT-2D}\\
+to short & \texttt{math-convert-section-to-short}\\
+Volume Transform & \texttt{math-transformations-section-Volume-Transform}\\
+Gamma & \texttt{math-background-section-Gamma}\\
+Plane 3 Points & \texttt{math-background-section-Plane-3-Points}\\
+Affine & \texttt{math-transformations-section-Affine}\\
+Shape & \texttt{math-misc-section-Shape}\\
+Sub Const & \texttt{math-background-section-Sub-Const}\\
+Flip Diagonal & \texttt{math-transformations-section-Flip-Diagonal}\\
+Timescale FFT & \texttt{math-background-section-Timescale-FFT}\\
+Layersmooth & \texttt{math-misc-section-Layersmooth}\\
+Lin stat diff & \texttt{math-filter1d-section-Lin-stat-diff}\\
+Smooth & \texttt{math-filter2d-section-Smooth}\\
+Manual Drift Fix/Align & \texttt{math-transformations-section-Manual-Drift-Fix-Align}\\
+Polar Histogramm & \texttt{math-statistics-section-Polar-Histogramm}\\
+feature match & \texttt{math-statistics-section-feature-match}\\
+Angular Analysis & \texttt{math-statistics-section-Angular-Analysis}\\
+Merge V & \texttt{math-transformations-section-Merge-V}\\
+Local height & \texttt{math-filter2d-section-Local-height}\\
+IFT 2D & \texttt{math-filter2d-section-IFT-2D}\\
+Baseinfo & \texttt{math-statistics-section-Baseinfo}\\
+Scale Scan & \texttt{math-transformations-section-Scale-Scan}\\
+Curvature & \texttt{math-filter2d-section-Curvature}\\
+Add X & \texttt{math-arithmetic-section-Add-X}\\
+Mirror X & \texttt{math-transformations-section-Mirror-X}\\
+Merge H & \texttt{math-transformations-section-Merge-H}\\
+feature recenter & \texttt{math-statistics-section-feature-recenter}\\
+Shift-Area & \texttt{math-transformations-section-Shift-Area}\\
+Workfuncextract & \texttt{math-misc-section-Workfuncextract}\\
+t dom filter & \texttt{math-filter1d-section-t-dom-filter}\\
+SPALEED Sim. & \texttt{math-statistics-section-SPALEED-Sim.}\\
+Slope Dir & \texttt{math-statistics-section-Slope-Dir}\\
+Reverse Layers & \texttt{math-transformations-section-Reverse-Layers}\\
+Despike & \texttt{math-filter1d-section-Despike}\\
+Rm Line Shifts & \texttt{math-background-section-Rm-Line-Shifts}\\
+Rotate & \texttt{math-transformations-section-Rotate}\\
+Mirror Y & \texttt{math-transformations-section-Mirror-Y}\\
+Z Limiter & \texttt{math-arithmetic-section-Z-Limiter}\\
+AFM Mechanical Simulation & \texttt{math-probe-section-AFM-Mechanical-Simulation}\\
+Image Extract & \texttt{math-probe-section-Image-Extract}\\
 \hline
-file-import-section & PNG & file-import-section-PNG\\
-file-export-section & PNG & file-export-section-PNG\\
-file-import-section & WIP & file-import-section-WIP\\
-file-export-section & WIP & file-export-section-WIP\\
-file-import-section & primitive auto & file-import-section-primitive-auto\\
-file-export-section & primitive auto & file-export-section-primitive-auto\\
-file-import-section & UKSOFT & file-import-section-UKSOFT\\
-file-export-section & UKSOFT & file-export-section-UKSOFT\\
-file-import-section & PsiHDF & file-import-section-PsiHDF\\
-file-export-section & PsiHDF & file-export-section-PsiHDF\\
-file-import-section & WSxM & file-import-section-WSxM\\
-file-export-section & WSxM & file-export-section-WSxM\\
-file-import-section & RHK-200 & file-import-section-RHK-200\\
-file-import-section & RHK SPM32 & file-import-section-RHK-SPM32\\
-file-export-section & RHK SPM32 & file-export-section-RHK-SPM32\\
-file-import-section & Nano Scope & file-import-section-Nano-Scope\\
-file-import-section & Omicron Scala & file-import-section-Omicron-Scala\\
-file-import-section & UK2k & file-import-section-UK2k\\
-file-import-section & Vis5D & file-import-section-Vis5D\\
-file-export-section & Vis5D & file-export-section-Vis5D\\
-file-import-section & G-dat & file-import-section-G-dat\\
-file-export-section & G-dat & file-export-section-G-dat\\
-file-import-section & SDF & file-import-section-SDF\\
-file-import-section & GME Dat & file-import-section-GME-Dat\\
-file-export-section & GME Dat & file-export-section-GME-Dat\\
-file-import-section & ASCII & file-import-section-ASCII\\
-file-export-section & ASCII & file-export-section-ASCII\\
-file-import-section & SPA4-d2d & file-import-section-SPA4-d2d\\
-file-export-section & SPA4-d2d & file-export-section-SPA4-d2d\\
-file-import-section & Quicktime & file-import-section-Quicktime\\
-file-export-section & Quicktime & file-export-section-Quicktime\\
-\end{tabular}
+PNG & \texttt{file-import-section-PNG}\\
+PNG & \texttt{file-export-section-PNG}\\
+WIP & \texttt{file-import-section-WIP}\\
+WIP & \texttt{file-export-section-WIP}\\
+primitive auto & \texttt{file-import-section-primitive-auto}\\
+primitive auto & \texttt{file-export-section-primitive-auto}\\
+UKSOFT & \texttt{file-import-section-UKSOFT}\\
+UKSOFT & \texttt{file-export-section-UKSOFT}\\
+PsiHDF & \texttt{file-import-section-PsiHDF}\\
+PsiHDF & \texttt{file-export-section-PsiHDF}\\
+WSxM & \texttt{file-import-section-WSxM}\\
+WSxM & \texttt{file-export-section-WSxM}\\
+RHK-200 & \texttt{file-import-section-RHK-200}\\
+RHK SPM32 & \texttt{file-import-section-RHK-SPM32}\\
+RHK SPM32 & \texttt{file-export-section-RHK-SPM32}\\
+Nano Scope & \texttt{file-import-section-Nano-Scope}\\
+Omicron Scala & \texttt{file-import-section-Omicron-Scala}\\
+UK2k & \texttt{file-import-section-UK2k}\\
+Vis5D & \texttt{file-import-section-Vis5D}\\
+Vis5D & \texttt{file-export-section-Vis5D}\\
+G-dat & \texttt{file-import-section-G-dat}\\
+G-dat & \texttt{file-export-section-G-dat}\\
+SDF & \texttt{file-import-section-SDF}\\
+GME Dat & \texttt{file-import-section-GME-Dat}\\
+GME Dat & \texttt{file-export-section-GME-Dat}\\
+ASCII & \texttt{file-import-section-ASCII}\\
+ASCII & \texttt{file-export-section-ASCII}\\
+SPA4-d2d & \texttt{file-import-section-SPA4-d2d}\\
+SPA4-d2d & \texttt{file-export-section-SPA4-d2d}\\
+Quicktime & \texttt{file-import-section-Quicktime}\\
+Quicktime & \texttt{file-export-section-Quicktime}\\
+\end{longtable}
+}
 
+% OptPlugInSubSection: Action scripts and the script library
 
-% OptPlugInSubSection: DSP-Control
+Action scripts are Python files in \GxsmFile{\textasciitilde/.gxsm4/pyaction/}. They are run by
+name: the scan view popup menu entries SF1 \dots SF12 run \GxsmFile{sf1.py} \dots
+\GxsmFile{sf12.py}, and after a scan channel is auto saved the script
+\GxsmFile{auto-save-chNN.py} (NN = channel number) is run if it exists.
+Use the console menu \GxsmMenu{Action Scripts} to open (and create from a template) the scan
+action scripts, the VP init scripts (\GxsmFile{vp-*-initial.py}), control and data analysis
+script templates, and the libraries.
 
-The DSP-Control is the heart of SPM activity. The following parameters
-can be set with \GxsmTT{set}. (DSP2 commands are available in Gxsm 2 only)
+The libraries \GxsmFile{gxsm4-lib-utils}, \GxsmFile{gxsm4-lib-control}, \GxsmFile{gxsm4-lib-scan},
+\GxsmFile{gxsm4-lib-probe} and \GxsmFile{gxsm4-lib-analysis} are created from built-in templates
+when opened for the first time. A script includes a library with a comment line
+\begin{alltt}
+#GXSM_USE_LIBRARY <gxsm4-lib-utils>
+\end{alltt}
+which is replaced by the library source before the script runs (nested includes work).
+More example scripts are in the source tree in
+\GxsmFile{plug-ins/common/pyremote-gxsm-lib-script-collection/}.
 
-\GxsmNote{Manual Hacker notes: list of DSP/DSP2 is depricated. All entry fields with hover-over entry id is now remote capable.}
+% OptPlugInSubSection: External Python clients (PySHM)
 
-\begin{tabular}{ll}
-\GxsmTT{DSP\_CI} & \GxsmTT{DSP2\_CI} \\
-\GxsmTT{DSP\_CP} & \GxsmTT{DSP2\_CP} \\
-\GxsmTT{DSP\_CS} & \GxsmTT{DSP2\_CS} \\
-\GxsmTT{DSP\_I} & \GxsmTT{DSP2\_I} \\
-\GxsmTT{DSP\_MoveLoops} & \GxsmTT{DSP2\_MoveLoops} \\
-\GxsmTT{DSP\_MoveSpd} & \GxsmTT{DSP2\_MoveSpd} \\
-\GxsmTT{DSP\_NAvg} & \GxsmTT{DSP2\_NAvg} \\
-\GxsmTT{DSP\_Pre} & \GxsmTT{DSP2\_Pre} \\
-\GxsmTT{DSP\_ScanLoops} & \GxsmTT{DSP2\_ScanLoops} \\
-\GxsmTT{DSP\_ScanSpd} & \GxsmTT{DSP2\_ScanSpd} \\
-\GxsmTT{DSP\_SetPoint} & \GxsmTT{DSP2\_SetPoint} \\
-\GxsmTT{DSP\_U} & \GxsmTT{DSP2\_U} \\
-\end{tabular}
+At startup the plug-in creates the shared memory block \GxsmFile{/gxsm4\_py\_shm\_data\_block}
+(16\,MB) and a server thread that waits for a signal (SIGUSR1) from an external process.
+The external process writes the method name and its pickled arguments into the block, signals
+GXSM4 and reads the pickled result back. \GxsmFile{pyremote-tools/gxsm4process.py} wraps this
+in the class \texttt{gxsm\_process}, which offers the same functions as the embedded
+\texttt{gxsm} module, so most scripts run inside and outside of GXSM4. With the RPSPMC it also
+maps the monitor block \GxsmFile{gxsm4rpspmc\_monitors}.
 
-\GxsmNote{Manual Hacker notes: VP exectutes via hover-over ExecuteID and action command.}
-
-
-
-% OptPlugInSubSection: Peakfinder
-
-Another plugin allows remote control. The plugin-functions are commonly
-executed by a call of the \GxsmTT{action}-command. It is
-\GxsmFile{Peakfinder}:
-
-DSP Peak Find Plugin Commandset for the SPA-LEED peak finder:\\
-
-\begin{tabular}{lllll}
-\multicolumn{5}{c}{Commands Plugin \filename{DSP Peak Find}:}\\ \\ \hline
-Cmd & Arg. & \multicolumn{2}{l}{Values} & Description\\ \hline
-\hline
-action & DSPPeakFind\_XY0\_1 &&& Get fitted XY Position\\
-action & DSPPeakFind\_OffsetFromMain\_1 &&& Get Offset from Main\\
-action & DSPPeakFind\_OffsetToMain\_1 &&& Put Offset to Main\\
-action & DSPPeakFind\_EfromMain\_1 &&& Get Energy from Main\\
-action & DSPPeakFind\_RunPF\_1 &&& Run Peak Finder\\
-\hline
-action & DSPPeakFind\_XXX\_N &&& run action XXX (see above)\\
-       &                    &&& on PF Folder N\\
-\end{tabular}
-
-The call is equivalent to the example above.
-
-% OptPlugInSubSection: Peakfinder
+\begin{caution}
+GXSM4 owns the shared memory segments: external clients must not close or unlink them.
+Keep calls sequential (\texttt{gxsm4process.py} serializes them with a lock file and a minimum
+interval) and do not poll in bursts while an action is running.
+PySHM is not started for a second instance (\texttt{gxsm4 -s}).
+\end{caution}
 
 % OptPlugInConfig
-
-The plugin can be configured in the preferences. The default script
-that will be loaded when the console is enetred for the first time
-is defined in the path-tab in item \GxsmFile{PyremoteFile}.
-The name must be a qualified python module name. A module name
-is not a filename! Thus \verb+remote.py+ is not a valid entry,
-but \verb+remote+ (the default) is. The module is found by searching the
-directories listed in the environment variable PYTHONPATH. If no file is
-defined or a file matching the name cannot be found, a warning will be issued.
-
-The module with GXSM internal commands
-is called \GxsmFile{gxsm}.
-
-To find the Python-script \GxsmFile{remote.py}, the environment-variable
-PYTHONPATH is evaluated. If it is not expliticly declared, GXSM will set
-PYTHONPATH to your current working directory. This is equivalent to the
-following call:
-
-\begin{alltt}
-$export PYTHONPATH='.'
-$gxsm4
-\end{alltt}
-
-Thus, the script in your current working directory will be found.
-
-If you want to put your script somewhere else than into the
-current directory, modify the environment variable
-\GxsmFile{PYTHONPATH}. Python
-will look into all directories, that are stored there.
-
-\begin{alltt}
-$export PYTHONPATH='/some/obscure/path/'
-$gxsm
-\end{alltt}
-
-Or you can link it from somewhere else. Or you can create a one line script,
-that executes another script or several scripts. Do whatever you like.
-
+If the environment variable \GxsmFile{PYTHONPATH} is not set, GXSM4 sets it to the current
+working directory (\texttt{.}), so modules there can be imported. To import your own
+modules from elsewhere, set \GxsmFile{PYTHONPATH} before starting \texttt{gxsm4}.
 
 % OptPlugInFiles
- Python precompiles your remote.py to remote.pyc. You can safely remove the
-file remote.pyc file at any time, Python will regenerate it upon start of
-the interpreter.
-
-% OptPlugInRefs
-See the appendix for more information. Don't know Python? Visit
-\GxsmTT{python.org}.
+\GxsmFile{\textasciitilde/.gxsm4/pyaction/*.py}: action scripts and libraries.
+\GxsmFile{\textasciitilde/.gxsm4/pyaction/GxsmPythonVenv}: optional virtual environment.
 
 % OptPlugInKnownBugs
+The error checking is basic. A script may run with wrong parameters but not deliver the
+wanted results. Remember that channel counting in scripts begins with 0.
 
-The error handling is only basic. Your script may run if you give
-wrong parameters but not deliver the wanted results. You can crash
-Gxsm or even X! E.g. by selecting an illegal channel. Remember that channel
-counting in the scripts begins with 0. Gxsm's channel numbering begins with 1.
+Most functions return $-1$ on error; check critical calls.
 
-The embedded functions return $-1$ as error value. It's a good idea
-to attach \texttt{print} to critical commands to check this.
+The view functions \texttt{quick}, \texttt{direct}, \texttt{log}
+change the view mode, but not the button in the main window.
 
-The \verb+remote_echo+ command is implemented via debug printing.
-Using Pythons \texttt{print} is recommended.
-
-The view functions \GxsmFile{quick}, \GxsmFile{direct}, \GxsmFile{log}
-change the viewmode, but not the button in the main window, don't be
-confused.
-
-The waitscan and da0 function are not yet implemented and likely will never
-be.
-
-The library detection during compilation is amateurish. Needs work.
-
-Python will check for the
-right type of your arguments. Remember, that all values in \GxsmTT{set} are strings
-and have to be quoted. Additionaly care for the case sensitivity.
-
-If you you want to pause script execution, use the embedded sleep command
-\GxsmTT{gxsm.sleep()} and not \GxsmTT{time.sleep()}, because the function from
-the time library will freeze GXSM totally during the sleep.
-(This is not a bug, it's a feature.)
-
-% OptPlugInNotes
-TODO: Add more action-handlers in Math-PI.
-% and clean up inconsistent use of spaces and tabs.
+Use \texttt{gxsm.sleep()} for waiting in scripts.
 
 % OptPlugInHints
-If you write a particularly interesting remote-script, please give it back
-to the community. The GXSM-Forums always welcome input.
-
+If you write a particularly interesting remote script, please give it back
+to the community.
 % EndPlugInDocuSection
  * --------------------------------------------------------------------------------
  */
@@ -3055,6 +2887,111 @@ static PyObject* remote_save_drawing (PyObject *self, PyObject *args)
 // BLOCK IV
 ///////////////////////////////////////////////////////////////
 
+// gxsm.screenshot_window ('title regex', 'path.png' [, scale]) and gxsm.list_windows (): read-only helpers for the
+// automatic screenshots of the manual (docs/manual, 2026-12-22). The window's own content is rendered with the GTK4
+// snapshot API (no compositor / screenshot portal needed, works on X11 and Wayland); the window frame is not
+// included. Return: 0 ok, -1 bad arguments, -2 no visible window matches, -3 rendering or saving failed.
+static GtkWindow* find_window_by_title_regex (const gchar *pattern){
+        GListModel *tl = gtk_window_get_toplevels ();
+        GtkWindow *found = NULL;
+        for (guint i=0; i < g_list_model_get_n_items (tl) && !found; ++i){
+                GtkWindow *w = GTK_WINDOW (g_list_model_get_item (tl, i));
+                const gchar *t = gtk_window_get_title (w);
+                if (t && gtk_widget_get_visible (GTK_WIDGET (w)) && g_regex_match_simple (pattern, t, (GRegexCompileFlags)0, (GRegexMatchFlags)0))
+                        found = w;
+                g_object_unref (w);
+        }
+        return found;
+}
+
+static gboolean main_context_screenshot_window_from_thread (gpointer user_data){
+        IDLE_from_thread_data *idle_data = (IDLE_from_thread_data *) user_data;
+        const gchar *pattern = NULL;
+        const gchar *path = NULL;
+        double scale = 0.;
+        idle_data->ret = -1;
+	if (!PyArg_ParseTuple (idle_data->args, "ss|d", &pattern, &path, &scale)){
+                UNSET_WAIT_JOIN_MAIN;
+                return G_SOURCE_REMOVE;
+        }
+        GtkWindow *win = find_window_by_title_regex (pattern);
+        if (!win){
+                idle_data->ret = -2;
+                UNSET_WAIT_JOIN_MAIN;
+                return G_SOURCE_REMOVE;
+        }
+        GtkWidget *w = GTK_WIDGET (win);
+        int wd = gtk_widget_get_width (w);
+        int ht = gtk_widget_get_height (w);
+        if (scale <= 0.) scale = gtk_widget_get_scale_factor (w);
+        GskRenderer *renderer = gtk_native_get_renderer (GTK_NATIVE (w));
+        idle_data->ret = -3;
+        if (wd > 0 && ht > 0 && renderer){
+                GdkPaintable *paintable = gtk_widget_paintable_new (w);
+                GtkSnapshot *snap = gtk_snapshot_new ();
+                gtk_snapshot_scale (snap, scale, scale);
+                gdk_paintable_snapshot (paintable, GDK_SNAPSHOT (snap), wd, ht);
+                GskRenderNode *node = gtk_snapshot_free_to_node (snap);
+                if (node){
+                        graphene_rect_t vp = GRAPHENE_RECT_INIT (0.f, 0.f, (float)(wd*scale), (float)(ht*scale));
+                        GdkTexture *tex = gsk_renderer_render_texture (renderer, node, &vp);
+                        if (tex){
+                                if (gdk_texture_save_to_png (tex, path))
+                                        idle_data->ret = 0;
+                                g_object_unref (tex);
+                        }
+                        gsk_render_node_unref (node);
+                }
+                g_object_unref (paintable);
+        }
+        UNSET_WAIT_JOIN_MAIN;
+        return G_SOURCE_REMOVE;
+}
+
+static PyObject* remote_screenshot_window (PyObject *self, PyObject *args)
+{
+	PI_DEBUG(DBG_L2, "pyremote: screenshot window ");
+        IDLE_from_thread_data idle_data;
+        idle_data.self = self;
+        idle_data.args = args;
+        idle_data.wait_join = true;
+        g_idle_add (main_context_screenshot_window_from_thread, (gpointer)&idle_data);
+        WAIT_JOIN_MAIN;
+	return Py_BuildValue("i", idle_data.ret);
+}
+
+static gboolean main_context_list_windows_from_thread (gpointer user_data){
+        IDLE_from_thread_data *idle_data = (IDLE_from_thread_data *) user_data;
+        GString *s = g_string_new (NULL);
+        GListModel *tl = gtk_window_get_toplevels ();
+        for (guint i=0; i < g_list_model_get_n_items (tl); ++i){
+                GtkWindow *w = GTK_WINDOW (g_list_model_get_item (tl, i));
+                const gchar *t = gtk_window_get_title (w);
+                if (t && gtk_widget_get_visible (GTK_WIDGET (w)))
+                        g_string_append_printf (s, "%s%s", s->len ? "\n" : "", t);
+                g_object_unref (w);
+        }
+        idle_data->string = g_string_free (s, FALSE);
+        idle_data->ret = 0;
+        UNSET_WAIT_JOIN_MAIN;
+        return G_SOURCE_REMOVE;
+}
+
+static PyObject* remote_list_windows (PyObject *self, PyObject *args)
+{
+	PI_DEBUG(DBG_L2, "pyremote: list windows ");
+        IDLE_from_thread_data idle_data;
+        idle_data.self = self;
+        idle_data.args = args;
+        idle_data.string = NULL;
+        idle_data.wait_join = true;
+        g_idle_add (main_context_list_windows_from_thread, (gpointer)&idle_data);
+        WAIT_JOIN_MAIN;
+        PyObject *ret = Py_BuildValue ("s", idle_data.string ? idle_data.string : "");
+        g_free ((gpointer)idle_data.string);
+	return ret;
+}
+
 static gboolean main_context_set_view_indices_from_thread (gpointer user_data){
         IDLE_from_thread_data *idle_data = (IDLE_from_thread_data *) user_data;
         // NOT THREAD SAFE GUI OPERATION TRIGGER HERE
@@ -3137,6 +3074,78 @@ static PyObject* remote_chfname(PyObject *self, PyObject *args)
                         return Py_BuildValue ("s", tmp ? tmp : gapp->xsm->GetScanChannel (ch)->data.ui.name);
         } else
                 return Py_BuildValue ("s", "EE: invalid channel");
+}
+
+
+// gxsm.chinfo (ch): read-only channel setup as the Channel Selector shows it (mode, view, scan direction,
+// AS = autosave flag, HwI data source of the channel, scan title, file name). ch = -1 returns a list of all channels.
+static PyObject* chinfo_dict (int ch)
+{
+        static const char *mode_names[] = { "Null", "Off", "Active", "On", "Math", "X" };
+        static const char *view_names[] = { "No", "Grey 2D", "Surface 3D", "Profile" };
+        static const char *sdir_names[] = { "->", "<-", "2>", "<2" };
+        Surface *xsm = main_get_gapp()->xsm;
+        if (!xsm || ch < 0 || ch >= MAX_CHANNELS)
+                return Py_BuildValue ("{s:i,s:s}", "ch", ch, "error", "invalid channel");
+
+        int mode  = xsm->ChannelMode[ch];
+        int smode = xsm->ChannelScanMode[ch];
+        int view  = xsm->ChannelView[ch];
+        int sdir  = xsm->ChannelScanDir[ch];
+        const char *mode_name = (mode >= 0 && mode < ID_CH_M_LAST) ? mode_names[mode] : "Source";
+
+        // HwI data source assigned to this channel: scan mode ids >= ID_CH_M_LAST are data sources at position id - ID_CH_M_LAST
+        int amode = smode < 0 ? -smode : smode;
+        if (amode < ID_CH_M_LAST && mode >= ID_CH_M_LAST)
+                amode = mode;
+        Data_Source *ds = NULL;
+        if (amode >= ID_CH_M_LAST && main_get_gapp()->channelselector)
+                ds = main_get_gapp()->channelselector->find_data_source_by_position (amode - ID_CH_M_LAST);
+
+        Scan *sc = xsm->GetScanChannel (ch);
+        const gchar *title = sc ? sc->data.ui.name : NULL;
+        const gchar *fname = sc ? sc->storage_manager.get_filename () : NULL;
+        const gchar *zunit = (sc && sc->data.Zunit) ? sc->data.Zunit->Symbol () : NULL;
+        gchar *mask = ds ? g_strdup_printf ("%016llx", (unsigned long long) ds->source_mask) : NULL;
+
+        PyObject *d = Py_BuildValue ("{s:i,s:i,s:s,s:i,s:s,s:i,s:s,s:i,s:i,s:i,s:i,s:i,s:s,s:s,s:s,s:s,s:s,s:s,s:s}",
+                                     "ch", ch,
+                                     "mode_id", mode, "mode", mode_name,
+                                     "view_id", view, "view", (view >= 0 && view < ID_CH_V_LAST) ? view_names[view] : "?",
+                                     "sdir_id", sdir, "dir", (sdir >= 0 && sdir < ID_CH_D_LAST) ? sdir_names[sdir] : "?",
+                                     "as", xsm->GetChannelASflg (ch),
+                                     "active", ch == xsm->ActiveChannel ? 1 : 0,
+                                     "master", ch == xsm->MasterChannel ? 1 : 0,
+                                     "has_scan", sc ? 1 : 0,
+                                     "source_pos", ds ? ds->position : -1,
+                                     "source", ds && ds->Sname ? ds->Sname : "",
+                                     "source_label", ds && ds->Slabel ? ds->Slabel : "",
+                                     "source_unit", ds && ds->SunitID ? ds->SunitID : "",
+                                     "source_mask", mask ? mask : "",
+                                     "title", title ? title : "",
+                                     "z_unit", zunit ? zunit : "",
+                                     "filename", fname ? fname : "");
+        g_free (mask);
+        return d;
+}
+
+static PyObject* remote_chinfo(PyObject *self, PyObject *args)
+{
+	PI_DEBUG(DBG_L2, "pyremote: chinfo ");
+	long channel = -1;
+	if (!PyArg_ParseTuple(args, "|l", &channel))
+		return Py_BuildValue("i", -1);
+        if (channel >= 0)
+                return chinfo_dict ((int)channel);
+        int n = main_get_gapp()->channelselector ? main_get_gapp()->channelselector->get_number_of_channels () : MAX_CHANNELS;
+        if (n > MAX_CHANNELS) n = MAX_CHANNELS;
+        PyObject *l = PyList_New (0);
+        for (int ch=0; ch < n; ++ch){
+                PyObject *d = chinfo_dict (ch);
+                PyList_Append (l, d);
+                Py_DECREF (d);
+        }
+        return l;
 }
 
 
@@ -3756,11 +3765,14 @@ static PyMethodDef GxsmPyMethods[] = {
 	{"export", remote_export, METH_VARARGS, "Export scan: gxsm.export (ch, 'path/fname.nc')"},
 	{"import", remote_import, METH_VARARGS, "Import scan: gxsm.import (ch, 'path/fname.nc')"},
 	{"save_drawing", remote_save_drawing, METH_VARARGS, "Save Drawing to file: gxsm.save_drawing (ch, time, layer, 'path/fname.png|pdf|svg')"},
+	{"screenshot_window", remote_screenshot_window, METH_VARARGS, "Save a PNG of a window's content (read-only, for the manual): ret = gxsm.screenshot_window ('window title regex', 'path/file.png' [, scale]); 0 ok, -1 args, -2 no visible window matches, -3 render/save failed"},
+	{"list_windows", remote_list_windows, METH_VARARGS, "List the titles of all visible windows, one per line (read-only): titles = gxsm.list_windows ()"},
 
 	// BLOCK IV
 	{"set_view_indices", remote_set_view_indices, METH_VARARGS, "Set Ch view time and layer indices: gxsm.set_view_indices (ch, time, layer)"},
 	{"autodisplay", remote_autodisplay, METH_VARARGS, "Autodisplay active channel: gxsm.autodisplay ()"},
 	{"chfname", remote_chfname, METH_VARARGS, "Get Ch Filename: filename = gxsm.chfname (ch)"},
+	{"chinfo", remote_chinfo, METH_VARARGS, "Get Ch setup (read-only): dict(ch, mode, view, dir, as=autosave flag, source=HwI signal name, source_label, source_unit, source_mask, title, z_unit, filename, ...) = gxsm.chinfo (ch); gxsm.chinfo () or chinfo (-1): list for all channels"},
 	{"chmodea", remote_chmodea, METH_VARARGS, "Set Ch Mode to A: gxsm.chmodea (ch)"},
 	{"chmodex", remote_chmodex, METH_VARARGS, "Set Ch Mode to X: gxsm.chmodex (ch)"},
 	{"chmodem", remote_chmodem, METH_VARARGS, "Set Ch Mode to MATH: gxsm.chmodem (ch)"},

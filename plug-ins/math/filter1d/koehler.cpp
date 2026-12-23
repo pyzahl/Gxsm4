@@ -50,25 +50,29 @@ longhelp		=Koehler filter
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 1D/Koehler
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{PlugIn-F1D-Koehler}
-The Koehler filter differentiates the image data line by line (1D).
-It uses a local weightened differentation and floating averagening.
+The Koehler filter is a line by line (1D) high pass: each value minus a
+two-sided exponentially weighted running average of its line.
 
 Starting with the left value $Z_0$
 \[ V_0 = Z_0 \]
-and then using $0.92$ of the left and $0.08$ of the following $Z$ value:
-\[ V_i = 0.92 V_{i-1} + 0.08 Z_i \quad \text{for all} \quad i\in{1, 2, \dots, N_x-1}\]
+the running average uses $0.92$ of the left and $0.08$ of the current
+$Z$ value:
+\[ V_i = 0.92\, V_{i-1} + 0.08\, Z_i \quad \text{for} \quad i \in \{1, 2, \dots, N_x-1\} \]
 
-The next iteration doese the same starting at the right site with the current results:
-\[ V_i = 0.92 V_{i+1} + 0.08 V_i \quad \text{for all} \quad i\in{N_x-2, N_x-3, \dots, 0}\]
+A second pass does the same from the right side on these results:
+\[ V_i \leftarrow 0.92\, V_{i+1} + 0.08\, V_i \quad \text{for} \quad i \in \{N_x-2, N_x-3, \dots, 0\} \]
 
-Finally the difference of all $Z$ values with the weightened and averaged value is computed:
-\[ Z'_i = Z_i - V_i \quad \text{for all} \quad i\in{0, 1, 2, \dots, N_x-1}\]
+Finally the averaged value is subtracted from the data:
+\[ Z'_i = Z_i - V_i \quad \text{for} \quad i \in \{0, 1, 2, \dots, N_x-1\} \]
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 1D/Koehler}.
+Call \GxsmMenu{Math/Filter 1D/Koehler}. There are no parameters. Lines
+need at least 3 points.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -78,13 +82,14 @@ The computation result is placed into an existing math channel, else
 into a new created math channel.
 
 % OptPlugInConfig
-No -- the koefficients are constants and can only be changed in the PlugIn itself.
+None. The coefficients are constants in the code.
 
 % OptPlugInRefs
-Filter is originated to PMSTM and Ulli Koehler?
+The filter originates from PMSTM and Ulli Koehler (to be confirmed).
 
 % OptPlugInNotes
-A similar effect (on a limited lenght) is used the the differential view now on the fly.
+A similar effect (on a limited length) is available on the fly in the
+differential view mode of the scan view.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

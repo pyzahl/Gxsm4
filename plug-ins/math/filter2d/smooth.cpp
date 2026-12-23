@@ -52,14 +52,22 @@ longhelp		=Gausian smooth
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/Smooth
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-A 2D Gausian smooth is calculated via convolution with a Gaus-Kernel:
-
-\[ K_{ij} = 4*e^{-\frac{i^2+j^2}{r^2}} \]
+A 2D Gaussian smooth is calculated via convolution with a Gauss kernel
+of radius $r$:
+\[ K_{ij} = 4\, e^{-\frac{i^2+j^2}{r^2}}, \qquad |i|, |j| \le s = 1 + \mathrm{int}(r + 0.9), \]
+normalized to $\sum K_{ij} = 1$. This is a Gaussian with
+$\sigma = r/\sqrt{2}$. At the image borders the edge values are repeated.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Smooth}.
+Call \GxsmMenu{Math/Filter 2D/Smooth} and enter the radius (dialog
+\gui{2D Convol. Filter Size}, default 5). For multi-layer or multi-frame
+data the radius is asked only once. From a PyRemote script the filter
+runs without dialog, with $r=5$, via
+\cmd{gxsm.action('MATH\_FILTER2D\_Smooth')}.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -69,8 +77,8 @@ The computation result is placed into an existing math channel, else
 into a new created math channel.
 
 % OptPlugInHints
-Alternative: Use the Fourier-Filter methods Gaus-Stop/Pass for huge
-convolutions, it's faster!
+Alternative: use the Fourier filter methods Gauss stop/pass for large
+kernels, they are faster.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

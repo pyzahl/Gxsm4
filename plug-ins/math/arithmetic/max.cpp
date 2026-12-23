@@ -50,19 +50,22 @@ longhelp		=max
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Arithmetic/Max
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter merges two (same sized and aligned) scans by using the max
-$Z$ value of source one (actice) and two (X) as resulting $Z$.
+This filter merges two same sized and aligned scans by taking the larger
+$Z$ value of source one (active) and source two (X) pixel by pixel:
+\[ Z_{\text{math}} = \max \left( Z_{\text{active}}, Z_{\text{X}} \right) \]
 
 % PlugInUsage
-Select two same sized sources: One should be "Active" and the other in
-mode "X", assure there is only one mode "X" channel around -- always
-the first "X" marked channel (lowest channel number) will be used!
-And run \GxsmMenu{Math/Arithmetic/Max}
+Select two same sized sources: one in mode \GxsmEmph{Active}, the other
+in mode \GxsmEmph{X}. Make sure there is only one channel in mode X --
+always the first X channel (lowest channel number) is used. Then call
+\GxsmMenu{Math/Arithmetic/Max}.
 
 % OptPlugInSources
-The active channel and X-channel are used.
+The active channel and the X channel are used, current layer only.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else

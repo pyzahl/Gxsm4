@@ -36,15 +36,24 @@
 % PlugInName: gmeyer_im_export
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: File/Import/GMeyer Dat
+% PlugInMenuPath: File/Import/GME Dat
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:gmeyer_im_export}
 The \GxsmEmph{gmeyer\_im\_export} plug-in supports reading and writing of
 Dat files used by the G.Meyer STM/AFM software.
 
+The import detects the format by the first header line: \verb+[Parameter]+ (16-bit data) or
+\verb+[Paramco32]+ (32-bit float data, zlib compressed, possibly several channels which are imported as layers).
+The text header (0x4000 bytes) is parsed for scan size, gains, bias, current etc.; bias and current are attached
+as layer information. The export writes a 16-bit \verb+[Parameter]+ file with a reduced header and the
+comment as memo lines.
+
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/GME Dat}.
+Call \GxsmMenu{File/Import/GME Dat} or \GxsmMenu{File/Export/GME Dat}, or open/save a file with the extension
+\file{.dat} (import: detected by its header).
 
 % OptPlugInKnownBugs
 Not yet all very well tested.

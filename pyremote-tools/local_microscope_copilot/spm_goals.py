@@ -21,6 +21,8 @@ import glob
 import json
 import math
 import os
+import sys
+import threading
 import time
 
 import yaml
@@ -137,6 +139,9 @@ def goal_path(name, *parts):
     return os.path.join(d, *parts)
 
 
+_STATE_LOCK = threading.RLock()     # serialises save_state (GUI handlers, scan watch, map refresh threads)
+
+
 def load_state(name):
     """Load the goal's persistent state (state.json), or a fresh empty state.
 
@@ -154,7 +159,24 @@ def load_state(name):
         'operator_afm', 'curiosity', 'co_pick', 'co_tip', 'discussion', 'executor'."""
     p = goal_path(name, "state.json")
     if os.path.exists(p):
-        return json.load(open(p))
+        with open(p) as f:
+            txt = f.read()
+        try:
+            return json.loads(txt)
+        except json.JSONDecodeError as e:
+            # self-heal (2026-12-22: two concurrent writers left 'Extra data' behind a complete state): keep the first
+            # complete JSON object, save the broken file next to it, rewrite the state
+            try:
+                st, end = json.JSONDecoder().raw_decode(txt)
+            except json.JSONDecodeError:
+                raise e
+            bad = p + time.strftime(".corrupt-%Y%m%d-%H%M%S")
+            with open(bad, "w") as f:
+                f.write(txt)
+            print(f"[spm_goals] {p}: {e} -- recovered the first {end} of {len(txt)} chars, broken copy: {bad}",
+                  file=sys.stderr)
+            save_state(name, st)
+            return st
     return {"goal": name, "candidates": {}, "processed": {}, "calibration": [], "next_id": 1}
 
 
@@ -168,8 +190,13 @@ def save_state(name, st):
     Returns:
         None."""
     p = goal_path(name, "state.json")
-    json.dump(st, open(p + ".tmp", "w"), indent=1, default=str)
-    os.replace(p + ".tmp", p)
+    # one writer at a time, a temp file of its own, closed (flushed) before the rename -- a shared .tmp written by
+    # two threads at once interleaved into 'Extra data' (2026-12-22)
+    tmp = f"{p}.{os.getpid()}.{threading.get_ident()}.tmp"
+    with _STATE_LOCK:
+        with open(tmp, "w") as f:
+            json.dump(st, f, indent=1, default=str)
+        os.replace(tmp, p)
 
 
 def ledger_add(name, rec):
@@ -3626,6 +3653,5 @@ def briefing(name, folder=None):
 
 
 if __name__ == "__main__":
-    import sys
     if sys.argv[1:2] == ["--test-large"]:
         print(*test_large_model())

@@ -45,30 +45,35 @@ longhelp		=Converts a scan to type float by fixing signed unsigned short import.
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Convert Unsigned to float
+% PlugInDocuCaption: Convert unsigned to float
 % PlugInName: uto_float
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Convert/to float
+% PlugInMenuPath: Math/Convert/U to float
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Convert scan data type to float. While converting a unsigned short in signed short type is expected and corrected.
-This is a hack for fixing imported data.
+Converts the scan data type to float. The data is expected to be
+unsigned short values stored in a signed short type, which is corrected
+while converting. This is a hack for fixing imported data.
 
-The transformation used, applied to all data in H:
+The transformation used, applied to all data:
 
 \[\text{if} \quad Z < 0 \quad \text{then} \quad  Z' = Z + 2^{16} \quad \text{else} \quad Z' = Z\]
-
 
 % PlugInUsage
 Call \GxsmMenu{Math/Convert/U to float}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
 The conversion result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the conversion read the current layer for every layer.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -244,9 +249,10 @@ static gboolean uto_float_run(Scan *Src, Scan *Dest)
        for(int v=0; v<Dest->mem2d->GetNv (); ++v)
                 for(int line=0; line<Dest->mem2d->GetNy (); ++line)
                         for(int col=0; col<Dest->mem2d->GetNx (); ++col)
-				if (Dest->mem2d->GetDataPkt (col, line) < 0.)
+				// FIX 2026-12-22 (doc review, applied untested): read layer v (was the current layer for all v)
+				if (Dest->mem2d->GetDataPkt (col, line, v) < 0.)
 					Dest->mem2d->PutDataPkt(
-						65536.+Dest->mem2d->GetDataPkt (col, line),
+						65536.+Dest->mem2d->GetDataPkt (col, line, v),
 						col, line, v);
 
 	return MATH_OK;

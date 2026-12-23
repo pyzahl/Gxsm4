@@ -47,20 +47,34 @@ longhelp		=1D Differentation
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: 1dim differentation
+% PlugInDocuCaption: 1D differentiation
 % PlugInName: diff
 % PlugInAuthor: Percy Zahl, Stefan Schroeder
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 1D/Diff
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-One dimensional differentation\dots
+One dimensional differentiation along the scan lines ($x$ direction) by
+convolution with a short antisymmetric kernel. For the entered length $r$
+the kernel half width is $s = 1 + \mathrm{int}(r + 0.9)$ and
+\[ K_j = \mathrm{rint}\!\left(\sin(j)\, e^{-j^2/r^2}\right), \qquad j = -s, \dots, s \]
+($j$ in radians, rounded to $-1$, $0$ or $1$). Since $\sum_j K_j = 0$ the
+kernel is scaled by $c = 2/(1+\sum_j |K_j|)$ and applied as
+\[ Z'_x = c \sum_{j=-s}^{s} K_j\, Z_{x+j}. \]
+For $3 \le r \le 6$ (default $r=5$) this gives $K = (-1,-1,0,1,1)$ for
+$j=-2,\dots,2$, i.e.
+$Z'_x = \frac{2}{5}\left(Z_{x+1}+Z_{x+2}-Z_{x-1}-Z_{x-2}\right)$.
+At the image borders the edge values are repeated.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 1D/Diff}.
-This plugin can be called from a
-remote-control script with the command \GxsmTT{action('diff\_PI')}.
-The kernel-size is then set to '5+1'.
+Call \GxsmMenu{Math/Filter 1D/Diff} and enter the kernel length $r$
+(dialog \gui{1D Convol. Filter Size}, default 5). For multi-layer or
+multi-frame data the length is asked only once.
+
+From a PyRemote script the filter runs without dialog, with $r=5$, via
+\cmd{gxsm.action('diff\_PI')}.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -68,6 +82,11 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInKnownBugs
+Because of the $\sin(j)$ with integer $j$ the kernel is a plain
+difference operator only for $2 \le r \le 6$. For $r \le 1$ all kernel
+elements round to zero, for $r \ge 7$ the kernel oscillates.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

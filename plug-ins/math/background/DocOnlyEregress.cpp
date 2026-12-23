@@ -32,53 +32,45 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Plane regression
+% PlugInDocuCaption: Plane regression (old core function)
 % PlugInName: (DocOnly) Eregress
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/E Regression
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 The filter calculates a regression plane using a selected rectangular
-area and subtracts this from the data
+area and subtracts it from the data.
 
 This is usually the best way to flatten a good SPM scan, because it
-sustains the offsets inbetween lines. It allows to select a individual
-area of the scan as reference area to be flatened.
+keeps the offsets between lines. It allows to select an individual
+area of the scan as reference area to be flattened.
 
 % PlugInUsage
-Mark the reference area using the rectangle object and call \GxsmMenu{Math/Background/E Regression}.
+This was a core function and has no menu entry any more. Use the
+plug-in \GxsmMenu{Math/Background/Plane Regression} instead.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-A optional rectangle needed to select the reference area for the plane
+A rectangle is needed to select the reference area for the plane
 regression.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
 % OptPlugInNotes
-\GxsmNote{The ''E'' (E Regression) is historically and stands for German 'Ebene', what means plane. }
+The ''E'' (E Regression) is historic and stands for the German word
+\GxsmEmph{Ebene}, meaning plane.
 
-At this time this filter is not a real PlugIn (in principal it could
-be), but it resides in the Gxsm Core located in the file
-\GxsmFile{Gxsm/src/xsmmath.C} as a subroutine and cannot be removed,
-because the core code is dependent on this subroutine.
-
-%% OptPlugInHints
-%Any tips and tricks?
+The function \GxsmEmph{BgERegress} still sits in the core file
+\GxsmFile{core-source/xsmmath.cpp}, but it is disabled there (turned into
+plug-ins). This page only documents the old function; it is not a
+plug-in and is not built.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

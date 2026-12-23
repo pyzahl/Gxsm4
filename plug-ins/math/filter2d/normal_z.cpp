@@ -47,26 +47,39 @@ longhelp		=Gausian normal_z
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Normal Z
+% PlugInDocuCaption: Normal Z (surface normal vector)
 % PlugInName: normal_z
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Filter 2D/Normal Z
+% PlugInMenuPath: Math/Filter 2D/Normal_Z
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Z Normal component is calculated.
+Computes the surface normal vector from the central differences
+\[ \Delta_x = Z_{x+1,y} - Z_{x-1,y}, \qquad \Delta_y = Z_{x,y+1} - Z_{x,y-1} \]
+as
+\[ \vec n = \frac{\left(\Delta_x,\; -\Delta_y,\; 2\right)}
+   {\sqrt{\Delta_x^2 + \Delta_y^2 + 4}} . \]
+The result has three layers: layer 0 $n_z$, layer 1 $n_x$, layer 2
+$n_y$. Z is taken in raw data units and the lateral step is one pixel, so
+the result depends on the Z scaling. At the borders the nearest inner
+point is used.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Normal Z}.
+Call \GxsmMenu{Math/Filter 2D/Normal\_Z}. There are no parameters. From
+a PyRemote script: \cmd{gxsm.action('MATH\_FILTER2D\_Normal\_Z')}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel (current layer) is used as data source.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
 % OptPlugInHints
+The result keeps the data type of the source. The components are between
+$-1$ and $1$, so convert integer data to float first.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

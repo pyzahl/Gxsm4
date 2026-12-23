@@ -32,9 +32,11 @@
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Import of RHK SPM32 files (STM-1000 electronics).
 % PlugInName: rhk_spm32_import
-% PlugInAuthor: Andreas klust
+% PlugInAuthor: Andreas Klust
 % PlugInAuthorEmail: klust@users.sf.net
 % PlugInMenuPath: File/Import/RHK SPM32
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription 
 \label{plugins:rhk_spm32_import} 
@@ -42,12 +44,14 @@
 The \GxsmEmph{rhk\_spm32\_import} plug-in supports reading of files
 generated with the SPM32 software distributed by RHK Technology Inc.\
 (Troy, MI, USA).  This is the software that is usually used to control
-the RHK STM-1000 electronics (unless you use \Gxsm to control it :-).
+the RHK STM-1000 electronics (unless you use \Gxsm{} to control it :-).
+The file is recognized by its header ("STiMage 3.1"), the file dialog mask is \file{*.sm2}.
 
 % PlugInUsage
 
 The plug-in is called by \GxsmMenu{File/Import/RHK SPM32}.  It is also
-automatically invoked by \Gxsm when opening RHK SPM32 files.
+automatically invoked by \Gxsm{} when opening RHK SPM32 files.
+The \GxsmMenu{File/Export/RHK SPM32} entry exists, but export is not implemented.
 
 % OptPlugInKnownBugs
 

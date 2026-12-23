@@ -33,41 +33,39 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Plane three points
-% PlugInName: plane3pkte
+% PlugInName: plane3pkt
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Plane 3 Points
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The filter removes a by three points defined plane from the scan.
+The filter removes a plane defined by three points from the scan. With
+the points $P_k = (x_k, y_k, Z(x_k,y_k))$ in pixel coordinates the plane
+normal is $(a,b,c) = (P_1 - P_3) \times (P_2 - P_3)$ and
+$d = -(a x_3 + b y_3 + c z_3)$. Then
+\[ Z_{\text{math}}(x,y) = Z_{\text{active}}(x,y) + \frac{a x + b y + d}{c} \]
+i.e. the plane $z = -(a x + b y + d)/c$ is subtracted.
 
 % PlugInUsage
-Define the three points using the \GxsmEmph{Point} object.
+Define the three points using three \GxsmEmph{Point} objects, then call
+\GxsmMenu{Math/Background/Plane 3 Points}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source. The plug-in is run for all
+layers and time frames.
 
 % OptPlugInObjects
-The \GxsmEmph{Ksys} object is needet to define the plane via the three
-points provided.
+Three \GxsmEmph{Point} objects are needed to define the plane (the last
+three created are used).
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInNotes
+The plug-in is only loaded for the STM and AFM instrument types.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

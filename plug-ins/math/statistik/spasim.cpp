@@ -36,59 +36,59 @@
 % PlugInName: spasim
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Statistik/SPALEED Sim.
+% PlugInMenuPath: Math/Statistics/SPALEED Sim.
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
- This Plugin simulates a SPA-LEED measurement (asks for the electron
- wave lenght $\lambda$ as input) using the following transformation:
+This plug-in simulates a SPA-LEED measurement (asks for the wave
+length $\lambda$ as input) using the following transformation:
 
 \begin{enumerate}
-\item phase transformation, using 
-  \[e^\frac{2\pi i Z(x,y)}{\lambda}\]
-\item 2 dim. fourier transformation of the phase transformed image
-\item the resulting intensity is stored: $|FT(\text{phase trans. image})|^2$
+\item phase transformation, using
+  \[ e^{2\pi i Z(x,y)/\lambda} \]
+  with $Z$ the height in physical units,
+\item 2D Fourier transformation of the phase transformed image,
+\item the resulting intensity is stored: $|\mathrm{FT}(\text{phase trans. image})|^2$
 \end{enumerate}
 
-The resulting scan is scaled to have a size of $\pm100$ (full width is
-one. To automatically calculate realspace dimensions $\Gamma$ from
-inverse of spot separation (e.g. from center (0,0) to some spot or
-lenght of the line object) enable \GxsmEmph{InvAng} with the PlugIn configurator!
-By default coordinates in pixels  are used (center is (0,0)).
+The quadrants are swapped so that the (0,0) spot is at the center. By
+default the coordinates are in pixels (center is (0,0),
+$\pm N_x/2$, $\pm N_y/2$). To automatically calculate real space
+dimensions from the inverse of a spot separation (e.g.\ from the center
+(0,0) to some spot or the length of a line object) enable
+\GxsmEmph{InvAng} with the plug-in configurator!
 
-\GxsmNote{Remember: One pixel distance (e.g. in X) corresponds to the
-full width of the original picture!}
+\GxsmNote{Remember: One pixel distance (e.g.\ in X) in the result
+corresponds to the inverse of the full width of the original picture!}
 
 % PlugInUsage
-Call from \GxsmMenu{Math/Statistics/SPALEED Sim.} and input $\lambda$
-in Angstroems.
+Call \GxsmMenu{Math/Statistics/SPALEED Sim.} and input $\lambda$ (Z
+units, usually \AA).
 
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 % OptPlugInConfig
-Using the Plug-In configurator you can preset the wave lenght $\lambda$.
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
+Using the plug-in configurator you can preset the wave length $\lambda$
+(0: ask at each call) and enable \GxsmEmph{InvAng}.
 
 % OptPlugInKnownBugs
-The show-line object did not work with the \GxsmEmph{InvAng} setting
--- sorry, but you can still save the data, but it will not show any
-profile.
-
-%% OptPlugInNotes
+The show-line (profile) object does not work with the \GxsmEmph{InvAng}
+setting -- sorry, but you can still save the data.
 
 % OptPlugInHints
-You may want to carefully background correct you image before! Check
+You may want to carefully background correct your image before! Check
 also for correct step heights, if applicable.
-
-
+The phase used here is $2\pi Z/\lambda$. For electrons back scattered
+at normal incidence the phase is $K_\perp Z = 4\pi Z/\lambda_e$, so
+enter $\lambda = \lambda_e/2$ to simulate the electron wave length
+$\lambda_e$ (compare \GxsmMenu{Math/Statistics/SPALEED Simkz}, which
+uses $S = 2d/\lambda_e$).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

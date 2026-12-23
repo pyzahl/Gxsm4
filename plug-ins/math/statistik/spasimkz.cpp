@@ -34,86 +34,74 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: SPA--LEED 1D profile simulation $k_z$.
+% PlugInDocuCaption: SPA--LEED 1D profile simulation $k_z$
 % PlugInName: spasimkz
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Statistics/SPALEED Simkz
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Calculates SPA--LEED Profiles over phase (S) e.g. a $k_z$-plot:\\
-For each phase S (S=2 StepHeight/WaveLength) a 1D fourier
+Calculates SPA-LEED profiles over the phase $S$, e.g.\ a $k_z$ plot:\\
+For each phase $S$ ($S = 2d/\lambda$, $d$ the step height) a 1D Fourier
 transformation is calculated for all image lines, which are phase
-transformed before. All transformed lines for this phase are summed up
-and stored to the new image as Line 'S'.
+transformed before. The intensities $|\mathrm{FT}|^2$ of all lines for
+this phase are summed up and stored to the new image as line $S$.
 
-Def. Phase Transformation:
-\[e^{2\pi i S Z(x,y)}\]
+Def.\ phase transformation:
+\[ e^{2\pi i S Z(x,y)/d} \]
+with $Z$ the height in physical units. So integer $S$ are in-phase,
+half integer $S$ out-of-phase conditions for steps of height $d$.
+The result has $(S_{\mathrm{end}} - S_{\mathrm{start}})/\Delta S$ lines; the
+X axis is scaled to $\pm 100$.
 
-%\clearpage
 Algorithm (shortened, extracted from source):
 
 \begin{verbatim}
- for(i=0, S=PhaseStart; i<Dest->data.s.ny; S+=PhaseStep, ++i){
-    // PhaseTrans:
-    // transform scan data to complex data with correct phase
-    double sf = 2. * M_PI * S * Src->data.s.dz / StepHeight;
-    for (int line=0; line < Src->mem2d->GetNy(); line++) {
-        Src->mem2d->data->SetPtr(0, line);
-        for (int col=0; col < Src->mem2d->GetNx(); col++) {
-            double arg = sf * Src->mem2d->data->GetNext();
-            c_re(htrans[col]) = cos(arg);
-            c_im(htrans[col]) = sin(arg);
-        }
-
-      // do FFT
-      fftw( plan, 1, htrans, 1, 0, hkspc, 1, 0);
-
-      // StoreAbsolute, Add to Dest [double]
-      Dest->mem2d->data->SetPtr(0, i);
-      for (int j = 0; j<Src->mem2d->GetNx(); ++j){
-          int k=QSWP(j, Dest->mem2d->GetNx());
-          Dest->mem2d->data->SetNext( 
-              Dest->mem2d->data->GetThis()
-              + c_re(hkspc[k])*c_re(hkspc[k]) 
-              + c_im(hkspc[k])*c_im(hkspc[k])
-                                    );
-      }
-    }
-  }
+for(i=0, S=PhaseStart; i<Dest->data.s.ny; S+=PhaseStep, ++i){
+   // PhaseTrans:
+   // transform scan data to complex data with correct phase
+   double sf = 2. * M_PI * S * Src->data.s.dz / StepHeight;
+   for (int line=0; line < Src->mem2d->GetNy(); line++) {
+       Src->mem2d->data->SetPtr(0, line);
+       for (int col=0; col < Src->mem2d->GetNx(); col++) {
+           double arg = sf * Src->mem2d->data->GetNext();
+           c_re(htrans[col]) = cos(arg);
+           c_im(htrans[col]) = sin(arg);
+       }
+       // do FFT
+       fftw_execute (plan); // 1D: htrans -> hkspc
+       // StoreAbsolute, Add to Dest
+       Dest->mem2d->data->SetPtr(0, i);
+       for (int j = 0; j<Src->mem2d->GetNx(); ++j){
+           int k=QSWP(j, Dest->mem2d->GetNx());
+           Dest->mem2d->data->SetNext(
+               Dest->mem2d->data->GetThis()
+               + c_re(hkspc[k])*c_re(hkspc[k])
+               + c_im(hkspc[k])*c_im(hkspc[k])
+           );
+       }
+   }
+}
 \end{verbatim}
 
-
 % PlugInUsage
-Call from \GxsmMenu{Math/Statistics/SPALEED Simkz.} and input the step
-height, phase range and phase step size.
+Call \GxsmMenu{Math/Statistics/SPALEED Simkz} and input the step
+height $d$ (default 3.141), the phase range (default 0.5 \dots 3.5) and
+the phase step size (default 0.01).
 
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
 % OptPlugInConfig
-Use the Plug-In configurator to set default values. Use the entry
-\GxsmEmph{Ask Next} to prevent or reenable further asking for
-parameters (1 will ask, 0 not).
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInKnownBugs
-%
-
-%% OptPlugInNotes
-%
-
-%% OptPlugInHints
-%
-
+The plug-in configurator shows the same dialog to set default values.
+Use the entry \GxsmEmph{Ask next} to prevent or re-enable further
+asking for parameters (1 will ask, 0 not).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

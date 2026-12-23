@@ -35,24 +35,32 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Lineregression
+% PlugInDocuCaption: Line Regression
 % PlugInName: lineregression
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Background/Lineregression
+% PlugInMenuPath: Math/Background/Line Regression
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Lineregression action.
+Line by line background correction: for each scan line $y$ a least
+squares regression line $a_y x + b_y$ is calculated and subtracted:
+\[ Z_{\text{math}}(x,y) = Z_{\text{active}}(x,y) - (a_y x + b_y) \]
+$x$ is the X coordinate of the pixel. The fit uses a subset of about 30
+points per line and leaves out 10\,\% of the line at each end. This is
+the same correction as the \GxsmEmph{Quick View} display mode.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Lineregression}.
+Call \GxsmMenu{Math/Background/Line Regression}. For multi-dimensional
+data a dialog asks for the time and layer range to process.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel.
+into a new created math channel, with the data type of the source.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -45,50 +45,42 @@ longhelp		=Calculates a max propability plane and subtracts it.
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Plane max. propability
+% PlugInDocuCaption: Plane max. probability
 % PlugInName: plane_max_prop
 % PlugInAuthor: Percy Zahl, L.Anderson, Greg P. Kochanski
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Plane max prop
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Calculates a max propability plane and subtracts it. It's purpose is
-to find automatically the best fitting plane to orient a
-stepped/vicinal surface in a way, that the terraces are horizontal.
+Calculates a maximum probability plane and subtracts it. Its purpose is
+to find automatically the best fitting plane to orient a stepped
+(vicinal) surface so that the terraces are horizontal.
+
+The slopes are estimated from the most probable value (mode) of height
+differences $Z(\vec r + \vec\delta) - Z(\vec r)$ over up to 10000 random
+pixel pairs, for steps $\vec\delta$ along X, Y and both diagonals and
+for distances $\delta = 8, 16, 32, \dots$ (less than half the scan
+size). The fitted plane is subtracted and the result is centered: half
+of (max + min) is subtracted.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Background/Plane max prop}.
 
 % OptPlugInSources
-The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
 % OptPlugInNotes
-This code in work in progress, it is originated from PMSTM
-\GxsmFile{mpplane.c} and was rewritten as a Gxsm math PlugIn. It looks
-like something does not work like expected, the corrected plane is not
-right for some still not found reason.
+This code is work in progress. It originates from PMSTM
+\GxsmFile{mpplane.c} and was rewritten as a GXSM math plug-in.
 
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the slope found along X was applied along Y and vice versa when the plane was subtracted (the likely cause of the old note "the corrected plane is often not right").
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -506,7 +498,8 @@ static gboolean plane_max_prop_run(Scan *Src, Scan *Dest)
 
 	for(i=0; i<m; i++) 
 		for(j=0; j<n; j++)
-			Dest->mem2d->PutDataPkt (Src->mem2d->GetDataPkt (j, i) - i*ys - j*xs, j, i);
+			// // FIX 2026-12-22 (doc review, applied untested): xs/ys were applied crossed (i = line, j = column): was "- i*ys - j*xs"
+			Dest->mem2d->PutDataPkt (Src->mem2d->GetDataPkt (j, i) - i*xs - j*ys, j, i);
 
 //		for(j=0, tosub=i*xs; j<n; j++, tosub+=ys)
 	

@@ -52,50 +52,37 @@ longhelp		=Background Correction using a plane regression possible restricked by
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Plane Regression
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Plane Regression.
+Background correction with a regression plane, computed from the data
+inside one or more rectangles. For each line $y$ inside a rectangle a
+least squares line $a_y x + b_y$ is fitted over the rectangle's X range
+($x$ in pixels). The mean slope $\bar a$ gives the X slope, a least
+squares line $b_y \approx a_Y\,y + b_0$ through the line offsets gives the
+Y slope and offset. The plane is subtracted:
+\[ Z_{\text{math}}(x,y) = Z_{\text{active}}(x,y) - \left( \bar a\,x + a_Y\,y + b_0 + \tfrac{1}{2} \right) \]
+It keeps the offsets between lines and is usually the best way to
+flatten a good SPM scan.
 
 % PlugInUsage
-Write how to use it.
+Mark one or more reference areas with rectangle objects and call
+\GxsmMenu{Math/Background/Plane Regression}. For multi-dimensional data
+a dialog asks for the time and layer range to process.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
+% OptPlugInObjects
+At least one rectangle is required to select the reference area(s).
 
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel, with the data type of the source.
 
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-Hacking Version only.
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the number of lines was summed with a negative sign (\texttt{nn += yTop - yBottom}), which flipped the mean slope. Still open: hacking version only; without a rectangle the result is undefined (division by zero).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -363,7 +350,8 @@ static gboolean plane_regression_run(Scan *Src, Scan *Dest)
                                         ysumiq += val*val;
                                         ysumi  += val;
                                 }
-                                nn += yTop-yBottom;
+                                // FIX 2026-12-22 (doc review, applied untested): was nn += yTop-yBottom (<= 0, flipped the sign of the mean slope)
+                                nn += yBottom-yTop;
 			}
 			ax = ax/nn;
 			bx = bx/nn;

@@ -49,45 +49,43 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: SPA--LEED octopole distorsion correction
+% PlugInDocuCaption: SPA--LEED octopole distortion correction
 % PlugInName: OctoCorr
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Transformation/Octo Corr
+% PlugInMenuPath: Math/Transformations/OctoCorr
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This is a experimental filter to reduce the SPA--LEED typical octopole
-cuishion distorsion using a "ab-initio" like approch.  This plugin
-applies the inverse of this distorsion to any image.
+This is an experimental filter to reduce the SPA-LEED typical octopole
+cushion distortion using an ``ab-initio'' like approach. This plug-in
+applies the inverse of this distortion to any image: each pixel is
+scaled radially about an invariant point with an energy dependent factor.
 
-Input parameters are: Energy, Stepsize and Origin (invariant Point, if
-not set the user is prompted for coordinates!).  A free parameter $b$
-(distorsion strength, may be left at default value (-0.4)).
+Input parameters are: energy, step size (dx, dy) and origin
+(invariant point; if not set the user is prompted for coordinates!),
+and a free parameter $b$ (distortion strength, may be left at the
+default value $-0.4$).
 
 % PlugInUsage
-Place a point object and call \GxsmMenu{Math/Transformation/Octo
-Corr}.
+Place a point object and call \GxsmMenu{Math/Transformations/OctoCorr}.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInObjects
-A point object is needed to mark the center of distorsion symmetry
+A point object is needed to mark the center of distortion symmetry
 (invariant point).
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, 
+The computation result is placed into an existing math channel,
 else into a new created math channel.
 
-%% OptPlugInConfig
-%
-
-%% OptPlugInNotes
-%
-
-%% OptPlugInHints
-%
-
+% OptPlugInKnownBugs
+In GXSM4 the computation is disabled (the point object access was not
+ported): the plug-in asks for energy and step sizes, but does not
+compute anything.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

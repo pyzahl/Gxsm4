@@ -50,49 +50,35 @@ longhelp		=whole image Z time domain analysis
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sourceforge.net
 % PlugInMenuPath: Math/Background/Timescale FFT
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Linear FT of scan data in time, takes all scan data concat as one long stream.
+1D Fourier filter of the scan data in acquisition time order: all scan
+lines are concatenated into one long stream $s_t$, each line of $N_x$
+points followed by $N_x$ zeros, giving
+$N = 2 N_x N_y$ points. The stream is transformed with a forward FFT
+$F_k$, the power spectrum $|F_k|^2$ is shown in a profile window
+(\GxsmEmph{Time Domain of Scan}), all components with
+$|F_k|^2 > \text{cut-off}$ are set to zero, and the result is
+transformed back:
+\[ Z_{\text{math}} = \frac{1}{N} \,\text{Re}\, \text{IFFT} \left( F_k \right) \]
+taking only the data part of each line. This removes the strongest
+components, e.g. periodic disturbances that are coherent in time
+(the mean value, $k = 0$, is removed as well if its power exceeds the
+cut-off).
 
 % PlugInUsage
-Activate source channel.
+Activate the source channel, call \GxsmMenu{Math/Background/Timescale FFT}
+and enter the \GxsmEmph{Cut-Off Threshold} (default $10^9$). Use the
+power spectrum profile to choose a better threshold and run again.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source, current layer only.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel. The result is of type \GxsmEmph{float}.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

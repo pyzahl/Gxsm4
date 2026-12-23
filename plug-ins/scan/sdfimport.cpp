@@ -50,23 +50,30 @@
 % PlugInName: sdfimport
 % PlugInAuthor: Stefan Schroeder
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
-% PlugInMenuPath: File/Import/SDF-import
+% PlugInMenuPath: File/Import/SDF
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:sdfimport}
-The \GxsmEmph{sdfimport} plug-in supports reading files
-as defined by the surfstand group (search internet for 'surfstand'),
-a group, sponsored by the EU to develop a basis for 3D surface
+The \GxsmEmph{sdfimport} plug-in supports reading binary files in the Surface Data Format (SDF)
+as defined by the surfstand group (search the internet for 'surfstand'),
+a group sponsored by the EU to develop a basis for 3D surface
 roughness standards.
 
+The binary header (version, manufacturer, dates, number of points and profiles, X/Y/Z scale) is read; the
+scales are taken as meters and converted to \AA{} (factor $10^{10}$). The data are read as 16-bit integers.
+
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/SDF-import}.
+Call \GxsmMenu{File/Import/SDF} and select a \file{*.sdf} file. The plug-in is not registered for the automatic
+file type detection, so SDF files cannot be opened directly.
 
 % OptPlugInNotes
-No endianess independent code -- no cross platform data exchange possible.
+No endianness independent code -- the binary header and data are read in the byte order of the host.
 
 % OptPlugInKnownBugs
-The scaling of the data, especially in Z direction is not well tested.
+The scaling of the data, especially in Z direction, is not well tested. The data type given in the header is
+not evaluated.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

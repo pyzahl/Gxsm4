@@ -32,46 +32,38 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Smoothing layers in 3D
+% PlugInDocuCaption: Work function extraction from an energy series
 % PlugInName: workfuncextract
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Misc/Workfuncextract
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter extracts from a series of images in energy
-(layer-dimension) the workfunction assuming the image intensity
-dropping all sudden by a given percentage from it's near zero energy
-value. (LEEM Mirror-Mode to Regular imaging transition detection) and
-puts teh resulting energy (layer corresponding value) into the
-destination image.
+This filter extracts the work function from a series of images in
+energy (layer dimension), assuming that the image intensity drops
+suddenly by a given fraction from its value at the first (near zero
+energy) layer (LEEM mirror mode to regular imaging transition). At each
+pixel it finds the first layer $v$ with
+\[ I(v) < t \cdot I(0), \]
+$I$ averaged over a radius of $1+r$ pixels and $t$ the threshold, and
+puts the corresponding energy (layer value) into the destination
+image. If there are more than 16 layers the search starts with a step
+of 16 layers and is refined by halving the step. A pixel where the
+search runs into the last layer is set to zero.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Misc/Workfuncextract}\dots
+Call \GxsmMenu{Math/Misc/Workfuncextract}. Two values are requested:
+the \GxsmEmph{Radius in XY Dim} (pixels, default 1) and the work
+function \GxsmEmph{threshold} $t$ ($0 \dots 1$, default 0.9).
 
 % OptPlugInSources
-The active channel is used as data source.
-
-%% OptPlugInObjects
+The active channel (energy series as layers) is used as data source.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else
-into a new created math channel.
-
-%% OptPlugInConfig
-%
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInKnownBugs
-%
-
-% OptPlugInNotes
-
-%% OptPlugInHints
-%
-
+The computation result (one layer) is placed into an existing math
+channel, else into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

@@ -49,38 +49,42 @@ longhelp		=inverse 2D FT
 % PlugInName: timedomfftfilter
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sourceforge.net
-% PlugInMenuPath: Math/Filter 2D/t dom filter
+% PlugInMenuPath: Math/Filter 1D/t dom filter
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter acts in one dimension on real time domain of the whole
-scan. To use it you need the gap-less data of all times, i.e. the
-forward and backward scan is needed and the scan data should also be
-gap-less and real time at the turn-over points at the end/start of
-every scan lines -- this is the case for the "SignalRanger"
-implementation.
+This filter acts in one dimension on the real time sequence of the whole
+scan. It needs gap-less data of all times, i.e. the forward and the
+backward scan, and the data must be gap-less and in real time at the
+turn-over points at the start and end of every scan line.
 
-\GxsmNote{Backward scan data must be in reverse (mirrored in X), as
+\GxsmNote{The backward scan data is appended as stored, column by
+column. It must already be in time order (mirrored in X), as it was
 provided by the SignalRanger.}
 
-\GxsmNote{Any X-scan directional slope will be automatically removed
-in time domain by this filter, also the scan DC component will be
-eliminated.}
-
-The filter assembles a one dimensional data set in time domain from
-scan start to scan end using forward and backward scan data
-sets. Transforms this into frequency domain, eliminates all multiples of
-scan-width frequency comnponents (tilt in scan direction) and cuts out
-the user provided band, then transforms it back into time domain and
-reassembles one double width images containing forward and backward
-data.
-
+The filter joins forward and backward data line by line into one long
+time series of length $L = 2 N_x N_y$ and transforms it into frequency
+domain (FFTW). A profile window \gui{Time Spectrum of Scan} shows the
+power spectrum $|F_k|^2/L^2$ for $k < L/20$ (with the bins $k = s N_x$
+blanked). Then the stop band is asked for and these Fourier components
+are set to zero:
+\begin{itemize}
+\item $k = 0$ and $k = 1$ (DC, so the scan offset is removed),
+\item $k = s\,N_x$ for $s = 1, \dots, 99$,
+\item $|k - k_c| < w$ (the user stop band),
+\end{itemize}
+the last two only for $k < L/20$. The series is transformed back,
+divided by $L$ and stored as one image of double width ($2N_x$ columns):
+each line holds the filtered forward data followed by the backward data.
 
 % PlugInUsage
-Activate a channel containing the forward $\rightarrow$ scan data and
-put the channel containing the backward $\leftarrow$ scan data into
-mode X. Then execute the filter \GxsmMenu{Math/Filter 1D/t dom
-filter}. It will ask for the stop badn position and half width in
-inverse pixels.
+Activate the channel with the forward $\rightarrow$ scan data and put the
+channel with the backward $\leftarrow$ scan data into mode X. Both must
+have the same size. Then call \GxsmMenu{Math/Filter 1D/t dom filter}.
+It asks for the stop band center $k_c$ (default 6400) and the stop band
+half width $w$ (default 2500), both as FFT bin index (``inverse pixel'')
+of the full time series.
 
 %% OptPlugInSection: replace this by the section caption
 %all following lines until next tag are going into this section
@@ -104,8 +108,10 @@ inverse pixels.
 %% OptPlugInConfig
 %describe the configuration options of your plug in here!
 
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
+% OptPlugInFiles
+Debug output is written to \file{/tmp/timedom.asc} (time series),
+\file{/tmp/freqdom.asc} (power spectrum) and \file{/tmp/freqdomX.asc}
+(filtered spectrum).
 
 %% OptPlugInRefs
 %Any references?
@@ -113,8 +119,8 @@ inverse pixels.
 %% OptPlugInKnownBugs
 %Are there known bugs? List! How to work around if not fixed?
 
-%% OptPlugInNotes
-This plugin is under construction.
+% OptPlugInNotes
+This plug-in is under construction.
 
 %% OptPlugInHints
 %Any tips and tricks?

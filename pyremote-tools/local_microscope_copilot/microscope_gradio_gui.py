@@ -4372,7 +4372,7 @@ User request: __USER_REQUEST__
             error = "{}: {}".format(type(exc).__name__, exc)
         if not values:
             try:
-                settings = self.runner._scan_settings(0)
+                settings = self.runner._scan_settings(None)
                 for name in ("RangeX", "RangeY"):
                     if settings.get(name) is not None:
                         values[name] = float(settings[name])
@@ -4906,7 +4906,7 @@ User request: __USER_REQUEST__
         """
         settings = {}
         try:
-            settings = dict(self.runner._scan_settings(0))
+            settings = dict(self.runner._scan_settings(None))
         except Exception:
             settings = {}
         if settings.get("RangeX") is not None and settings.get("RangeY") is not None:
@@ -5374,7 +5374,7 @@ User request: __USER_REQUEST__
             )
         }
         try:
-            settings = self.runner._scan_settings(0)
+            settings = self.runner._scan_settings(None)
             x_A = float(settings.get("OffsetX", 0.0)) + float(settings.get("ScanX", 0.0))
             y_A = float(settings.get("OffsetY", 0.0)) + float(settings.get("ScanY", 0.0))
             context["gxsm_position_A"] = {
@@ -6356,6 +6356,34 @@ User request: __USER_REQUEST__
         finally:
             self.release_microscope_operation()
 
+    def level_other_axis(self, arm):
+        """Level the other axis on the fly (Scan Leveling tab): rotation -90 deg while scanning, 32 lines, level that
+        fast axis with its learned sign, rotation back (copilot_agent.skills.scan._ag_step_level_rotated).
+
+        Level 1 + arm required; runs under the (non-blocking) operation gate.
+
+        Args:
+            arm (bool): arm checkbox value.
+
+        Returns:
+            tuple: (matplotlib.figure.Figure: level_figure, dict: JSON-safe result incl. "rotated" {"from", "to",
+            "restored"}, or a blocked/cancelled/busy dict or {"error", "traceback"}).
+        """
+        blocked = self.require_control_level(1, "level the other axis") or self.require_arm(arm, "level the other axis")
+        if blocked:
+            return self.level_figure(blocked), blocked
+        operation_blocked = self.acquire_microscope_operation("scan leveling other axis", blocking=False)
+        if operation_blocked:
+            return self.level_figure(operation_blocked), self.jsonable(operation_blocked)
+        try:
+            out = self._ag_step_level_rotated(goal=None, rotation=None)
+            return self.level_figure(out), self.jsonable(out)
+        except Exception as exc:
+            rep = {"error": str(exc), "traceback": traceback.format_exc()}
+            return self.level_figure(rep), rep
+        finally:
+            self.release_microscope_operation()
+
 
 def build_ui(backend):
     """Build the Gradio Blocks UI and wire all tabs to the backend handlers.
@@ -6815,6 +6843,7 @@ def build_ui(backend):
             with gr.Row():
                 level_arm = gr.Checkbox(value=False, label="Arm leveling correction")
                 apply_level_btn = gr.Button("Level check + correct", variant="primary")
+                other_level_btn = gr.Button("Level other axis (rotate -90 deg on the fly, then back)")
             with gr.Accordion("Advanced", open=False):
                 with gr.Row():
                     max_abs_delta = gr.Number(value=gd("scan_leveling.max_abs_delta", 0.005), label="Max abs delta")
@@ -6824,6 +6853,7 @@ def build_ui(backend):
                                              precision=0)
             level_report = gr.JSON(label="Leveling report")
             measure_level_btn.click(backend.level_robust_measure, [level_lines], [level_plot, level_report])
+            other_level_btn.click(backend.level_other_axis, [level_arm], [level_plot, level_report])
             apply_level_btn.click(
                 backend.level_robust_correct,
                 [level_lines, max_abs_delta, verify_delay, verify_lines, level_max, level_arm],

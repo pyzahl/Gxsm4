@@ -233,7 +233,7 @@ class ScanFrameTaskMixin:
             return None
         try:
             from microscope_coordinates import ScanGeometry
-            S = self.runner._scan_settings(0)
+            S = self.runner._scan_settings(None)
             geo = ScanGeometry.from_settings(S)
             rng = float(geo.range_x_A)
             if not (0 < rng <= AFM_STAY_MAX_RANGE_A):

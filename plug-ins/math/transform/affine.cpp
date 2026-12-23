@@ -36,18 +36,23 @@
 % PlugInName: affine
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Transformation/Affine
+% PlugInMenuPath: Math/Transformations/Affine
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-In case you want to undo a linear distorsion of an image (e.g. slow
-and contineous drift/creep) this transformation helps. It applies a
-affine transformation to the image, e.g. two arbitrary oriented
-vectors (and the image) are transformed to be a orthogonal system
-afterwards.
+In case you want to undo a linear distortion of an image (e.g.\ slow
+and continuous drift/creep) this transformation helps. It applies an
+affine transformation to the image: two arbitrarily oriented vectors
+$\vec f_1$, $\vec f_2$ (and the image) are transformed to be an
+orthogonal system afterwards. With the normalized vectors as columns of
+$F = (\hat f_1, \hat f_2)$ each destination pixel $\vec p$ is taken
+from the source at $F^{-1} \vec p$ (interpolated).
 
 % PlugInUsage
-Use a \GxsmEmph{Ksys} to set the vectors. The relative lenght between
-both is ignored, they are normalized before.
+Use a \GxsmEmph{Ksys} object to set the vectors. The relative length
+between both is ignored, they are normalized before. Call
+\GxsmMenu{Math/Transformations/Affine}.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -56,24 +61,16 @@ The active channel is used as data source.
 A Ksys object is used for setting the two vectors.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 
-%% OptPlugInConfig
-%
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInKnownBugs
-%
+% OptPlugInKnownBugs
+In GXSM4 the computation is disabled (the Ksys object access was not
+ported): the plug-in currently does nothing.
 
 % OptPlugInNotes
 If the image is rotated or flipped more than expected, try flipping the Ksys!
 I know it's a bit tricky, good ideas to fix this are welcome!
-
-%% OptPlugInHints
-%
-
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

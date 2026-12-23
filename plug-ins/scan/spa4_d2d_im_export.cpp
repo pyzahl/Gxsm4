@@ -33,22 +33,26 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: SPA--LEED (SPA4) d2d data file Import
-% PlugInName: spa4_im_export
+% PlugInName: spa4_d2d_im_export
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/SPA4-d2d
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 \label{plugins:spa4_d2d_im_export}
-The \GxsmEmph{spa4\_d2d\_im\_export} plug-in supports reading of SPA--LEED (SPA4) d2d data files.
-
-PlugIn in construction.
+The \GxsmEmph{spa4\_d2d\_im\_export} plug-in supports reading of SPA--LEED (SPA4) d2d data files
+(little-endian binary header and data). Energy and gate time are taken from the header and attached as
+layer information. The stored 16-bit values $v$ are square-root compressed; the plug-in converts them to
+counts as $N = (v + 32768)^2\,\tau / 2500$ with the gate time $\tau$ in seconds (header value in ms).
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/SPA4-d2d}.
+Call \GxsmMenu{File/Import/SPA4-d2d} or open a file with the extension \file{.d2d}.
+The \GxsmMenu{File/Export/SPA4-d2d} entry exists, but only shows "Sorry, not yet implemented."
 
 % OptPlugInKnownBugs
-Not yet tested.
+Not tested recently.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

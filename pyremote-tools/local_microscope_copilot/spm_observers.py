@@ -434,6 +434,33 @@ def afm_target_refine(s, center, ext_A, height_thr_A=0.8, core_A=3.0):
 
 
 HAZARD_HEIGHT_A = 3.5      # taller than molecules (~1.5-2.5 A) and Au steps (2.4 A): a trap for the tip
+# flat-topped Au islands (anneal-induced islanding, operator 2026-12-22): one or more monatomic Au(111) layers.
+# Tall by height, but a smooth terrace, not a tip trap -> kind "au_island": no hazard, no target, no keep-out
+AU_STEP_A = 2.36           # Au(111) monatomic step height
+AU_ISLAND_MIN_AREA_A2 = 2000.0
+AU_ISLAND_LAYER_TOL_A = 0.7   # plateau height within +-tol of n * AU_STEP_A (n = 1..3)
+AU_ISLAND_FLAT_FRAC = 0.7     # fraction of the object's pixels within +-0.8 A of the plateau
+AU_ISLAND_MAX_LAYERS = 3
+
+
+def au_island_plateau(hv):
+    """Test whether an object's heights look like a flat monatomic-layer Au island.
+
+    Args:
+        hv (np.ndarray, shape (n,), float): smoothed heights (A, above the line-flattened background) of the
+            object's pixels.
+
+    Returns:
+        tuple[bool, float]: (is_au_island, plateau height in A = median of the upper half of the heights)."""
+    hv = np.asarray(hv, float)
+    if hv.size < 20:
+        return False, float("nan")
+    plat = float(np.median(hv[hv >= np.percentile(hv, 50)]))
+    layers = round(plat / AU_STEP_A)
+    flat = float(np.mean(np.abs(hv - plat) <= 0.8))
+    ok = 1 <= layers <= AU_ISLAND_MAX_LAYERS and abs(plat - layers * AU_STEP_A) <= AU_ISLAND_LAYER_TOL_A \
+        and flat >= AU_ISLAND_FLAT_FRAC
+    return bool(ok), plat
 
 
 def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_height_A=HAZARD_HEIGHT_A, scan=None,
@@ -465,7 +492,7 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
         "counts" (dict kind -> int), "features" (list, largest 25 plus all hazards), "hazards" (list),
         "clean_sites" (best 8) and "clean_sites_all" (list), "steps" ({"present" (bool), "n_points" (int),
         "points_world_A" (list of [x, y])}). Each feature: "kind" ("hazard", "dip_mound", "dot", "chain",
-        "island", "molecule_cluster"), "at_edge" (bool), "height_spread" (float), "near_step_A" (float | None),
+        "island", "molecule_cluster", "au_island" = flat Au layer island, no hazard), "at_edge" (bool), "height_spread" (float), "near_step_A" (float | None),
         "xy" (world A), "local_xy" (local A), "pixel" ([col, row]), "area_A2", "length_A", "width_A",
         "height_A", "bbox_px" ([r_min, r_max, c_min, c_max]); hazards on objects add "on_object": True.
         Each clean site: "xy", "local_xy", "pixel", "dist_feature_A", "dist_dip_A", "roughness_A",
@@ -588,7 +615,12 @@ def feature_map(key, chans, dip_xy=None, height_thr_A=0.8, max_px=400, hazard_he
             h_obj = float(np.percentile(zs[yy, xx], 90))
         else:
             h_obj = h
-        if h_obj >= hazard_height_A:
+        au_isl = False
+        if h_obj >= hazard_height_A and extra_hazard is None and area >= AU_ISLAND_MIN_AREA_A2:
+            au_isl, _plat = au_island_plateau(zs[yy, xx])
+        if au_isl:
+            kind = "au_island"                # flat Au terrace island (n x 2.36 A): not a tip trap, not a target
+        elif h_obj >= hazard_height_A:
             kind = "hazard"                   # tall bump / cluster / debris: navigate around, never a target
         elif near_dip is not None and near_dip < 40 and area < 1500:
             kind = "dip_mound"
@@ -947,7 +979,7 @@ def plot_map(key, chans, fmap, proposal=None, out_png=None, dip_sites_world=None
     fig, ax = plt.subplots(figsize=(6.4, 6.0), constrained_layout=True)
     lo, hi = np.nanpercentile(z, [1, 99.5])
     ax.imshow(z, cmap="gray", vmin=lo, vmax=hi, extent=(tl.x_A, br.x_A, br.y_A, tl.y_A), origin="upper")
-    col = {"chain": "#00e5ff", "molecule_cluster": "#7cfc00", "island": "#ff9f1c", "dot": "#ff4fd8",
+    col = {"chain": "#00e5ff", "molecule_cluster": "#7cfc00", "island": "#ff9f1c", "au_island": "#9aa0a6", "dot": "#ff4fd8",
            "dip_mound": "#bbbbbb", "hazard": "#ff2020"}
     seen = set()
     for f in fmap.get("features") or []:

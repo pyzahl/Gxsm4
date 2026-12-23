@@ -50,16 +50,31 @@ longhelp		=Generate text data
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Convert/make test
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Makes a test data set -- for test and demostration purpose only.
+Makes a test data set -- for test and demonstration purposes only. It
+computes a model lattice: a $3 \times 3$ superstructure (one site of
+nine left empty) of Gaussian shaped atoms
+\[ f(r) = \frac{1}{\delta \pi} \, e^{-r^2/\delta^2} \]
+with $r$ in units of the lattice parameter $a$ and the width $\delta$.
+With the lattice transformation on, a hexagonal lattice is used, else a
+square lattice.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Convert/make test}.
+Activate a scan (it gives the size and X/Y range) and call
+\GxsmMenu{Math/Convert/make test}. It asks for the lattice parameter $a$
+(default 5.06\,\AA), the atom width $\delta$ (default 0.3) and whether
+to apply the lattice transformation (0 or 1, default 1).
 
 % OptPlugInSources
+The active channel gives the scan geometry; its data is not used.
 
 % OptPlugInDest
+The result is placed into an existing math channel, else into a new
+created math channel, as \GxsmEmph{float} data with 20 layers (only the
+first one is filled).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

@@ -36,24 +36,25 @@
 % PlugInName: shear_x
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Transformation/Shear X
+% PlugInMenuPath: Math/Transformations/Shear X
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-To shear a image along X use this transformation.
+To shear an image along X use this transformation. Line $y$ is shifted
+in X by $\mathrm{rint}(y \tan\varphi)$ pixels; the result is widened
+accordingly.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Transformation/Shear X} and fill in the shear
-angle as prompted.
+Call \GxsmMenu{Math/Transformations/Shear X} and fill in the shear
+angle $\varphi$ as prompted ($-70^\circ \dots 70^\circ$, default 45$^\circ$).
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%
-
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

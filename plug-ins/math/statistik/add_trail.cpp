@@ -50,23 +50,31 @@ longhelp		=Add_Trail.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Statistics/Add Trail
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Add's trail local height to Z at positions in scan.
+Marks a tracking trail on a scan: the destination is a copy of the
+source, and for every trail point read from a vector probe data file
+(\texttt{.vpdata}) that falls into the scan area, 1 (in Z units) is
+added to the pixel at that position. So pixels visited several times
+grow accordingly. The trail positions are the XS, YS columns of the
+vector probe data plus the main offset (X0, Y0) found in the file.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Statistics/Add Trail}.
+Call \GxsmMenu{Math/Statistics/Add Trail} and select the \texttt{.vpdata}
+file in the file dialog. A message reports the number of points added
+and the number out of scan range.
 
 % OptPlugInSources
 The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
+% OptPlugInFiles
+Reads a GXSM vector probe data file (\texttt{.vpdata}).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

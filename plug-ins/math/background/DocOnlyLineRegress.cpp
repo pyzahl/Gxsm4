@@ -32,54 +32,44 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Line Regression
+% PlugInDocuCaption: Line Regression (old core function)
 % PlugInName: (DocOnly) LineRegress
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Background/Line Regress
+% PlugInMenuPath: Math/Background/Line Regression
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 This applies the \GxsmEmph{Quick View} representation to the
-data. Therefore a least squares fit line regression is calculated on a
-subset of 30 points for each scan line. This line is subtracted from
-the data to correct for slope and offset.
+data. A least squares regression line is calculated for each scan line
+on a subset of about 30 points (leaving out 10\,\% of the line at each
+end). This line is subtracted from the data to correct for slope and
+offset.
 
 % PlugInUsage
-This filter is used for a quick and easy background correction of
-sample tilt and possible offset changes inbetween lines.
+This was a core function; it is now provided by the plug-in
+\GxsmMenu{Math/Background/Line Regression}.
 
 % OptPlugInSources
 The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
 
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
 % OptPlugInNotes
-At this time this filter is not a real PlugIn (in principal it could
-be), but it resides in the Gxsm Core located in the file
-\GxsmFile{Gxsm/src/xsmmath.C} as a subroutine and cannot be removed,
-because the core code is dependent on this subroutine.
+The old core function \GxsmEmph{BgLin1DScan} in
+\GxsmFile{core-source/xsmmath.cpp} is disabled (turned into plug-ins).
+This page only documents the old function; it is not a plug-in and is
+not built.
 
 % OptPlugInHints
-Doing it better: try using a plane regression! If this works, great! 
-In case there are offset changes inbetween lines, you can try getting
-better results with an proceeding \GxsmMenu{Math/Filter
-2D/LineShifts}. If you have some spikes in you image, try removing
-those first with the \GxsmMenu{Math/Filter 2D/Despike}.
-
+Doing it better: try a plane regression! If this works, great!
+In case there are offset changes between lines, you can try to get
+better results with a following \GxsmMenu{Math/Background/Rm Line Shifts}.
+If you have some spikes in your image, try removing those first with
+\GxsmMenu{Math/Filter 2D/Despike}.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

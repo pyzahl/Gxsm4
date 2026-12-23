@@ -49,23 +49,28 @@ longhelp		=Apply Gamma
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Gamma
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Applys a gamma correction as it is defined here:
-\[ Z_{\text{range}} := Z_{\text{minval}} - Z_{\text{maxval}}\]
-\[ Z_{\text{math}} = \frac{Z_{\text{range}} Z_{\text{active}}^{\gamma}}
-                          {Z_{\text{range}}^{\gamma}} \]
+Applies a gamma correction, computed for each layer with its own Z range:
+\[ Z_{\text{range}} := Z_{\text{maxval}} - Z_{\text{minval}} \]
+\[ Z_{\text{math}} = Z_{\text{range}}
+   \left( \frac{Z_{\text{active}} - Z_{\text{minval}}}{Z_{\text{range}}} \right)^{\gamma} \]
+The result starts at zero (the minimum is subtracted, also for $\gamma = 1$).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Background/Gamma} and give the gamma value
-$\gamma$ if prompted.
+Call \GxsmMenu{Math/Background/Gamma} and enter the gamma value
+$\gamma$ ($0 \dots 10$, the last value is offered again). For
+multi-dimensional data a dialog asks for the time and layer range to
+process.
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel.
+into a new created math channel, with the data type of the source.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

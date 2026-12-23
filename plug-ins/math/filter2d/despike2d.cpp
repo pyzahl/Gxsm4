@@ -35,17 +35,39 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Despike 2d
+% PlugInDocuCaption: Despike 2D
 % PlugInName: despike2d
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Background/Despike2d
+% PlugInMenuPath: Math/Filter 2D/Despike
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Despike 2d filter.
+Removes spikes by median filtering. The \gui{Despike Filter Setup}
+dialog offers three modes:
+\begin{description}
+\item[STM] Each pixel is replaced by the median of itself and its upper
+  and lower neighbour (3 points along $y$, zero values are skipped). This
+  removes single-line spikes. The kernel size is not used. Border pixels
+  are copied.
+\item[Median] Each pixel is replaced by the median of an
+  $n_x \times n_y$ window (\gui{kernel X \#px}, \gui{kernel Y \#px},
+  3 to 32, default 3). For an even number of points the mean of the two
+  middle values is used. Outside the image the center value is used.
+\item[32760MAX] Not implemented, does nothing (old mode for clipped 16
+  bit data).
+\end{description}
+All layers are processed; the work is split into \gui{Max Thread \#}
+threads (default 8).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Despike}.
+Call \GxsmMenu{Math/Filter 2D/Despike}, choose the mode and kernel size
+and press \gui{OK}. \gui{Cancel} leaves the result unprocessed. For
+multi-frame data a dialog asks for the time and layer range.
+
+The setup dialog also opens when called from a PyRemote script with
+\cmd{gxsm.action('MATH\_FILTER2D\_Despike')}.
 
 % OptPlugInSources
 The active channel is used as data source.

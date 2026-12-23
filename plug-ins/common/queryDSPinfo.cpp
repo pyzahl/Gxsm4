@@ -33,27 +33,27 @@
  * Chapter. Add a complete PlugIn documentation inbetween the Begin/End marks!
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Query Hardware/DSP software information
+% PlugInDocuCaption: Query hardware information
 % PlugInName: queryDSPinfo
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Tools/Hardware Info
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-\label{plugin:queryDSPinfo} 
-
-This plugin asks the DSP, e.g the connected hardware or driver/module,
-to report informations about the current running software. This is
-used by Gxsm for automatic configuration of several features. -- This
-new feature will be expanded and used more intens future versions.
+\label{plugin:queryDSPinfo}
+This plug-in asks the active hardware interface (HwI plug-in) to report information about
+the connected hardware and the software running on it, for example the firmware or FPGA
+version and its configuration. The text comes from the \texttt{get\_info()} method of
+the HwI and is shown in a message box.
 
 % PlugInUsage
 Call it using the menu \GxsmMenu{Tools/Hardware Info}.
 
 % OptPlugInNotes
-This works only with the second DSP software generation, starting with xsm CVS V1.20!
-And it works with the kernel DSP emulation modules!
-
+What is reported depends entirely on the HwI plug-in in use; without hardware
+(no HwI selected) only a generic text is shown.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

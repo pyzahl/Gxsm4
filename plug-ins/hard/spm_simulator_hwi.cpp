@@ -35,20 +35,33 @@
  * All "% OptPlugInXXX" tags are optional and can be removed or commented in
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: SPM SIM and Template Hardware Interface
+% PlugInDocuCaption: SPM simulator hardware interface
 % PlugInName: spm_simulator_hwi
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Tools/SPM SIM Control
+% PlugInMenuPath: Windows/SIM Control
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-\index{SPM SIM HwI / Template Code}
+A hardware interface without hardware: it simulates scans of a model surface so that GXSM4 can be run, tested,
+demonstrated and documented without an instrument (it is also the base for automatic screenshots of the manual).
+It provides the data sources \GxsmTT{ZS-Topo} (\AA), \GxsmTT{I-Tunnel} (nA) and \GxsmTT{dFreq} (Hz).
 
-%% OptPlugInSources
+The model surface, in \AA{} after the instrument's scan and offset gains and the scan rotation, is the sum of
+random step edges, islands and (optional) blobs, with either a field of molecules or an atomic lattice on top,
+plus a small random position jitter. The lattice corrugation scales with the simulated bias. If a scan is loaded
+into channel 11, 12 or 13, it replaces the model for \GxsmTT{ZS-Topo}, \GxsmTT{I-Tunnel} or \GxsmTT{dFreq}
+respectively (a reference landscape, sampled at the scan position).
 
-%% OptPlugInDest
+% PlugInUsage
+Select \GxsmPref{Hardware}{Card} = \GxsmTT{SPM-SIM:SPM} and restart GXSM4, then open \GxsmMenu{Windows/SIM Control}. The \gui{SPM Simulator} window
+(\gui{Sim Parameters}) sets the scan \gui{Speed} and \gui{Bias} and switches \gui{Molecules}, \gui{Blobs} and
+\gui{Reference Scan Landscape in CH11}; \gui{Piezo Drive Settings} sets the piezo gains. Then scan as usual.
 
-% OptPlugInNote
+% OptPlugInNotes
+Scan rotation is applied to the model; stepwise rotation and the hardware specific features (GVP, PAC-PLL) are
+not simulated. The simulator source is also a compact example of a HwI, next to \GxsmFile{spm\_template\_hwi}.
 
 % EndPlugInDocuSection
 * -------------------------------------------------------------------------------- 

@@ -50,19 +50,22 @@ longhelp		=Converts a scan to type double.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Convert/to double
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Convert scan data type to double.
+Converts the scan data type to double.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Convert/to double}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
 The conversion result is placed into an existing math channel, else
-into a new created math channel.
+into a new created math channel. Lookups and layer information are
+copied.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

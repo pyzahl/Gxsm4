@@ -33,13 +33,16 @@
 % PlugInName: external_converter
 % PlugInAuthor: Thorsten Wagner
 % PlugInAuthorEmail: stm@users.sf.net
-% PlugInMenuPath: Tools/external_converter 
+% PlugInMenuPath: Tools/External Converter
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 % PlugInDescription
-Simple plugin to call an external converter
+Simple plug-in to call an external converter program on data files.
+\GxsmNote{This plug-in is currently not built for GXSM4 (GTK4 port pending, see \file{plug-ins/scan/meson.build}).}
 % PlugInUsage
-Registers itself. Select source file,a destination folder, a suitable
-suffix, the external converter (full path) and press okey. You can
-also path some options to the external program
+Call \GxsmMenu{Tools/External Converter}. Select the source path, a destination folder, a suitable
+suffix, the external converter (full path) and press \gui{Convert}. You can
+also pass options to the external program (\gui{Converter Options}).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

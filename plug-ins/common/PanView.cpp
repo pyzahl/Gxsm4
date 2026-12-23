@@ -33,55 +33,59 @@
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
 % PlugInDocuCaption: Pan View
-
 % PlugInName: PanView
 % PlugInAuthor: Kristan Temme, Thorsten Wagner, Percy Zahl
 % PlugInAuthorEmail: stm@users.sf.net
-% PlugInMenuPath: Tools/Pan View 
-% PlugInDescription
- This is a handy tool which shows you, where your current scan is in the
- range of the maximum scan. Especially it gives you an error message if you
- leave the scan area. It also shows the position of rotated scans.
+% PlugInMenuPath: Windows/Pan View
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
- In addition the current realtime XY position of the tip plus it
- indicates the Z-position of the tip is visualized by the marker on
- the right edge of the window.
+% PlugInDescription
+This is a handy tool which shows you where your current scan is within the
+maximum scan range (including offsets). It also shows the position of rotated scans
+and warns you if the scan leaves the reachable area.
+
+In addition it shows the current real time XY position of the tip, and a marker on
+the right edge of the window indicates the Z position of the tip.
+A text overlay shows the live readings: current (with the current amplifier setting),
+$\Delta f$, Z, bias and the inputs IN3/IN4.
 
 \GxsmScreenShot{PanView}{The PanView window.}
 
-
 % PlugInUsage
- Although this is a plugin it is opened automatically upon startup of GXSM.
- There is not interaction with the user.
+The window (``Pan View and OSD'') is created at startup when a hardware interface is
+active; open it via \GxsmMenu{Windows/Pan View}.
+
+The scan area is overlaid by a grid of $15\times15$ offset preset boxes. Moving the mouse
+over the window shows the grid; a click sets the scan offset to the center of that box,
+unless the offset lock in the SPM scan control is active.
 
 \GxsmScreenShot{PanView_indicators}{The indicators of the PanView window.}
 
- 1.) Indicator of the state machine on the DSP. In general the colors 
- indicate green=ON/in progress, red=OFF/inactive. From left to right
- the boxed indicate the status of the feedback, scan in progress, 
- vector proce in progress, mover in progress (coarse approach)
+1.) Status indicators of the real time controller. From left to right:
+Z = feedback, G = scan in progress, P = vector probe (GVP) in progress, R = mover in
+progress (coarse approach), F = PLL, H = Z position adjust, h = auto approach.
+Green (yellow for the PLL, orange for auto approach) means ON / in progress,
+red means OFF; orange for G, P, R, F, H marks a paused or waiting state.
 
- 2.) Indicators of the 8 GPIO channels. They can be read on/off 
- (red/black) or write on/off (green/white) giving you four possible 
- states.
+2.) Indicators of the 16 GPIO channels. Channels configured as output are shown
+red (on) or black (off), inputs green (on) or white (off).
 
- 3.) Indicator of the Z position (Z-offset/z-scan)
+3.) Indicator of the Z position (Z offset and Z scan). It turns red beyond 80\% of the Z range.
+
+4.) Bars on the left: controller load and the current (logarithmic, color coded by range).
 
 % OptPlugInNotes
- The tip-position is close to realtime, but it is refreshed only
- several times per second and only if GXSM is idle. Thus the
- display/update may get stuck at times GXSM is very busy. Never the
- less the tip position is read back from the DSP and thus indicates
- the true position, regardless what in happening to GXSM of the DSP --
- so if anything goes wrong, you will see it here!
+The tip position is close to real time, but it is refreshed only
+several times per second and only if GXSM is idle. Thus the
+display may get stuck at times when GXSM is very busy. Nevertheless,
+the tip position is read back from the hardware and thus indicates
+the true position, regardless of what is happening in GXSM --
+so if anything goes wrong, you will see it here!
 
 % OptPlugInHints
- For now the plug-in assumes a scan which is centered in the middle of the
- scan not in the middle of the topline (as default for the pci32).
-
-% OptPlugInKnownBugs
- None
-
+The scan frame is drawn centered or hanging from the top line according to the
+preference \GxsmPref{Inst-SPM}{ScanOrgCenter} (always centered in SPA-LEED mode).
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

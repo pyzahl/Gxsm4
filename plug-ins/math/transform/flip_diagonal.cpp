@@ -50,9 +50,12 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInAuthor: A. Klust, P. Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Flip Diagonal
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Flips an image along it's diagonale.
+Flips (transposes) an image along its diagonal:
+$Z'(x,y) = Z(y,x)$. The X and Y size, range and step width are swapped.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Transformations/Flip Diagonal}.
@@ -60,15 +63,9 @@ Call \GxsmMenu{Math/Transformations/Flip Diagonal}.
 % OptPlugInSources
 The active channel is used as data source.
 
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

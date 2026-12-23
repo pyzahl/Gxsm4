@@ -50,17 +50,24 @@ longhelp		=This is a detailed help for my Plugin.
 % PlugInName: abs_scan
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: Math/Arithmetic/Absoluet Value
+% PlugInMenuPath: Math/Arithmetic/Absolute Value
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Takes the absolute value for the data.
+Takes the absolute value of the data, for all layers:
+\[ Z_{\text{math}} = \left| Z_{\text{active}} \right| \]
 
 % PlugInUsage
 Call \GxsmMenu{Math/Arithmetic/Absolute Value}.
 
+% OptPlugInSources
+The active channel is used as data source.
+
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
-into a new created math channel. The result is of type \GxsmEmph{float}.
+into a new created math channel. The data type is not changed: a new
+math channel gets the type of the active channel.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

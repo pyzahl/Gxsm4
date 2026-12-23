@@ -50,12 +50,25 @@ longhelp		=computes curvature via convolution
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Filter 2D/Curvature
+% PlugInStatus: needs-review
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Curvature calculation.
+Local curvature by convolution with a rotationally symmetric, zero-sum
+``Mexican hat'' kernel. For the entered radius $r$ (at least 0.5) the
+kernel size is $(2s+1)\times(2s+1)$ with $s = 1 + \mathrm{int}(r + 0.9)$,
+and the intended kernel is
+\[ K_{ij} = \left(c_0 - c_1 \rho^2\right) e^{-\rho^2}, \qquad
+   \rho^2 = \frac{i^2 + j^2}{r}, \qquad |i|, |j| \le s. \]
+Starting with $c_0 = 6$, $c_1 = 4$ the coefficients are adjusted
+iteratively until $|\sum K_{ij}| \le 0.3$; the remaining sum is then
+subtracted from the center element. The kernel is finally scaled by
+$2/(1+\sum|K_{ij}|)$ (or $1/|\sum K_{ij}|$ if the sum is not zero).
 
 % PlugInUsage
-Call \GxsmMenu{Math/Filter 2D/Curvature}.
+Call \GxsmMenu{Math/Filter 2D/Curvature} and enter the radius
+(dialog \gui{2D Convol. Filter Size}, default 5). For multi-layer or
+multi-frame data the radius is asked only once.
 
 % OptPlugInSources
 The active channel is used as data source.
@@ -63,6 +76,9 @@ The active channel is used as data source.
 % OptPlugInDest
 The computation result is placed into an existing math channel, else
 into a new created math channel.
+
+% OptPlugInKnownBugs
+Fixed 2026-12-22 in the code (applied without testing, please verify): the kernel stored the running sum of the terms instead of each term, so the applied kernel differed from the formula above.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
@@ -250,7 +266,10 @@ public:
 				double isq = i*i/xms;
 				for (j= -n;j<=n;j++)	{
 					double i_jsq = j*j/xns+isq;
-					data->Z (ksump += (c0-c1*i_jsq)*exp(-i_jsq), j+n,i+m);
+					// FIX 2026-12-22 (doc review, applied untested): stored the running sum (ksump += ...) instead of the term
+					double kt = (c0-c1*i_jsq)*exp(-i_jsq);
+					ksump += kt;
+					data->Z (kt, j+n,i+m);
 					kasump += fabs (data->Z(j+n,i+m));
 				}
 			}

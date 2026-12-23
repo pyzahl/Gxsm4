@@ -51,50 +51,28 @@ longhelp		=c
 % PlugInName: movieconcat
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sourceforge.net
-% PlugInMenuPath: math-transformations-sectionMovie Concat
+% PlugInMenuPath: Math/Transformations/Movie Concat
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Movie Concat allows to concatenate two movie data set in time with a
-choosen range in time and in layers of both sources. The number of
-layers choosen for each must match.
+Movie Concat concatenates two movie data sets in time, each with a
+chosen range in time and in layers. The frames of the active channel
+come first, followed by the frames of the X channel. The number of
+layers chosen for each must match, and both must have the same size in
+X and Y.
 
 % PlugInUsage
+Set the second movie to Mode-X, activate the first movie and call
+\GxsmMenu{Math/Transformations/Movie Concat}. For each source a dialog
+asks for the time range and the layer range to use (default: all).
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
+% OptPlugInSources
+The active and the X channel are used as data sources.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-The active and X marked channels are used as data sources.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

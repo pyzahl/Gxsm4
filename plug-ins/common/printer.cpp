@@ -31,24 +31,28 @@
  * All "% OptPlugInXXX" tags are optional
  * --------------------------------------------------------------------------------
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Postscript printing tool
+% PlugInDocuCaption: PostScript printing tool
 % PlugInName: printer
 % PlugInAuthor: Stefan Schr\"oder
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
 % PlugInMenuPath: File/Print
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This plugin replaces the GXSM core print utility.
+This plug-in replaced the GXSM core print utility. It renders the active scan
+as a PostScript file.
 
 % PlugInUsage
- Choose Print from the \GxsmMenu{File} menu. 
-This Plugin can be run from the remote python script with
-\verb+emb.action("print_PI")+. The default action is to print
-to a file with the same name as the nc-file. Other defaults are
-read from the gconf-registry. We don not print to a printer by default
-to allow mangling of the resulting PS-files after the PS-file creation.
-(It's a feature, not a bug. Later, configuration of the print action
-may be possible. Stay tuned.)
+Choose \GxsmMenu{File/Print}.
+The plug-in could be run from a Python remote script with
+\verb+gxsm.action("print_PI")+. The default action is to print
+to a file with the same name as the \texttt{.nc} file (extension \texttt{.ps}).
+It does not print to a printer by default to allow post processing of the
+resulting PostScript file.
+
+% OptPlugInNotes
+This plug-in is not built in GXSM4.
 % EndPlugInDocuSection
  *
  --------------------------------------------------------------------------------

@@ -50,22 +50,26 @@ longhelp		=Converts a scan to type short.
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Convert/to short fix
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Convert scan data type to short and apply a custom fix (-32768 $\rightarrow$ +32766).
+Converts the scan data type to short and applies a custom fix: values
+$Z < -32767.99$ (i.e. $-32768$) are replaced by $+32766$.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Convert/to short fix}.
 
 % OptPlugInSources
-The active channel is used as data source.
+The active channel is used as data source, current layer only.
 
 % OptPlugInDest
 The conversion result is placed into an existing math channel, else
 into a new created math channel.
 
-% OptPlugInNote
-This is a special temporary hack, only loaded if Instrument is set to SNOM.
+% OptPlugInNotes
+This is a special temporary hack, only loaded if the instrument type
+is set to SNOM (and no hardware is used).
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 

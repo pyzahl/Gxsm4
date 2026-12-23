@@ -50,24 +50,26 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Transformations/Scale Scan
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This filter scales the scan by given factors in X and Y. The resulting
-pixel value is computated by using a 2d linear approximatione inbetween
-neigbour points.
+This filter scales the scan (number of pixels) by given factors $s_x$,
+$s_y$ in X and Y; the scan range is kept. The resulting pixel value is
+computed by a 2D linear interpolation between neighbour points:
+\[ Z'(x,y) = Z(x/s_x,\ y/s_y). \]
+The new size is $N \cdot s$, rounded down to an even number.
 
 % PlugInUsage
-Call \GxsmMenu{Math/Transformations/Scale Scan}
+Call \GxsmMenu{Math/Transformations/Scale Scan} and enter the X and Y
+factors ($>1$ stretch, $<1$ shrink; default 1).
 
 % OptPlugInSources
 The active channel is used as data source.
 
 % OptPlugInDest
-The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

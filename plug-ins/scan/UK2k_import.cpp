@@ -40,25 +40,30 @@
 
 % PlugInAuthorEmail: juan.delafiguera@uam.es
 
-% PlugInMenuPath: File/Import/Uk2k import
+% PlugInMenuPath: File/Import/UK2k
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
 
-This plugin is responsible for reading UK2000 v3.4 images, with the
+This plug-in is responsible for reading UK2000 v3.4 images, with the
 following limitations so far: only topography, and only the forward
 scan. To add support for the back scan would be pretty simple, if
 someone is interested. This STM electronics is a DSP based system with
 transputers as CPUs (yes, it has several). It was made by Uwe Knipping
-from Arizona State University and sold by CVS (Custom Vacuum Systems
-Ltd.). There are a few systems around, still running after more than
-10 years. The PC version of the electronics are the basis of the DSP
+from Arizona State University and sold by Custom Vacuum Systems
+Ltd. There are a few systems around, still running after more than
+10 years. The PC version of the electronics is the basis of the DSP
 STM unit sold (and further developed) by Molecular Imaging.
 
 The files are an ASCII file with the scan details (extension .stp),
-and an 16bit binary dump of the image (extension .std).
+and a 16-bit binary dump of the image (extension .std).
+
+\GxsmNote{This plug-in is currently not built for GXSM4 (not in \file{plug-ins/scan/meson.build}).}
 
 % PlugInUsage
-Registers itself for loading files with the filename suffix ".std".
+Registers itself for loading files with the filename suffix ".std" (or ".STD"); the ".stp" file with the same
+base name must be present. Alternatively call \GxsmMenu{File/Import/UK2k}.
 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- */

@@ -34,34 +34,23 @@
 % PlugInModuleIgnore
 
 % BeginPlugInDocuSection
-% PlugInDocuCaption: Drift Compensation (OBSOLETE)
+% PlugInDocuCaption: Drift Compensation (obsolete)
 % PlugInName: DriftComp
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: windows-sectionDrift Comp.
+% PlugInMenuPath: Windows/Drift Comp.
+% PlugInStatus: legacy
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-This PlugIn will attempt to compensate image drifting inbetween
-scanlines and images.
+This plug-in was meant to compensate image drift in between
+scan lines and images.
 
-%% PlugInUsage
-%Write how to use it.
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
+% PlugInUsage
+Open \GxsmMenu{Windows/Drift Comp.}.
 
 % OptPlugInNotes
-This PlugIn is in a early design phase. And did not work at all.
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+This plug-in never left an early design phase and did not work. It is not built in GXSM4.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

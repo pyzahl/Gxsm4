@@ -40,9 +40,16 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: Math/Background/Template
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-Template action.
+Template for a background math plug-in with multi-dimensional
+(time and layer) support. It asks for a constant (not used) and applies
+the identity transform to each layer after subtracting the layer's
+minimum:
+\[ Z_{\text{math}} = Z_{\text{active}} - Z_{\text{minval}} \]
+Copy it as a starting point for a new plug-in.
 
 % PlugInUsage
 Call \GxsmMenu{Math/Background/Template}.

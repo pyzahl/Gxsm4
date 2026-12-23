@@ -49,51 +49,26 @@ longhelp		=Multi dimensional transposition
 % PlugInName: multi_dim_transpose
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
-% PlugInMenuPath: math-transformations-sectionMulti Dim Transpose
+% PlugInMenuPath: Math/Transformations/Multi Dim Transpose
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-For now this tool swappes time and layer dimensions.
+For now this tool swaps the time and layer dimensions: a data set with
+$N_v$ layers and $N_t$ time frames becomes one with $N_t$ layers and
+$N_v$ time frames. The new layer values (lookup) are the frame times;
+the layer information is copied along.
 
 % PlugInUsage
-Activate a channel and run it.
+Activate a channel and call
+\GxsmMenu{Math/Transformations/Multi Dim Transpose}.
 
-%% OptPlugInSection: replace this by the section caption
-%all following lines until next tag are going into this section
-%...
+% OptPlugInSources
+The active channel is used as data source.
 
-%% OptPlugInSubSection: replace this line by the subsection caption
-%all following lines until next tag are going into this subsection
-%...
-
-%% you can repeat OptPlugIn(Sub)Sections multiple times!
-
-%% OptPlugInSources
-%The active channel is used as data source.
-
-%% OptPlugInObjects
-%A optional rectangle is used for data extraction...
-
-%% OptPlugInDest
-%The computation result is placed into an existing math channel, else into a new created math channel.
-
-%% OptPlugInConfig
-%describe the configuration options of your plug in here!
-
-%% OptPlugInFiles
-%Does it uses, needs, creates any files? Put info here!
-
-%% OptPlugInRefs
-%Any references?
-
-%% OptPlugInKnownBugs
-%Are there known bugs? List! How to work around if not fixed?
-
-%% OptPlugInNotes
-%If you have any additional notes
-
-%% OptPlugInHints
-%Any tips and tricks?
-
+% OptPlugInDest
+The computation result is placed into an existing math channel, else
+into a new created math channel.
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

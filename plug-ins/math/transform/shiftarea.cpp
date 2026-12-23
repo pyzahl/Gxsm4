@@ -47,37 +47,37 @@ longhelp		=Shift area does this and that.
 % PlugInName: shiftarea
 % PlugInAuthor: Stefan Schr\"oder
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
-% PlugInMenuPath: Math/Transformation/Shift Area
+% PlugInMenuPath: Math/Transformations/Shift-Area
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-
-This plugin shifts the lower part of a scan with respect to the upper
-part, according to a chosen line.
+This plug-in shifts the lower part of a scan horizontally with respect
+to the upper part, according to a chosen line. The scan is split at the
+line of the upper point; the horizontal distance $|x_2 - x_1|$ of the
+two points is the shift. The result is widened by the shift and the
+empty part is filled with zero.
 
 % PlugInUsage
-Choose a line Object an connect the two points with your line, that shall
-be brought together. The green point must be lower than the red one.
+Choose a line object and connect the two points with your line that
+shall be brought together. The green point must be lower than the red
+one. Then call \GxsmMenu{Math/Transformations/Shift-Area}.
 
 % OptPlugInSources
-You need one active scan and a line object. Rectangle works two, the
+You need one active scan and a line object. A rectangle works too, its
 diagonal will work like the line.
 
 % OptPlugInObjects
-If a rectangle is selected the calculated information applies to the
-content of the rectangle. Otherwise, the whole scan is analyzed.
+A line (or rectangle) object is required.
 
 % OptPlugInDest
-A new scan will be created, which contains the unchanged upper part and the
-shifted lower part, connected. 
+The result contains the unchanged upper part and the shifted lower
+part, connected. It is placed into an existing math channel, else into
+a new created math channel.
 
-%% OptPlugInConfig
-%None.
-
-%% OptPlugInKnownBugs
-%None?
-
-%% OptPlugInNotes
-%None.
+% OptPlugInNotes
+Only a horizontal shift is applied; a vertical offset of the two points
+is ignored.
 % EndPlugInDocuSection
  *
 --------------------------------------------------------------------------------

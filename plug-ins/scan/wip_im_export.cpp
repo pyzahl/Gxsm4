@@ -37,12 +37,18 @@
 % PlugInAuthor: Percy Zahl
 % PlugInAuthorEmail: zahl@users.sf.net
 % PlugInMenuPath: File/Import/WIP
+% PlugInStatus: current
+% PlugInReviewed: 2026-12-22
 
 % PlugInDescription
-The \GxsmEmph{wip\_im\_export} plug-in allows importing selected data sets of WIP (WiTeC-Project) files.
+The \GxsmEmph{wip\_im\_export} plug-in is meant to import selected data sets of WIP (WITec Project) files.
+It is experimental: it checks the file (extension \file{.wip}/\file{.WIP}, header tag "WIT\_PRCT"), reads the
+tag tree and shows it in the \gui{WITeC Project (WIP) Import} dialog. No data are imported into a channel yet.
 
 % PlugInUsage
-The plug-in is called by \GxsmMenu{File/Import/WIP}.
+The plug-in is called by \GxsmMenu{File/Import/WIP}, or open a \file{.wip} file. Note: the file dialog mask is
+still \file{*.da[tv]}, so change the filter or type the file name.
+The \GxsmMenu{File/Export/WIP} entry exists, but export is not implemented.
 
 %% OptPlugInKnownBugs
 
