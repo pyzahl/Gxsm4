@@ -2920,6 +2920,17 @@ static gint screenshot_widget_to_png (GtkWidget *w, const gchar *pattern, const 
                 gtk_snapshot_scale (snap, scale, scale);
                 gdk_paintable_snapshot (paintable, GDK_SNAPSHOT (snap), wd, ht);
                 GskRenderNode *node = gtk_snapshot_free_to_node (snap);
+                if (!node){
+                        // The widget paintable only reuses the window's cached render node, which any pending redraw
+                        // drops (live windows: timers update labels/canvases all the time). Let the window draw itself.
+                        GtkWidgetClass *klass = GTK_WIDGET_GET_CLASS (w);
+                        if (klass->snapshot){
+                                GtkSnapshot *snap2 = gtk_snapshot_new ();
+                                gtk_snapshot_scale (snap2, scale, scale);
+                                klass->snapshot (w, snap2);
+                                node = gtk_snapshot_free_to_node (snap2);
+                        }
+                }
                 ret = -4;
                 if (node){
                         graphene_rect_t vp = GRAPHENE_RECT_INIT (0.f, 0.f, (float)(wd*scale), (float)(ht*scale));

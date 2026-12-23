@@ -14,6 +14,7 @@ Usage:
     take_screenshots.py [--list screenshots.json] [--only NAME ...] [--force]
     take_screenshots.py --windows        # print the visible window titles (to write new shot entries)
     take_screenshots.py --all-visible    # capture every visible window into figures/live/ (read-only)
+    take_screenshots.py --all-visible --missing   # only the windows that have no image yet
 Writes docs/manual/figures/<dir>/<name>.png, figures/screenshots_manifest.json (sha256 per image) and
 figures/contact_sheet.html; prints which images are new or changed since the last run.
 Calls are paced (--pause, default 1 s between captures), never a burst.
@@ -81,6 +82,7 @@ def main():
                     help="run acting setup steps even if the gxsm4 does not look like the simulator (no instrument!)")
     ap.add_argument("--windows", action="store_true", help="only print the visible window titles")
     ap.add_argument("--all-visible", action="store_true", help="capture every visible window into figures/live/")
+    ap.add_argument("--missing", action="store_true", help="with --all-visible: only windows without an image yet")
     ap.add_argument("--pause", type=float, default=1.0, help="seconds between captures (default 1)")
     a = ap.parse_args()
     cfg = json.load(open(a.list))
@@ -97,6 +99,9 @@ def main():
 
     if a.all_visible:
         shots = [{"name": slug(t), "dir": "live", "window": "^" + re.escape(t) + "$", "setup": []} for t in titles]
+        if a.missing:
+            shots = [s for s in shots if not os.path.exists(os.path.join(MAN, "figures", "live", s["name"] + ".png"))]
+            print("missing:", [s["name"] for s in shots])
     else:
         shots = [s for s in cfg["shots"] if not a.only or s["name"] in a.only]
     sim = None
