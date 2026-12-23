@@ -54,6 +54,49 @@
 // GnomeAppService
 // ============================================================
 
+// The thread that runs the GTK main loop. File-scope static initialisation runs in the
+// main thread before main(), which is the thread that later runs g_application_run().
+static GThread *gapp_service_gui_thread = g_thread_self ();
+
+gboolean GnomeAppService::on_gui_thread (){
+        return g_thread_self () == gapp_service_gui_thread;
+}
+
+// Message dialogs requested from a non GUI thread (hardware, PyRemote, worker threads)
+// are handed over to the GUI thread and shown there; the calling thread does not wait.
+// Creating GTK widgets and iterating the main context from a foreign thread is undefined
+// and corrupts GTK state (suspected cause of a crash on closing a warning, 2026-12).
+typedef struct {
+        gint kind; // 0: warning, 1: errormsg, 2: message, 3: alert
+        gchar *s1, *s2, *s3;
+        gint c;
+} GappDeferredMessage;
+
+static gboolean gapp_service_deferred_message_idle (gpointer data){
+        GappDeferredMessage *m = (GappDeferredMessage*)data;
+        App *a = main_get_gapp ();
+        if (a)
+                switch (m->kind){
+                case 0: a->warning (m->s1); break;
+                case 1: a->errormsg (m->s1); break;
+                case 2: a->message (m->s1); break;
+                case 3: a->alert (m->s1, m->s2, m->s3, m->c); break;
+                }
+        g_free (m->s1); g_free (m->s2); g_free (m->s3);
+        g_free (m);
+        return G_SOURCE_REMOVE;
+}
+
+static void gapp_service_defer_message (gint kind, const gchar *s1, const gchar *s2=NULL, const gchar *s3=NULL, gint c=0){
+        g_warning ("GnomeAppService: %s requested from a non GUI thread, showing it from the GUI thread: %s",
+                   kind==0 ? "warning" : kind==1 ? "error message" : kind==2 ? "message" : "alert", s1 ? s1 : "");
+        GappDeferredMessage *m = g_new0 (GappDeferredMessage, 1);
+        m->kind = kind;
+        m->s1 = g_strdup (s1 ? s1 : ""); m->s2 = g_strdup (s2 ? s2 : ""); m->s3 = g_strdup (s3 ? s3 : "");
+        m->c  = c;
+        g_idle_add (gapp_service_deferred_message_idle, m);
+}
+
 gint GnomeAppService::setup_multidimensional_data_copy (const gchar *title, Scan *src, int &ti, int &tf, int &vi, int &vf,
                                                         int *tnadd, int *vnadd, int *crop_window_xy, gboolean crop){
 	UnitObj *Pixel = new UnitObj("Pix","Pix");
@@ -98,8 +141,7 @@ gint GnomeAppService::setup_multidimensional_data_copy (const gchar *title, Scan
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data), &response);
         // FIX-ME GTK4 ?? -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 
 	delete Pixel;
 	delete Unity;
@@ -109,6 +151,7 @@ gint GnomeAppService::setup_multidimensional_data_copy (const gchar *title, Scan
 
 void GnomeAppService::warning(const char *mld, GtkWindow *parent){
         if (is_thread_safe_no_gui_mode()) return;
+        if (!on_gui_thread ()){ gapp_service_defer_message (0, mld); return; }
         GtkWidget *dialog = gtk_message_dialog_new_with_markup
                 (parent ? parent : get_app_window (),
                  GTK_DIALOG_DESTROY_WITH_PARENT,
@@ -121,12 +164,12 @@ void GnomeAppService::warning(const char *mld, GtkWindow *parent){
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data), &response);
         // FIX-ME GTK4 ?? -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 }
 
 void GnomeAppService::errormsg(const char *mld, GtkWindow *parent){
         if (is_thread_safe_no_gui_mode()) return;
+        if (!on_gui_thread ()){ gapp_service_defer_message (1, mld); return; }
         GtkWidget *dialog = gtk_message_dialog_new_with_markup
                 (parent ? parent : get_app_window (),
                  GTK_DIALOG_DESTROY_WITH_PARENT,
@@ -138,12 +181,12 @@ void GnomeAppService::errormsg(const char *mld, GtkWindow *parent){
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data), &response);
         // FIX-ME GTK4 ?? -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 }
 
 void GnomeAppService::message(const char *mld, GtkWindow *parent){
         if (is_thread_safe_no_gui_mode()) return;
+        if (!on_gui_thread ()){ gapp_service_defer_message (2, mld); return; }
         GtkWidget *dialog = gtk_message_dialog_new_with_markup
                 (parent ? parent : get_app_window (),
                  GTK_DIALOG_DESTROY_WITH_PARENT,
@@ -157,8 +200,7 @@ void GnomeAppService::message(const char *mld, GtkWindow *parent){
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data), &response);
         // FIX-ME GTK4 -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 }
 
 gboolean GnomeAppService::question_yes_no (const gchar *question, GtkWindow *parent, const gchar *format){
@@ -177,8 +219,7 @@ gboolean GnomeAppService::question_yes_no (const gchar *question, GtkWindow *par
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data), &response);
         // FIX-ME GTK4 -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 
         return response == GTK_RESPONSE_YES;
 }
@@ -202,8 +243,7 @@ gint GnomeAppService::question_yes_no_with_action (const gchar *question, const 
 
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data_no_destroy), &response);                // FIX-ME GTK4 -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 
         var = gtk_check_button_get_active (GTK_CHECK_BUTTON (dialog_action));
         gtk_window_destroy (GTK_WINDOW (dialog)); // now destroy!
@@ -239,8 +279,7 @@ int GnomeAppService::dialog(const char *title, const char *content,
         int response = GTK_RESPONSE_NONE;
         g_signal_connect (G_OBJECT (dialog), "response", G_CALLBACK (GnomeAppService::on_dialog_response_to_user_data), &response);
         // FIX-ME GTK4 -- wait here on response
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 
 	return response;
 }
@@ -559,8 +598,7 @@ void GnomeAppService::ValueRequest(const gchar *title, const gchar *label, const
         // FIX-ME GTK4 ??
         // wait here on response
         g_message ("GnomeAppService::ValueRequest >%s< -- waiting for response", title);
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 }
 
 // label list must be NULL terminated array.
@@ -596,8 +634,7 @@ void GnomeAppService::ValueRequestList (const gchar *title,
         // FIX-ME GTK4 ??
         // wait here on response
         g_message ("GnomeAppService::ValueRequestList >%s< -- waiting for response", title);
-        while (response == GTK_RESPONSE_NONE)
-                while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+        wait_for_dialog_response (dialog, &response);
 }
 
 
@@ -622,6 +659,7 @@ gint GnomeAppService::terminate_timeout_func (gpointer data){
 
 void GnomeAppService::alert(const gchar *s1, const gchar *s2, const gchar *s3, int c){
         if (is_thread_safe_no_gui_mode()) return;
+        if (!on_gui_thread ()){ gapp_service_defer_message (3, s1, s2, s3, c); return; }
         GtkWidget *dialog = gtk_message_dialog_new_with_markup (gapp->get_main_window  (),
                                                                 GTK_DIALOG_DESTROY_WITH_PARENT,
                                                                 GTK_MESSAGE_WARNING,
@@ -645,8 +683,7 @@ void GnomeAppService::alert(const gchar *s1, const gchar *s2, const gchar *s3, i
         // FIX-ME GTK4 ??
         // wait here on response
         if (c >= 0)
-                while (response == GTK_RESPONSE_NONE)
-                        while(g_main_context_pending (NULL)) g_main_context_iteration (NULL, FALSE);
+                wait_for_dialog_response (dialog, &response);
 
 }
 

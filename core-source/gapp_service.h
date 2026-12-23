@@ -1040,13 +1040,41 @@ public:
 		g_warning ("******* %s *******", mld);
 	};
 
+        static gboolean destroy_dialog_idle (gpointer dialog){
+                gtk_window_destroy (GTK_WINDOW (dialog));
+                g_object_unref (dialog);
+                return G_SOURCE_REMOVE;
+        };
+
+        // Records the response and closes the dialog. The destroy is deferred to an idle:
+        // "response" is emitted from within the dialog's own GdkSurface "event" emission
+        // (button click), and destroying the window right there frees the surface while
+        // GLib is still emitting on it (SIGSEGV in signal_emit_unlocked_R, seen 2026-12).
         static void on_dialog_response_to_user_data (GtkDialog *dialog,
                                                      int        response,
                                                      gpointer   user_data)
         {
                 *((int *) user_data) = response;
-                gtk_window_destroy (GTK_WINDOW (dialog));
+                // user_data usually points to a stack variable of the waiting caller: never write it again
+                g_signal_handlers_disconnect_by_data (dialog, user_data);
+                gtk_widget_set_visible (GTK_WIDGET (dialog), FALSE);
+                g_idle_add (destroy_dialog_idle, g_object_ref (dialog));
         };
+
+        // Waits (nested main loop, blocking, no busy spin) until *response is set or the dialog is gone.
+        static void wait_for_dialog_response (GtkWidget *dialog, int *response){
+                GtkWidget *alive = dialog;
+                g_object_add_weak_pointer (G_OBJECT (dialog), (gpointer*)&alive);
+                while (*response == GTK_RESPONSE_NONE && alive)
+                        g_main_context_iteration (NULL, TRUE);
+                if (alive)
+                        g_object_remove_weak_pointer (G_OBJECT (alive), (gpointer*)&alive);
+                if (*response == GTK_RESPONSE_NONE) // destroyed without response, e.g. with its parent
+                        *response = GTK_RESPONSE_DELETE_EVENT;
+        };
+
+        // TRUE when called from the GTK (main) thread. GTK must only be used from there.
+        static gboolean on_gui_thread ();
 
         static void on_dialog_response_to_user_data_no_destroy (GtkDialog *dialog,
                                                                 int        response,
