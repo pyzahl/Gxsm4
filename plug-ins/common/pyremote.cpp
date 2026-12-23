@@ -2904,7 +2904,7 @@ static GtkWindow* find_window_by_title_regex (const gchar *pattern){
         return found;
 }
 
-// Render a window into a PNG. Must run when the window has a valid allocation (after a frame was painted):
+// Render a window into a PNG. Must run when the window has a valid allocation (end of a frame's layout phase):
 // windows whose labels are updated by timers (HUD, Pan View, RP-SPM / PACPLL readings) are almost always
 // waiting for a relayout, and GTK does not snapshot a widget without a current allocation.
 static gint screenshot_widget_to_png (GtkWidget *w, const gchar *pattern, const gchar *path, double scale){
@@ -2915,21 +2915,24 @@ static gint screenshot_widget_to_png (GtkWidget *w, const gchar *pattern, const 
         // return codes: -3 window has no size, -4 empty snapshot, -5 render failed, -6 PNG save failed
         ret = -3;
         if (wd > 0 && ht > 0){
-                GdkPaintable *paintable = gtk_widget_paintable_new (w);
-                GtkSnapshot *snap = gtk_snapshot_new ();
-                gtk_snapshot_scale (snap, scale, scale);
-                gdk_paintable_snapshot (paintable, GDK_SNAPSHOT (snap), wd, ht);
-                GskRenderNode *node = gtk_snapshot_free_to_node (snap);
-                if (!node){
-                        // The widget paintable only reuses the window's cached render node, which any pending redraw
-                        // drops (live windows: timers update labels/canvases all the time). Let the window draw itself.
-                        GtkWidgetClass *klass = GTK_WIDGET_GET_CLASS (w);
-                        if (klass->snapshot){
-                                GtkSnapshot *snap2 = gtk_snapshot_new ();
-                                gtk_snapshot_scale (snap2, scale, scale);
-                                klass->snapshot (w, snap2);
-                                node = gtk_snapshot_free_to_node (snap2);
-                        }
+                // 1st: let the window draw itself now (fresh, all children re-snapshotted).
+                // The widget paintable only reuses the window's cached render node, which is empty or
+                // incomplete for live windows (timers / stream updates invalidate content all the time).
+                GskRenderNode *node = NULL;
+                GtkWidgetClass *klass = GTK_WIDGET_GET_CLASS (w);
+                if (klass->snapshot){
+                        GtkSnapshot *snap = gtk_snapshot_new ();
+                        gtk_snapshot_scale (snap, scale, scale);
+                        klass->snapshot (w, snap);
+                        node = gtk_snapshot_free_to_node (snap);
+                }
+                GdkPaintable *paintable = NULL;
+                if (!node){ // 2nd: cached render node via the widget paintable
+                        paintable = gtk_widget_paintable_new (w);
+                        GtkSnapshot *snap = gtk_snapshot_new ();
+                        gtk_snapshot_scale (snap, scale, scale);
+                        gdk_paintable_snapshot (paintable, GDK_SNAPSHOT (snap), wd, ht);
+                        node = gtk_snapshot_free_to_node (snap);
                 }
                 ret = -4;
                 if (node){
@@ -2961,7 +2964,7 @@ static gint screenshot_widget_to_png (GtkWidget *w, const gchar *pattern, const 
                         }
                         gsk_render_node_unref (node);
                 }
-                g_object_unref (paintable);
+                if (paintable) g_object_unref (paintable);
         }
         return ret;
 }
@@ -2988,10 +2991,10 @@ static void screenshot_job_finish (ScreenshotJob *job){
         UNSET_WAIT_JOIN_MAIN;
 }
 
-static void screenshot_after_paint (GdkFrameClock *clock, gpointer data){
+static void screenshot_after_layout (GdkFrameClock *clock, gpointer data){
         ScreenshotJob *job = (ScreenshotJob*) data;
         job->paint_handler = 0; // disconnected in finish
-        g_signal_handlers_disconnect_by_func (clock, (gpointer) screenshot_after_paint, data);
+        g_signal_handlers_disconnect_by_func (clock, (gpointer) screenshot_after_layout, data);
         screenshot_job_finish (job);
 }
 
@@ -3026,7 +3029,9 @@ static gboolean main_context_screenshot_window_from_thread (gpointer user_data){
                 UNSET_WAIT_JOIN_MAIN;
                 return G_SOURCE_REMOVE;
         }
-        // capture right after the next painted frame: layout is valid then
+        // capture at the end of the next frame's layout phase (connected after GTK's own layout handlers):
+        // all allocations are fresh and nothing was painted yet. After the paint some windows (RPSPMC readings)
+        // are already invalidated again and GTK would skip their content.
         ScreenshotJob *job = g_new0 (ScreenshotJob, 1);
         job->idle_data = idle_data;
         job->w = GTK_WIDGET (g_object_ref (w));
@@ -3034,9 +3039,10 @@ static gboolean main_context_screenshot_window_from_thread (gpointer user_data){
         job->pattern = g_strdup (pattern);
         job->path = g_strdup (path);
         job->scale = scale;
-        job->paint_handler = g_signal_connect (clock, "after-paint", G_CALLBACK (screenshot_after_paint), job);
+        job->paint_handler = g_signal_connect_after (clock, "layout", G_CALLBACK (screenshot_after_layout), job);
         job->timeout_id = g_timeout_add (1000, screenshot_timeout, job);
-        gtk_widget_queue_draw (w); // make sure a frame is requested
+        gdk_frame_clock_request_phase (clock, GDK_FRAME_CLOCK_PHASE_LAYOUT); // make sure a layout phase runs
+        gtk_widget_queue_draw (w);
         return G_SOURCE_REMOVE;
 }
 

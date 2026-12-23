@@ -308,9 +308,46 @@ class MicroscopeActionRunner:
         Returns:
             gxsm4process.gxsm_process | None: the live handle, or None in dry-run mode without a preset handle.
         """
-        if self.gxsm is None and not self.dry_run:
+        if self.dry_run:
+            return self.gxsm
+        if self.gxsm is not None and self._gxsm_link_stale():
+            sys.stderr.write(time.strftime("%Y-%m-%d %H:%M:%S") +
+                             " gxsm4 was restarted (PySHM segment replaced): re-attaching\n")
+            sys.stderr.flush()
+            self.gxsm = None
+            self.invalidate_channel_roles()
+        if self.gxsm is None:
             self.gxsm = gxsm4.gxsm_process(verbose=self.verbose)
+            self._gxsm_link_checked = time.time()
         return self.gxsm
+
+    GXSM_LINK_CHECK_S = 2.0      # stale-link check interval (two fstat/stat calls, no PySHM traffic)
+
+    def _gxsm_link_stale(self):
+        """True if gxsm4 replaced its PySHM segment (restart) since this handle mapped it.
+
+        gxsm4process maps the segments once; after a gxsm4 restart the old mapping stays readable but frozen
+        (no error, stale data). Detected without any PySHM call: the mapped file has no links left, or
+        /dev/shm now holds a different inode. Not stale while no new segment exists (gxsm4 still down).
+
+        Returns:
+            bool: re-attach needed."""
+        now = time.time()
+        if now - getattr(self, "_gxsm_link_checked", 0.0) < self.GXSM_LINK_CHECK_S:
+            return False
+        self._gxsm_link_checked = now
+        shm = getattr(self.gxsm, "gxsm_pyshm", None)
+        try:
+            cur = os.stat("/dev/shm/gxsm4_py_shm_data_block")
+        except OSError:
+            return False                      # gxsm4 not (yet) running: nothing to attach to
+        if shm is None:
+            return True                       # handle made while gxsm4 was down: attach now
+        try:
+            st = os.fstat(shm._fd)
+        except (OSError, AttributeError):
+            return True
+        return st.st_nlink == 0 or (st.st_ino, st.st_dev) != (cur.st_ino, cur.st_dev)
 
     # ------------------------------------------------------------------ channel role map (2026-12-22)
 
