@@ -76,7 +76,8 @@ Loops are made with two numbers on the vector that closes the loop: \gui{PCJR} (
 relative'') is a negative offset, \gui{Nrep} the number of repetitions. After the vector, the VPC jumps back
 \gui{PCJR} vectors, until the loop counter is used up; then it goes on with the next vector. \gui{PCJR}~$=-2$
 repeats the previous two vectors -- exactly what a raster needs: forward line, return line, step to the next
-line and jump back. A positive \gui{PCJR} or one that points before vector~0 is set to the program start.
+line and jump back. \gui{Nrep} counts all passes, including the first. Each vector has its own counter, so loops can be nested.
+A positive \gui{PCJR} or one that points before vector~0 is set to the program start.
 
 \begin{tip}[Duration]
   The GUI computes the total duration of the program, loops included, and shows it in the status
@@ -480,7 +481,85 @@ which extends the dynamic range near zero bias.
 A scan is written as a vector program too (section~\ref{sec:rpspmc:gvp}): v0 sets X and Y absolutely to the scan
 start, v1 is the forward line with \texttt{nx} points and the forward sources, v2 the return line with the
 backward sources, v3 steps to the next line with \gui{Nrep}~$=$~\texttt{ny} and \gui{PCJR}~$=-2$, then the end
-vector. The scan speed is the \gui{time} of v1.
+vector. The scan speed is the \gui{time} of v1. Section~\ref{sec:gvp:ex:scan} goes through the code and the loop.
+
+\subsection{Conditional jumps: the vector extension}
+\label{sec:gvp:vx}
+
+A vector can watch a signal while it runs. When the signal passes a limit, the vector stops at once, and the program
+continues at another row. The FPGA decides this without the PC. Typical uses are ``lower the tip until the current
+reaches a limit'' or ``leave the loop when the frequency shift is too large''. RPSPMC goes further here than the limiter of the
+Signal Ranger, but the function is still experimental and has been used little.
+
+Check \gui{VX} on the row (configure mode). Four more columns appear (add the row number to the remote id, as in \texttt{dsp-gvp-xopcd02}):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{llL}
+  \toprule
+  Column & Remote id & Meaning \\
+  \midrule
+  \gui{OP} & \texttt{dsp-gvp-xopcd} & 0: no test, 1: jump if signal $>$ \gui{VAL}, 2: jump if signal $<$ \gui{VAL},
+    5: always jump \\
+  \gui{CI} & \texttt{dsp-gvp-xrchi} & number of the signal to watch, 0 to 13 (next table) \\
+  \gui{VAL} & \texttt{dsp-gvp-xcmpv} & limit, in volts at the FPGA, at most $\pm 5$ \\
+  \gui{JR} & \texttt{dsp-gvp-xjmpr} & where to go, relative to this row: 1 is the next row, 2 skips one row, $-1$ is
+    the row before \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{What happens.} The test starts after the first three points of the vector and then runs at least once per
+point. When it is true, all outputs stop where they are, one or two more points are recorded, and the program jumps by \gui{JR}. If it never
+becomes true, the vector runs to its end and the next row follows as usual. A jump to the first empty row ends the
+program. \gui{OP}~5 leaves its vector after five points, whatever \gui{points} says.
+
+\paragraph{The limit.} \gui{VAL} is not in the units of the plot. Convert it:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{llL}
+  \toprule
+  CI & Signal & VAL \\
+  \midrule
+  0, 1 & \gui{XS-Mon}, \gui{YS-Mon} & output voltage \\
+  2 & \gui{ZS-Topo} & output voltage, sign opposite to the plot \\
+  3 & \gui{Bias-Mon} & voltage at the output, before an external bias amplifier or divider \\
+  4 & \gui{Current} & current $\times$ gain of the preamplifier: 0.5\,nA at $10^9$\,V/A is 0.5 \\
+  5 & \gui{IN2-RF-FIR} & voltage $\times$ 5 \\
+  6, 7 & \gui{IN3}, \gui{IN4} & input voltage \\
+  8 to 13 & the six signals of the GVP MUX & depends on the signal: \\
+    & \quad\gui{dFrequency} & Hz $\times\ 3.277\cdot10^{-4}$ ($-2$\,Hz is $-0.000655$) \\
+    & \quad\gui{Excitation} & mV $\times\ 0.005$ \\
+    & \quad\gui{Amplitude} & mV $\times\ 1.953\cdot10^{-5}$ \\
+    & \quad\gui{Phase} & degrees $\times\ 8.52\cdot10^{-5}$ \\
+    & \quad lock-in magnitude, X, Y & V $\times$ 1 \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The signal need not be checked as a \gui{Source}, but record it anyway to see what happened. The current keeps its sign:
+for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
+
+\begin{caution}[Three traps]
+  \begin{itemize}
+    \item \textbf{Put a reset row before the test.} The FPGA keeps the result of the last comparison, even from the
+      program before. Without a reset row, a program that stopped at its limit once stops after only five points
+      in the next run. The reset row changes nothing, has 10 points and FB as in the next row, and the same \gui{OP}
+      and \gui{CI}, but a limit that is never reached: \gui{VAL}~5 for \gui{OP}~1, $-5$ for \gui{OP}~2. Its
+      \gui{JR} is 1.
+    \item \textbf{Do not put the test on the row with Nrep.} The loop has priority: the vector is cut short, but the
+      program still jumps back until \gui{Nrep} is used up. To leave a loop, test on another row inside
+      it, and jump behind the row with \gui{Nrep}. Do not enter the same loop again in this program, because its counter
+      continues from where it was.
+    \item \textbf{The way back is no longer right.} A vector that was stopped has made only part of its change. If the next
+      row undoes the full change, the outputs do not return to the start. See the example in section~\ref{sec:gvp:ex:vx}.
+  \end{itemize}
+\end{caution}
+
+The preview, the duration and the warning about $\Delta U$ and $\Delta Z$ ignore the conditions; they show the program as if no jump
+happened. The event log lists each condition in readable form when the program is written. An endless loop (\gui{OP}~5
+with a negative \gui{JR}) runs until \gui{ABORT}.
 
 \subsection{Execution and status}
 
@@ -602,3 +681,106 @@ average, close the down and up vectors into a loop: \gui{Nrep} on the up vector,
 Use the \tab{STS} tab (above), with \gui{Feedback On} unchecked and a few hundred points; for dI/dV, record the
 lock-in output (modulation on the bias, chapter~\ref{ch:hardware}). Set \gui{\#IV sets} for repeated curves and
 use \gui{Avg} on the \tab{Graphs} tab.
+
+\subsection{Loops: the scan program}
+\label{sec:gvp:ex:scan}
+
+The image scan is the best example of a loop. The code is in \file{rpspmc\_hwi\_vectorgen.cpp}, function
+\texttt{write\_spm\_scan\_vector\_program}. Shortened, with the arguments that are always zero left out:
+
+\begin{lstlisting}[language=C++]
+xi = -rx/2;   yi = ry/2;              // start: top left corner
+ti   = sqrt (xi*xi + yi*yi)/slew[1];  // slew[0]: scan, slew[1]: return speed
+tfwd = rx/slew[0];
+trev = rx/slew[1];
+
+//      dX   dY         pts  Nrep PCJR time    sources
+vector (xi,  yi,        100, 0,   0,   ti,     srcs[0]); // v0 start
+vector (rx,  0,         nx,  0,   0,   tfwd,   srcs[0]); // v1 ->
+vector (-rx, 0,         nx,  0,   0,   trev,   srcs[1]); // v2 <-
+vector (0, -ry/(ny-1),  10,  ny, -2,  tfwd/ny, srcs[0]); // v3 loop
+append_null_vector ();                                   // v4 end
+\end{lstlisting}
+
+The program counter runs like this:
+
+\begin{center}
+\begin{tikzpicture}[font=\small,node distance=6mm,
+    v/.style={draw=accent,rounded corners=2pt,minimum height=8mm,inner xsep=5pt,align=center},>=Stealth]
+  \node[v] (a) {v0\\\scriptsize to start};
+  \node[v,right=of a] (b) {v1\\\scriptsize forward};
+  \node[v,right=of b] (c) {v2\\\scriptsize return};
+  \node[v,right=of c] (d) {v3\\\scriptsize next line};
+  \node[v,right=of d] (e) {v4\\\scriptsize end};
+  \draw[->] (a)--(b); \draw[->] (b)--(c); \draw[->] (c)--(d); \draw[->] (d)--(e);
+  \draw[->,amber,thick] (d.south) -- ++(0,-0.45) -| (b.south);
+  \node[font=\scriptsize,amber] at ($(b.south)!0.5!(d.south)+(0,-0.65)$) {PCJR $=-2$, until \texttt{ny} lines are done};
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item \textbf{v0 is a set vector} for X and Y: the FPGA server calculates the change from the present position. All other vectors
+    are relative.
+  \item \textbf{The loop closes on v3}, so v1, v2 and v3 run \texttt{ny} times. After the last line, Y makes one more step.
+    The tip ends one line below the image.
+  \item \textbf{Each direction has its own sources}, so the return line can record other channels, or none.
+  \item \textbf{Scanning from the bottom up} is the same program with another start point and the sign of $\Delta Y$ reversed.
+\end{itemize}
+
+You can build the same loop in the \tab{GVP} table, here a raster of 100\,\AA\ with 50 lines around the present
+position. The feedback is on in all rows:
+
+\begin{center}
+\small
+\begin{tabular}{rrrlrr}
+  \toprule
+  Row & time & points & change & Nrep & PCJR \\
+  \midrule
+  00 & 1\,s & 100 & $\Delta X = -50$\,\AA, $\Delta Y = +50$\,\AA & & \\
+  01 & 1\,s & 100 & $\Delta X = +100$\,\AA & & \\
+  02 & 1\,s & 100 & $\Delta X = -100$\,\AA & & \\
+  03 & 20\,ms & 10 & $\Delta Y = -2.0408$\,\AA\ ($100/49$) & 50 & $-2$ \\
+  04 & 1\,s & 100 & $\Delta X = +50$\,\AA, $\Delta Y = +52.04$\,\AA\ (back) & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+Row 04 includes the additional line step, so the tip returns to where it started. Add rows inside the loop, for example a bias
+pulse or a pause after each line, and adjust \gui{PCJR}: it always points to the first row of the loop.
+
+\subsection{Conditional stop: approach to a current limit}
+\label{sec:gvp:ex:vx}
+
+The tip goes down by at most 9\,\AA, but stops as soon as the current exceeds 0.5\,nA (preamplifier $10^9$\,V/A).
+Section~\ref{sec:gvp:vx} explains the columns.
+
+\begin{center}
+\small
+\begin{tabular}{rrrlccrrr}
+  \toprule
+  Row & time & points & change & FB & OP & CI & VAL & JR \\
+  \midrule
+  00 & 0.5\,s & 500 & -- (settle) & on & & & & \\
+  01 & 10\,ms & 10 & -- (reset row) & & 1 & 4 & 5 & 1 \\
+  02 & 5\,s & 5000 & $\Delta Z = -9$\,\AA & & 1 & 4 & 0.5 & 1 \\
+  03 & 0.1\,s & 100 & -- (hold) & & & & & \\
+  04 & 1\,s & 1000 & $\Delta Z = +9$\,\AA & & & & & \\
+  05 & 1\,s & 500 & -- (settle) & on & & & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+With \gui{JR}~$=1$ the program continues at row 03 in both cases, whether the limit was reached or not. To do something only when it
+was reached, jump further, to a row of its own.
+
+If the tip stops after 8\,\AA, row 04 still retracts by 9\,\AA. The tip ends 1\,\AA\ higher, which is safe, and in
+row 05 the feedback brings it back to the surface. The difference of 1\,\AA\ stays in the Z output of the GVP, however, and
+\textbf{adds up with every run}. The Z field of the monitor row above the table shows it (in red). Remove it from time to time with a
+program of one slow row, with \gui{FB} on and the opposite $\Delta Z$. Try a small value first to see the sign.
+
+\begin{caution}[Experimental]
+  This program was checked in a simulation of the FPGA logic (\file{gvp.v}), not yet on a microscope. Test it with the tip
+  retracted: use a signal you can change by hand, or a limit you can reach without contact. The condition
+  is not a crash protection. At 1000 points per second the tip stops about 1 to 2\,ms after the limit is passed, and
+  a slow preamplifier adds to this. Choose the speed so that the tip moves only a small part of an \AA\ in that time.
+\end{caution}

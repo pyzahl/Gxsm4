@@ -17,6 +17,39 @@ Keep up to date:
   meson.build (+ plug-ins/*/meson.build) and ch_install.tex. Change them together; ch_install.tex carries the
   date of the last check (Debian testing + the PPA ppa:totto/gxsm).
 - The preface is a running history: add a new entry at the end for each major step (same form as the others).
+- ch_hardware.tex sec:coarse follows CreatecHVC/createc_hvc.py and rpspmc_gvpmover.cpp; recheck the warning about
+  the RPSPMC Auto Control buttons when the mover changes.
+- ch_hardware.tex sec:coarse:timing compares the approach cycle with the DSP (MK3 FB_spm_autoapproach.c) and with
+  the copilot (microscope_gradio_approach.py); recheck it when either changes.
+- Open points in the coarse motion code (2026-12-26, notes only, code not changed). The manual warns about them;
+  remove the warning when one is solved:
+  - rpspmc_gvpmover.cpp, Z arrows: `CmdAction` sets `MOV_axis = 3` for ZM and ZP, but
+    `wave_out_channel_xyz[6][3]` has the axis index 0..2. `[wave][3]` is `[wave+1][0]`, the X column of the next wave
+    (for the sixth wave it is outside the array). Z should be 2. Before changing it, check the default
+    `[0][2] = 3`: the Z arrows then drive the GVP Z component.
+  - rpspmc_gvpmover.cpp, `besocke_func`: the direction is applied twice (sign of `amp` from `MOV_pointing`, and
+    `MOV_angle` 0/180, +90/-90), which cancels: X+ = X-, Y+ = Y-. Wave 1 is always 0 and wave 2 has no xy part,
+    because `y[0]` is only set for channel 0. The z part jumps from -R to +R at the end of the first ramp. Z+ and Z-
+    (angle +-200, clipped to 0 and -180) give the X signal.
+  - rpspmc_gvpmover.cpp, `create_waveform`: a wave mapped to 0 gets `chi[j] = 0`, which is the X component. Only
+    sawtooth is not affected.
+  - rpspmc_gvpmover.cpp, Auto tab: no auto approach is implemented; start and cancel repeat the last move. The
+    buttons may be removed in favour of Python scripts.
+  - createc_hvc.py, gains: fixed 12/12/24 is sent at startup, no readback. It is not known if the THV5 can report
+    its gains.
+  - createc_hvc.py, square button: stop is sent with a0=X. Probably stops any axis; not tested for Y and Z.
+- ch_probe.tex sec:gvp:vx (conditional jumps) follows RPSPMC rtl/gvp.v, rpspmc/src/spmc.cpp (VAL = volts, 5 V = full
+  scale) and rpspmc_signals.cpp (scales); sec:gvp:ex:scan follows write_spm_scan_vector_program.
+- Open points in the GVP vector extension (2026-12-26, notes only, code not changed):
+  - Full list, with PCJR = 0 checked at all levels: GVP_FINDINGS.md.
+  - gvp.v: `X_GE` / `X_LE` are never cleared, and the test uses the value of the previous step. After one stop at the
+    limit, the next vector with the same OP stops after 5 points, also in the next program. Clearing both in the
+    `load_next_vector` branch would make the reset row in the manual unnecessary.
+  - gvp.v: at the end of a vector the Nrep loop is checked before `xflag`, so a condition on the loop vector does not
+    leave the loop. After a jump out of a loop its counter `vec_i` is not reloaded.
+  - rpspmc_control.h (`next_section`, `simulate_vector_program`, `check_GVP`): preview, duration and sum check ignore VX.
+  - rpspmc_control.cpp `GVP_zero_all_smooth`: sets VP_INITIAL_SET_VEC without the component mask (bits 16-23), so
+    by reading the code the server moves nothing to zero. Not tested.
 - RPSPMC labels, tabs and remote ids in ch_hardware.tex follow rpspmc_control.cpp / rpspmc_pacpll.cpp; recheck
   them when the GUI changes. Screenshots in figures/live/ come from `tools/take_screenshots.py` (read-only on
   the live instance).

@@ -60,7 +60,7 @@ The RPSPMC HwI opens three windows:
   \item[RP-SPM Control Window] the SPM controller: feedback, scan, lock-in, spectroscopy, GVP, graphs and the
     connection (tabs below).
   \item[RPSPMC PACPLL Control for RedPitaya] the PAC-PLL for non-contact AFM and the oscilloscope.
-  \item[Mover Control] (or \gui{Slider Control}) coarse motion and auto approach, driven by GVP waveforms.
+  \item[Mover Control] (or \gui{Slider Control}) coarse motion with GVP waveforms (section~\ref{sec:coarse}).
 \end{description}
 
 \phantomsection\label{sec:configmode}
@@ -268,10 +268,23 @@ The swappable signals each multiplexer slot can carry:
 
 \subsection{Coarse motion}
 
-The mover window drives the coarse positioner with waveforms generated as vector programs (sawtooth, sine,
-cycloid, pulse, step function, stepper motor, \ldots), mapped to the outputs per axis. Its tabs: \tab{XY},
-\tab{Rot}, \tab{PSD}, \tab{Lens}, \tab{Auto} (auto approach), \tab{Z0} (Z offset), \tab{Config}. Moves are refused
-while a scan or a vector program runs.
+The mover is a general purpose ramp and signal generator, meant for heads that are moved with the scan piezos, such as
+the Besocke (beetle) type. It produces the waveforms as vector programs (sawtooth, sine, cycloid, pulse, step function,
+stepper motor, \ldots) and maps them to the outputs per axis. Its tabs: \tab{XY},
+\tab{Rot}, \tab{PSD}, \tab{Lens}, \tab{Auto}, \tab{Z0} (Z offset), \tab{Config}. Moves are refused
+while a scan or a vector program runs. This mode has no auto approach of its own; use a Python script, see section~\ref{sec:coarse}, which also
+covers external coarse motion controllers.
+
+\begin{caution}[Z arrows and Besocke waveform: prepared, not tested]
+  \begin{itemize}
+    \item The Z arrows do not use the column \gui{Z} of the wave output table. They use the column \gui{X} of the next
+      wave, so the signal can appear on the wrong output, or not at all.
+    \item With the waveform \gui{Besocke}, opposite arrows give the same signal, and the second of the three waves is
+      always zero.
+    \item With every waveform except \gui{Sawtooth}, a wave set to output 0 is not off: it goes to X.
+  \end{itemize}
+  Check the signals with an oscilloscope, with the high voltage off, before you connect a head.
+\end{caution}
 
 \subsection{Monitoring from outside}
 
@@ -355,6 +368,325 @@ The tool for this is \file{mk3\_spm\_configurator.py} in \file{plug-ins/hard/MK3
   changes what the feedback or the piezo drive does -- retract the tip before you experiment, and store a known
   good configuration in a file first.
 \end{caution}
+
+\section{Coarse motion and auto approach}
+\label{sec:coarse}
+
+Coarse motion brings the sample into the range of the Z piezo and moves the tip to a new area. GXSM4 can produce the
+waveforms itself, or a separate controller does it and Python connects the two.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  Hardware & Coarse steps & Auto approach \\
+  \midrule
+  Signal Ranger MK2/MK3 & waveforms from the DSP (\gui{Mover Control}) & \tab{Auto} tab, runs in the DSP \\
+  RPSPMC & vector programs (\gui{Mover Control}) & Python script \\
+  Createc THV5 & its own controller, operated with \file{createc\_hvc.py} or from Python & Python script \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{caution}[RPSPMC: do not use the buttons under Auto Control]
+  No auto approach is implemented for this mode, and the buttons may be removed. On the \tab{Auto} tab of the RPSPMC mover, the start \emph{and} the cancel button under \gui{Auto Control} only repeat
+  the last coarse move. They do not check for a current and do not retract the tip. The same is true for the actions
+  \texttt{DSP\_CMD\_AUTOAPP} and \texttt{DSP\_CMD\_STOPALL}. Use a script as in section~\ref{sec:coarse:approach}.
+\end{caution}
+
+\subsection{The Createc THV5 panel}
+\label{sec:coarse:thv5}
+
+The THV5 is a high voltage amplifier with a coarse motion generator, controlled over the network. Its panel is a
+Python program of its own, which uses GXSM4 for the readings. Start it after GXSM4:
+
+\begin{lstlisting}
+cd plug-ins/hard/CreatecHVC
+python3 createc_hvc.py
+\end{lstlisting}
+
+The address of the controller (\texttt{192.168.40.10}) is set in the script, in \texttt{HV5App}.
+
+\shot{live/createc-thv5-control}{The THV5 panel. Left: readings and amplifier gains. Right: coarse
+  motion.}{fig:coarse:thv5}
+
+\begin{description}
+  \item[Meters] \gui{QP} shows the amplitude and frequency shift of the qPlus sensor. \gui{X-}, \gui{Y-} and
+    \gui{Z-Axis} show the piezo voltages with their minimum and maximum. They are calculated from the RPSPMC
+    outputs and the gains below, not measured at the amplifier.
+  \item[Gains] 3x, 6x, 12x or 24x for X, Y and Z. A selection goes to the amplifier at once.
+  \item[Arrows] one click starts one burst: \gui{\# Steps} steps with this \gui{Amplitude} and \gui{Period}. Releasing
+    the button sends a stop, so hold it until a long burst is finished. In the
+    cross, left and right use the row \gui{Y}, up and down the row \gui{X} (\texttt{SWAP\_CXY} in the script changes
+    this). The separate pair is Z: \textbf{down moves toward the sample}.
+  \item[$\Sigma$ Steps] the sum of all steps since \gui{Reset $\Sigma$}. It is kept when the program is
+    closed. It is a rough guide only, since steps in the two directions are not equally long.
+  \item[Set Bias, Get Bias] write and read the bias in GXSM4.
+  \item[Z-Control, Z Normal] \gui{Z-Control} sets \gui{Fuzzy-Level} to the current setpoint. The tip then goes to
+    \gui{Z-Pos/Setpoint} and stays there, with the feedback only as a current limit. With a high reference this
+    retracts the tip. \gui{Z Normal} sets the level to 0, and the feedback approaches again.
+\end{description}
+
+\begin{caution}[Three things to know before the first click]
+  \begin{itemize}
+    \item Starting the panel sends the gains 12x, 12x, 24x to the amplifier. If yours differ, change the defaults in
+      the script first (\texttt{CHV5\_configuration} and \texttt{CHV5\_gains}), or the tip jumps. The gains
+      \gui{VX}, \gui{VY}, \gui{VZ} in GXSM4 have to match as well. The panel does not read the gains back. After a
+      change at the amplifier itself, select them again in the panel.
+    \item The panel does not check where the tip is. Retract it before every coarse move: the steps are much
+      faster than the feedback.
+    \item The square button sends its stop request with the axis X. The controller moves only one axis at a time, so this
+      most likely stops any axis, but it has not been tested for Y and Z. Keep bursts short, so you never need it.
+  \end{itemize}
+\end{caution}
+
+The fields that \gui{Config} shows (offsets, drift compensation, bandwidth) have no effect on the THV5 yet.
+
+\subsection{Coarse steps from Python}
+\label{sec:coarse:python}
+
+The THV5 takes its commands as web requests, so a few lines are enough. Save this as \file{thv5.py} in the folder of
+your own modules (section~\ref{sec:py:actions}):
+
+\begin{lstlisting}[language=Python]
+import time
+import requests
+
+class THV5:
+    def __init__(self, url="http://192.168.40.10/"):
+        self.url = url
+
+    def _get(self, query):
+        requests.get(self.url + query, timeout=3).raise_for_status()
+
+    def move(self, axis, steps, volts, period_us=1000):
+        """axis "X", "Y" or "Z"; the sign of steps is the direction"""
+        v, p = int(volts), int(period_us)
+        try:
+            self._get(f"coarse?v0={v}&p0={p}&a0={axis}&c0=0")
+            self._get(f"coarse?v={v}&p0={p}&a0={axis}&c0={int(steps)}&bs=0")
+            time.sleep(abs(steps)*p*1e-6 + 0.2)
+        finally:
+            self.stop(axis)
+
+    def stop(self, axis):
+        self._get(f"coarse?v=0&p0=0&a0={axis}&c0=0&bs=0")
+\end{lstlisting}
+
+The first request sets voltage and period, the second starts the burst. Negative Z steps go toward the sample. For a
+different controller, write a class with the same two functions \texttt{move} and \texttt{stop}. The approach below then
+works unchanged.
+
+To move to a new area: stop the scan, retract, make a few X or Y steps, set \gui{Offset} X and Y to 0, and
+approach again. Keep the time with the tip retracted short, because the piezo creeps afterwards.
+
+\subsection{Fast and slow parts of an auto approach}
+\label{sec:coarse:timing}
+
+An auto approach repeats three actions until the tip finds the surface:
+
+\begin{enumerate}
+  \item \textbf{Search.} Set the current setpoint. The feedback extends the tip. If a current appears, the feedback
+    holds the tip there: done.
+  \item \textbf{Retract.} If the tip reaches the end of the range instead, retract it fully.
+  \item \textbf{Step.} Make a few coarse steps toward the sample, together shorter than the Z range. Then
+    search again.
+\end{enumerate}
+
+Only one moment in this cycle is critical: when the tip meets the surface during the search, it must stop at once. The
+Z feedback does that, and on RPSPMC it runs in the FPGA. Everything else can wait, so a Python script is fast
+enough for it.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=0.95cm,y=0.8cm,font=\small]
+    \fill[accentlight] (0,-1.5) rectangle (3,1.75);
+    \fill[accentlight] (6.5,-1.5) rectangle (8.6,1.75);
+    \foreach \x in {3,3.6,5,6.5,8.6} \draw[rule,dashed] (\x,-3.3) -- (\x,2.3);
+    \foreach \x/\l in {1.5/search,4.3/retract,5.75/step,7.55/search,9.9/found}
+      \node[above] at (\x,1.75) {\scriptsize \l};
+    \draw[->] (0,-1.5) -- (11.5,-1.5) node[right] {$t$};
+    \draw[->] (0,-1.5) -- (0,2.3);
+    \node[left,font=\scriptsize] at (0,1.4) {extended};
+    \node[left,font=\scriptsize] at (0,-1.1) {retracted};
+    \draw[very thick,accent] (0,-1.1) -- (2.6,1.4) -- (3.6,1.4) -- (4.6,-1.1) -- (6.5,-1.1) -- (8.6,0.8) -- (11.2,0.8);
+    \draw[amber,thick,densely dotted] (8,0.95) -- (11.2,0.95) node[above left,font=\scriptsize] {surface};
+    \node[left,font=\scriptsize] at (0,-2.0) {FPGA};
+    \draw[accent,line width=4pt] (0,-2.0) -- (11.2,-2.0);
+    \node[left,font=\scriptsize] at (0,-2.5) {Python};
+    \foreach \x in {0,0.5,...,11} \fill[ink] (\x,-2.5) circle (1.3pt);
+    \node[left,font=\scriptsize] at (0,-3.0) {coarse motion};
+    \foreach \x in {5.5,5.7,5.9} \draw[amber,very thick] (\x,-3.15) -- (\x,-2.85);
+  \end{tikzpicture}
+  \caption{Tip position during an auto approach (sketch). The feedback in the FPGA is always on. Python only looks
+    now and then and gives the next command. The coarse steps are made while the tip is retracted. Shaded: the parts
+    in which the tip can meet the surface.}
+  \label{fig:coarse:timing}
+\end{figure}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  Task & Done by & If Python is late \\
+  \midrule
+  stop at the surface & feedback in the FPGA & nothing happens, Python is not involved \\
+  see that the range is empty & Python, reads Z every 0.5\,s & the tip waits at the end of the range \\
+  retract & setpoint 0 from Python, motion by the feedback & the tip stays retracted \\
+  shape and number of coarse steps & mover (FPGA) or external controller & the burst ends by itself \\
+  decide: next cycle, done, stop & Python & the tip is retracted, or held by the feedback \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Python may therefore be late at any point, but it must keep the order. Three rules follow:
+
+\begin{itemize}
+  \item \textbf{Never step before the retract is confirmed.} Read Z back; a fixed waiting time is not enough.
+  \item \textbf{Never use Python to stop the tip.} A loop that lowers the tip and checks the current is much too slow.
+    Let the feedback move the tip. In a vector program, use sections with \gui{FB} checked.
+  \item \textbf{Tune the feedback first.} It is the only protection during the search. It must stop the tip without
+    overshoot, so extend slowly.
+\end{itemize}
+
+\subsubsection*{Compared with the Signal Ranger}
+
+The Signal Ranger runs the same cycle as a state machine in the DSP, next to the feedback and the waveform generator.
+RPSPMC does not need this in the FPGA: it would save a fraction of a second per cycle, while the piezo motion
+takes many seconds. In Python the cycle is also easier to change, and can check more.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  & Signal Ranger (DSP) & Python script (RPSPMC) \\
+  \midrule
+  Search & feedback & feedback \\
+  Surface found & current above the setpoint for a set time (\gui{Max Settling Time}) & Z at rest inside the range \\
+  Retract & feedback reversed, speed set by \gui{Retract CI} & setpoint 0 \\
+  Step & DSP waveform or GPIO pulse & any controller \\
+  Limits & none on the number of cycles, stop it by hand & steps in total, timeouts, frequency shift \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Olli, the microscope copilot, uses this cycle too. It takes the surface as found when Z has not reached the end of
+the range within the check time (30\,s). Right before each burst it checks again that the tip is retracted, the
+setpoint is 0, the frequency shift is small, and no scan or vector program is running.
+
+\subsection{A custom auto approach}
+\label{sec:coarse:approach}
+
+This is the cycle of section~\ref{sec:coarse:timing} as a complete script:
+
+\begin{lstlisting}[language=Python]
+import sys, time
+sys.path.insert(0, "/home/me/gxsm-scripts")
+from thv5 import THV5
+
+I_SET   = 0.013         # nA, setpoint for the search
+STEPS   = 3             # coarse steps per cycle
+VOLTS   = 50            # V, step amplitude
+MAX     = 600           # coarse steps in total, then give up
+Z_OUT   = 100           # V, fully extended (gain 24x: +-120 V)
+Z_UP    = -100          # V, fully retracted
+DF_MAX  = 5             # Hz, limit with the tip retracted
+TIMEOUT = 60            # s, for each search and retract
+
+SETPOINT = "dsp-fbs-mx0-current-set"
+thv = THV5()
+
+def vz():                               # Z piezo voltage, + = toward sample
+    return -gxsm.rtquery("z")[0]
+
+def check_go():
+    if gxsm.get("script-control") <= 0:
+        raise RuntimeError("stopped with Script Control")
+
+def surface_in_range():
+    gxsm.set(SETPOINT, str(I_SET))
+    last, t0 = [], time.time()
+    while time.time() - t0 < TIMEOUT:
+        check_go()
+        time.sleep(0.5)
+        last = (last + [vz()])[-10:]    # the last 5 s
+        if last[-1] >= Z_OUT:
+            return False
+        if len(last) == 10 and min(last) > Z_UP + 10 \
+           and max(last) - min(last) < 2:
+            return True                 # at rest inside the range
+    raise RuntimeError("Z does not settle: check the feedback")
+
+def retract():
+    gxsm.set(SETPOINT, "0")
+    t0 = time.time()
+    while vz() > Z_UP:
+        if time.time() - t0 > TIMEOUT:
+            raise RuntimeError("retract failed, no coarse step made")
+        time.sleep(0.5)
+
+if gxsm.waitscan(0) >= 0 or int(gxsm.rtquery("s")[2]) == 1:
+    raise RuntimeError("a scan or vector program is running")
+if gxsm.get("dsp-fbs-mx0-current-level") != 0:
+    raise RuntimeError("Fuzzy-Level is not 0")
+
+gxsm.set("script-control", "1")
+total = 0
+try:
+    while not surface_in_range():
+        retract()
+        check_go()
+        df = gxsm.rtquery("f")[0]
+        if abs(df) > DF_MAX:
+            raise RuntimeError(f"dF {df:.1f} Hz: check tip and PLL")
+        if total + STEPS > MAX:
+            raise RuntimeError("no surface found")
+        thv.move("Z", -STEPS, VOLTS)
+        total += STEPS
+        print(f"{total} steps")
+    gxsm.logev(f"approach done: {total} steps, Z {vz():.1f} V")
+except BaseException:                   # also Abort Script
+    gxsm.set(SETPOINT, "0")             # leave the tip retracted
+    raise
+\end{lstlisting}
+
+A cycle takes 10 to 20\,s. To stop, enter 0 in \gui{Script Control} or press \gui{Abort Script}; the tip then retracts.
+After a successful approach it stays at the surface with the setpoint \texttt{I\_SET}.
+
+\begin{caution}[Adapt it before you use it]
+  The values are from one low temperature microscope with a gain of 24x. Check these on yours:
+  \begin{itemize}
+    \item \textbf{Sign of Z.} With the tip retracted, \texttt{vz()} must be negative.
+    \item \textbf{Range.} \texttt{Z\_OUT} and \texttt{Z\_UP} must be just inside the real range, which is 5\,V times the Z gain. At
+      12x it is only $\pm$60\,V, so the values above would never be reached.
+    \item \textbf{Direction and size of a step.} Test with the tip far away, and look at it if you can.
+    \item \textbf{Frequency shift.} Without a qPlus sensor and a locked PLL, remove the check of \texttt{df}.
+  \end{itemize}
+  Stay at the instrument during the first runs.
+\end{caution}
+
+GXSM4 comes with a shorter version, \file{pyremote-tools/autoapp-hv5.py}. It takes the surface as found when Z has not
+reached +100\,V after the search time, and does not verify the retract with a timeout. Olli, the microscope copilot, has
+an auto approach with its own page, a plot and a \gui{Stop} button.
+
+\subsection{Keeping a record}
+
+After a coarse move, the same scan coordinates are a different place on the sample. The THV5 panel and Olli
+therefore log their moves in the GXSM4 event log and in \file{\textasciitilde/gxsm-coarse-moves.log}:
+
+\begin{lstlisting}
+CoarseMove START axis=Y- steps=4 volts=80 period=1000 sum X=0 Y=-36 Z=0
+\end{lstlisting}
+
+Your own scripts can join in, so that $\Sigma$ \gui{Steps} stays right. Do this after each \texttt{thv.move}:
+
+\begin{lstlisting}[language=Python]
+sys.path.insert(0, "/path/to/Gxsm4/pyremote-tools/local_microscope_copilot")
+import spm_coarse
+spm_coarse.add_steps("Z", -STEPS)
+spm_coarse.log_move(f"START axis=Z- steps={STEPS} volts={VOLTS} period=1000 "
+                    f"src=my-approach {spm_coarse.sum_text()}", gxsm.logev)
+\end{lstlisting}
 
 \section{Simulator}
 
