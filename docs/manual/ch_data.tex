@@ -1,22 +1,325 @@
 \chapter{Data model and files}
 \label{ch:data}
 
-How GXSM4 keeps data: scans, layers, time frames and events, and the native NetCDF format.
+How GXSM4 keeps data in memory and on disk, and how to read it with Python: from the saved files, or live from the
+running program. Chapter~\ref{ch:pyremote} continues from here with scripts that control the instrument.
 
-\section{Scans and channels}
+\section{Scans, layers and time}
+\label{sec:data:model}
 
-\begin{planned}
-  Scan objects, Mem2d (layers $\times$ time), units (UnitObj).
-\end{planned}
+Each channel that is in use holds one \emph{scan}: the image data, its geometry and units, the text and
+instrument parameters saved with it, and the events recorded on it.
 
-\section{Events}
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[font=\sffamily\small,>={Stealth[length=2.2mm]},
+      box/.style={draw=accent,fill=accentlight,rounded corners=2pt,align=center,minimum height=9mm,inner xsep=7pt},
+      ev/.style={draw=amber,fill=amberlight,rounded corners=2pt,align=center,minimum height=9mm,inner xsep=7pt}]
+    \node[box] (ch) {Channel\\\footnotesize 1, 2, 3 \ldots};
+    \node[box,right=10mm of ch] (scan) {Scan\\\footnotesize geometry, units, file};
+    \node[box,right=10mm of scan] (time) {Time frames\\\footnotesize $t = 0 \ldots n_t-1$};
+    \node[box,right=10mm of time] (lay) {Layers\\\footnotesize $v = 0 \ldots n_v-1$};
+    \node[box,below=9mm of lay] (img) {Image\\\footnotesize $n_y$ lines $\times$ $n_x$ points};
+    \node[ev,below=9mm of scan] (evs) {Events\\\footnotesize probe, user};
+    \draw[->,ink] (ch) -- (scan); \draw[->,ink] (scan) -- (time); \draw[->,ink] (time) -- (lay);
+    \draw[->,ink] (lay) -- (img); \draw[->,ink] (scan) -- (evs);
+  \end{tikzpicture}
+  \caption{What a channel holds. A plain image has one time frame and one layer.}
+  \label{fig:data:model}
+\end{figure}
 
-\begin{planned}
-  Probe and user events tied to coordinates and time.
-\end{planned}
+So a data value has four indices: time, layer, line and point. A normal scan has one frame and one layer. A
+\gui{Multi Layer} scan or an image extracted from probe data fills the layers; a movie fills the time frames. How to
+browse them is in section~\ref{sec:view:layers}.
 
-\section{The NetCDF format}
+\subsection{Values and units}
 
-\begin{planned}
-  Native \file{.nc} files: variables and attributes, file names \file{<base>NNN-[M-]X[p|m]-<signal>.nc}.
-\end{planned}
+Images are stored as raw numbers in the unit of the signal (on the RPSPMC: volts), together with one factor
+\texttt{dz}:
+
+\begin{center}
+  value in the unit of the channel = raw number $\times$ \texttt{dz}
+\end{center}
+
+For example, \texttt{dz} is 189.6\,\AA/V for the topography on an instrument with that Z sensitivity. The number type depends on the
+source: \texttt{float} for all RPSPMC channels, \texttt{short} for topography from the Signal Rangers, and long,
+double, byte or complex for math results and imported data. \menu{Math}\then\gui{Convert} changes the type.
+
+Probe data is different: its curves are already in the unit given with them, so \texttt{dz} does not apply.
+
+\subsection{Coordinates}
+
+All lengths are in \AA, whatever unit the window shows. The \emph{scan coordinates} have 0,0 at the center of the
+image, x to the right and y up. Pixel 0,0 is the top left corner, and lines count downwards. Offset and rotation lead
+from there to the \emph{absolute coordinates}; figure~\ref{fig:scan:geometry} shows all three and the formula.
+
+\subsection{Events}
+\label{sec:data:events}
+
+An event is something that happened at a place and time during the scan. There are two kinds:
+
+\begin{itemize}
+  \item \textbf{Probe events} hold the curves of a spectrum or GVP program: several signals with the same number of
+    points, each with a label and a unit (chapter~\ref{ch:probe}).
+  \item \textbf{User events} record changes made while scanning, such as a new bias or setpoint, with the value
+    before and after.
+\end{itemize}
+
+Probe events are attached to the current master scan, at absolute coordinates. Section~\ref{sec:view:events} shows how to
+display and plot them.
+
+\section{The NetCDF file}
+\label{sec:data:netcdf}
+
+GXSM4 saves each channel to its own \file{.nc} file, named as described in section~\ref{sec:filenames}. The format is NetCDF-4, which is
+HDF5 inside, so any NetCDF or HDF5 tool can open it. \cmd{ncdump -h file.nc} (Debian package
+\texttt{netcdf-bin}) lists everything except the numbers.
+The image and its geometry:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.33\linewidth}L}
+  \toprule
+  Variable & Content \\
+  \midrule
+  \texttt{FloatField}, \texttt{H} (short), \texttt{Intensity} (long), \texttt{DoubleField}, \texttt{ByteField},
+    \texttt{ComplexDoubleField} & The image data, raw, with dimensions \texttt{(time, value, dimy, dimx)}. A file has
+    one of them, according to the number type. \\
+  \texttt{dz} & Factor from raw to physical values; the attributes \texttt{var\_unit} and \texttt{label} hold the
+    unit and name. \\
+  \texttt{dimx}, \texttt{dimy} & Scan coordinates of the points and lines in \AA. \texttt{dimy} starts with
+    the top line, so it runs from high to low. \\
+  \texttt{value}, \texttt{time} & Value of each layer (for example the bias), time of each frame in seconds. \\
+  \texttt{rangex}, \texttt{rangey}, \texttt{dx}, \texttt{dy} & Size of the image and distance of the points, in \AA. \\
+  \texttt{offsetx}, \texttt{offsety}, \texttt{alpha} & Absolute position of the center in \AA, rotation in degrees. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The rest describes how and when the image was taken, and what happened meanwhile:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.33\linewidth}L}
+  \toprule
+  Variable & Content \\
+  \midrule
+  \texttt{t\_start}, \texttt{t\_end} & Start and end of the scan (Unix time). \\
+  \texttt{comment}, \texttt{title}, \texttt{username}, \texttt{dateofscan}, \texttt{basename} & Text. \\
+  \texttt{spm\_scancontrol} & \texttt{TopDown} or \texttt{BottomUp}: which line was scanned first. \\
+  \texttt{rpspmc\_hwi\_*} & Instrument parameters of the RPSPMC: bias, setpoints, feedback, speeds.
+    \texttt{rpspmc\_hwi\_JSON\_*} holds those of the PAC-PLL. Other hardware uses its own prefix. \\
+  \texttt{Event\_Probe\_NNNNN\_data}, \texttt{\ldots\_coords} & Probe events: curves
+    \texttt{(event, signal, point)} with the attributes \texttt{Labels} and \texttt{Units}, and for each event
+    X, Y (absolute), V and time. Events with the same layout can share one variable. \\
+  \texttt{Event\_User\_<name>} & User events, one row each: Z, X, Y, layer and time index, then the values. The
+    attribute \texttt{Info} explains them, for example \texttt{[V] (pre,now)}. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{caution}[Probes taken after the scan was saved]
+  A finished scan is saved once, with the events it has at that moment. Spectra taken on it afterwards are only in
+  their \file{.vpdata} files until the scan is saved again. The update during a scan writes only the image data; the
+  events and the end time follow with the final save.
+\end{caution}
+
+\section{Reading files with Python}
+\label{sec:data:python}
+
+These examples need \texttt{numpy}, \texttt{netCDF4} and \texttt{matplotlib}; on Debian:
+
+\begin{lstlisting}
+sudo apt install python3-numpy python3-netcdf4 python3-matplotlib
+\end{lstlisting}
+
+They only read. GXSM4 does not have to be running.
+
+\subsection{An image}
+\nopagebreak
+
+\begin{lstlisting}[language=Python]
+import netCDF4
+import numpy as np
+import matplotlib.pyplot as plt
+
+nc = netCDF4.Dataset("scan.nc")            # opened read-only
+
+# the image: named after its number type, always 4-dimensional
+field = next(nc[k] for k in ("FloatField", "DoubleField", "H",
+                             "Intensity", "ByteField")
+             if k in nc.variables)
+time, layer = 0, 0
+z = field[time, layer] * float(nc["dz"][...])    # z[line, point]
+x, y = nc["dimx"][:], nc["dimy"][:]              # Å, 0,0 = center
+print(z.shape, nc["dz"].var_unit, z.min(), z.max())
+
+# subtract a plane
+gx, gy = np.meshgrid(x, y)
+A = np.c_[gx.ravel(), gy.ravel(), np.ones(z.size)]
+plane = A @ np.linalg.lstsq(A, z.ravel(), rcond=None)[0]
+flat = z - plane.reshape(z.shape)
+
+plt.imshow(flat, extent=(x[0], x[-1], y[-1], y[0]), cmap="gray")
+plt.xlabel("x (Å)"); plt.ylabel("y (Å)")
+plt.savefig("scan.png", dpi=150)
+\end{lstlisting}
+
+If a scan was stopped early, the lines that were never reached are still in the file, usually as zeros. Leave them out
+before you fit a plane.
+
+\subsection{Probe and user events}
+
+The probe positions are absolute. The example converts them to scan coordinates, so they can be drawn on the image
+above.
+
+\begin{lstlisting}[language=Python]
+import netCDF4
+import numpy as np
+
+nc = netCDF4.Dataset("scan.nc")
+x0, y0 = float(nc["offsetx"][...]), float(nc["offsety"][...])
+a = np.radians(float(nc["alpha"][...]))
+
+for name in nc.variables:
+    if name.startswith("Event_Probe_") and name.endswith("_data"):
+        data   = nc[name]                    # [event, signal, point]
+        coords = nc[name.replace("_data", "_coords")]   # X, Y, V, t
+        labels = [s.strip() for s in data.Labels.split(",")]
+        units  = [s.strip() for s in data.Units.split(",")]
+        for n in range(data.shape[0]):
+            X, Y = coords[n, 0] - x0, coords[n, 1] - y0
+            xs = X*np.cos(a) - Y*np.sin(a)   # scan coordinates
+            ys = X*np.sin(a) + Y*np.cos(a)
+            curves = dict(zip(labels, data[n]))
+            print(name, n, "at", xs, ys, list(zip(labels, units)))
+            # e.g. curves["Current"], curves["ZS-Topo"]
+
+    if name.startswith("Event_User_"):
+        for e in nc[name][:]:
+            print(name[11:], "Z,X,Y,layer,time:", e[:5],
+                  "values:", e[5:7])
+\end{lstlisting}
+
+\subsection{A vpdata file}
+
+Section~\ref{sec:gvp:results} describes the format. The first column is the index and the last one the
+\texttt{Block-Start-Index}; both have no quotes in the header line, so the reader adds their names.
+
+\begin{lstlisting}[language=Python]
+import re
+import numpy as np
+
+def read_vpdata(filename):
+    names, rows = None, []
+    for line in open(filename, errors="replace"):
+        if line.startswith("#C Index"):
+            names = [s.strip() for s in re.findall(r'"([^"]*)"', line)]
+            names = ["Index"] + names + ["Block-Start-Index"]
+        elif line.startswith("#C END"):
+            break
+        elif names and line.strip() and not line.startswith("#"):
+            rows.append([float(v) for v in line.split()])
+    return names, np.array(rows)
+
+names, data = read_vpdata("probe.vpdata")
+z  = data[:, names.index("ZS-Topo (Å)")]
+df = data[:, names.index("dFrequency (Hz)")]
+\end{lstlisting}
+
+A name can occur twice, because the X source is written as the first column and again among the others. \texttt{names.index()} finds the first one.
+
+\section{Reading live data}
+\label{sec:data:live}
+
+A Python program can also read the data of the running GXSM4, for example to analyze an image while it is being
+scanned. The module \file{pyremote-tools/gxsm4process.py} of the source tree connects to it through shared memory. It
+needs \texttt{numpy} and \texttt{psutil} (\texttt{python3-psutil}), and has to run on the same computer, as the same
+user.
+
+\begin{lstlisting}[language=Python]
+import sys, time
+sys.path.insert(0, "/path/to/Gxsm4/pyremote-tools")
+import gxsm4process
+
+gxsm = gxsm4process.gxsm_process()    # connect once, keep the object
+
+def find_channel(source):
+    """channel index of a signal, by its name in the Channel Selector"""
+    for c in gxsm.exec_pyshm_method("chinfo", (-1,)):
+        if c.get("source") == source:
+            return c["ch"]
+    raise LookupError(source)
+
+ch = find_channel("ZS-Topo")
+nx, ny, nv, nt = gxsm.get_dimensions(ch)
+rx, ry, x0, y0, alpha = gxsm.get_geometry(ch)      # Å, degrees
+
+while True:
+    line = gxsm.exec_pyshm_method("waitscan", (0,))
+    z = gxsm.get_slice(ch, -1, -1, 0, ny)          # z[line, point]
+    print("line", line, "Z range", z.min(), z.max())
+    if line < 0:                                   # no scan running
+        break
+    time.sleep(10)
+\end{lstlisting}
+
+\texttt{get\_slice(ch, layer, time, first line, number of lines)} returns a numpy array that is already multiplied by
+\texttt{dz}. With $-1$ for layer and time you get what is shown at the moment. A time index of 0 or more also changes
+the frame shown in GXSM4. Lines not yet scanned hold old data or zeros.
+
+\begin{note}[Channel numbers]
+  Python counts channels from 0: channel 1 in the Channel Selector is \texttt{ch = 0}. Finding the channel by its
+  signal name, as above, avoids mistakes and keeps working when the channels are arranged differently.
+\end{note}
+
+\subsection{Probe events}
+
+\begin{lstlisting}[language=Python]
+n = gxsm.get_probe_event(ch, 1000000)       # beyond the last: the count
+if n > 0:
+    data, labels, units, pos = gxsm.get_probe_event(ch, -1)   # the last
+    X, Y, ix, iy = pos                      # absolute Å, and pixel
+    curves = dict(zip(labels, data))        # data[signal, point]
+\end{lstlisting}
+
+\begin{caution}[n = -99 deletes]
+  \texttt{get\_probe\_event(ch, -99)} removes all probe events of the scan. Use only $-1$ or an index from 0.
+\end{caution}
+
+\subsection{Instrument values}
+
+With the RPSPMC, a second block of shared memory holds the latest readings of the controller. Reading it does not
+involve GXSM4 at all, so it is fast and disturbs nothing:
+
+\begin{lstlisting}[language=Python]
+s = gxsm.rt_query_rpspmc()
+print(s["bias"], "V", s["current"], "nA", s["pac"]["dfreq"], "Hz")
+
+volts = gxsm.rt_query_xyz()["monitor"]                  # X, Y, Z in V
+gain  = gxsm.get_instrument_gains()["AVxyz"]            # Å/V
+X, Y, Z = (v*g for v, g in zip(volts, gain))            # Å
+\end{lstlisting}
+
+X and Y are the absolute tip position, offset included. The Z monitor can have the opposite sign of the topography
+image; compare the two once on your instrument. For numbers that matter, take the current from the
+Current channel or a probe instead of the monitor, which is meant for watching.
+
+\subsection{Being a good guest}
+\label{sec:data:guest}
+
+Every call except the two \texttt{rt\_query\_*} functions is executed inside GXSM4, while it runs your experiment.
+
+\begin{itemize}
+  \item Read whole images with \texttt{get\_slice}. Single values from \texttt{get\_data\_pkt} cost one call
+    each, and they are raw: multiply them by \texttt{dz}, the third value of \texttt{get\_differentials(ch)}.
+  \item Do not poll faster than you need. The module leaves at least half a second between calls and makes
+    several programs wait for each other.
+  \item Create the \texttt{gxsm\_process} object once. Creating it resets the connection, which can disturb another
+    program's call.
+  \item Restart your program after GXSM4 was restarted. Otherwise it keeps reading the old memory, which no longer
+    changes.
+  \item The shared memory belongs to GXSM4: do not close or unlink it.
+\end{itemize}
+
+The same object can also set values, move the tip and start scans. That is the subject of chapter~\ref{ch:pyremote}.

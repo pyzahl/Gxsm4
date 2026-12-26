@@ -1,28 +1,318 @@
 \chapter{Python remote control}
 \label{ch:pyremote}
 
-Scripting GXSM4 from Python: the embedded console and external clients.
+Almost everything you can type or click in GXSM4 can also be done by a Python script: change settings, start scans, move the
+tip, run probes, save and process data. Scripts run in two places:
 
-\section{The PyRemote console}
+\begin{itemize}
+  \item \textbf{inside GXSM4}, in the console window or as action scripts on keys;
+  \item \textbf{outside}, as a normal Python program that connects through shared memory (section~\ref{sec:data:live}).
+\end{itemize}
 
-\begin{planned}
-  Running scripts inside GXSM4; the script library.
-\end{planned}
+Both use the same functions, in a module called \texttt{gxsm}. Reading data is covered in chapter~\ref{ch:data}; this
+chapter is about running scripts and controlling the instrument.
 
-\section{External clients}
+\begin{caution}[Scripts move a real tip]
+  A script can do anything you can do by hand, faster and without looking. There are few safety checks between
+  \texttt{gxsm.set} and the instrument. Try new scripts with the simulator or with the tip retracted, and stay nearby
+  for the first runs.
+\end{caution}
 
-\begin{planned}
-  The shared-memory bridge (\file{gxsm4process.py}); GXSM4 owns the SHM segments.
-\end{planned}
+\section{The console}
+\label{sec:py:console}
 
-\section{Remote ids}
+Open it with \menu{Tools}\then\gui{Pyremote Console}.
 
-\begin{planned}
-  Entries and buttons reachable by id: \cmd{gxsm.set}, \cmd{gxsm.get}, \cmd{gxsm.action}.
-\end{planned}
+\shot{live/pyremote-console-manual}{The Python console: script buttons (top), editor, output, command line, and the
+  script values \gui{SC1} to \gui{SC20} on the right. File names shortened for this picture.}{fig:py:console}
 
-\section{API overview}
+The buttons in the title bar, from left to right:
 
-\begin{planned}
-  Scan data access (\cmd{get\_slice}, \cmd{get\_geometry}, ...), channel queries (\cmd{chfname}, \cmd{chinfo}), scan control, probe events, objects and markers.
-\end{planned}
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Button & Effect \\
+  \midrule
+  \gui{Abort Script} (power) & Stops the script started from this window, at its next Python statement. \\
+  \gui{Clear Console Output} & Empties the output pane. \\
+  \gui{Execute Script} (gears) & Runs the text in the editor, saved or not. \\
+  File menu (folder) & \leavevmode\gui{Open}, \gui{Save}, \gui{Save as}, plus \gui{Action Scripts} and \gui{Libraries}
+    (section~\ref{sec:py:actions}). \gui{Use help} opens a script that prints the function list. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+A first script; type it into the editor and press \gui{Execute Script}:
+
+\begin{lstlisting}[language=Python]
+print("Bias is", gxsm.gets("dsp-fbs-bias"))
+for c in gxsm.chinfo():
+    print(c["ch"], c["mode"], c["title"])
+\end{lstlisting}
+
+The \texttt{gxsm} module is already imported. The console runs one script at a time, in its own thread, so the
+rest of GXSM4 stays usable. Each run starts fresh, without the variables of the previous one.
+
+The \gui{Command} line runs a single statement. It sees the variables of the last script, which is handy for a look at
+results or for trying a function before you use it.
+
+\subsection{Script buttons}
+
+The six buttons above the editor remember scripts you use often. A right click assigns the script that is loaded now; a
+left click loads the assigned one into the editor. It does not start it. Save your changes first.
+
+\subsection{Values for scripts}
+
+The fields \gui{SC1} to \gui{SC20} and \gui{Script Control} have no function of their own. Use them as inputs, so you can
+change a parameter without editing the script, even while it runs:
+
+\begin{lstlisting}[language=Python]
+gxsm.set_sc_label("py-sc01", "Bias/V")
+gxsm.set_sc_label("py-sc02", "Images")
+bias = gxsm.get("py-sc01")
+n    = int(gxsm.get("py-sc02"))
+if gxsm.get("script-control") < 50:     # an operator switch
+    print("disabled by Script Control")
+\end{lstlisting}
+
+\section{Setting, reading and clicking}
+\label{sec:py:ids}
+
+Every entry field and most buttons have an id. Hover over one with the mouse, and its tooltip shows the id.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.42\linewidth}L}
+  \toprule
+  Call & Effect \\
+  \midrule
+  \texttt{gxsm.set("RangeX", "300")} & Enters a value, as if typed. The value is a string. \\
+  \texttt{gxsm.get("RangeX")} & The value as a number, in the unit of the entry. \\
+  \texttt{gxsm.gets("RangeX")} & The text of the entry, with its unit. \\
+  \texttt{gxsm.action("DSP\_VP\_VP\_EXECUTE")} & Presses a button. \\
+  \texttt{gxsm.action("CHECK-<id>")}, \texttt{UNCHECK-}, \texttt{GETCHECK-} & Switches a check box on or off, or reads it. \\
+  \texttt{gxsm.signal\_emit("math-background-} \texttt{section-Plane-Regression")} & Runs a menu entry, here a math
+    function on the active channel. \\
+  \texttt{gxsm.list\_refnames()}, \texttt{gxsm.list\_actions()} & All ids of entries and of actions. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Ids are case sensitive, and a misspelled one gives no error message. Read a value back after setting it when it matters.
+The ids for scanning are in section~\ref{sec:scan:python}, those for GVP programs in section~\ref{sec:gvp:scripts}.
+
+\section{Waiting}
+\label{sec:py:waiting}
+
+\texttt{gxsm.startscan()} and the probe actions return at once, so a script has to wait for the end. Do it with a short
+loop and \texttt{time.sleep}:
+
+\begin{lstlisting}[language=Python]
+import time
+
+def wait_scan():
+    time.sleep(5)                       # let the scan start
+    while gxsm.waitscan(0) >= 0:        # current line, or -1 when done
+        time.sleep(1)
+
+def wait_probe():
+    time.sleep(0.5)
+    while int(gxsm.rtquery("s")[2]) == 1:    # RPSPMC: GVP running
+        time.sleep(0.2)
+\end{lstlisting}
+
+\begin{caution}[Avoid gxsm.sleep and gxsm.waitscan() without the 0]
+  Both wait without letting any other Python code run. Action scripts and external programs then stand still, for
+  a whole scan in the case of \texttt{waitscan()}, and pressing \gui{Abort Script} at that moment can freeze GXSM4.
+  \texttt{time.sleep} has none of these problems. Older scripts, including the libraries that come with GXSM4, still use
+  the \texttt{gxsm} versions.
+\end{caution}
+
+\section{A complete example}
+\label{sec:py:example}
+
+A bias series that ends with the settings it started with, even if it is aborted or fails:
+
+\begin{lstlisting}[language=Python]
+import time
+
+def wait_scan():
+    time.sleep(5)
+    while gxsm.waitscan(0) >= 0:
+        time.sleep(1)
+
+bias0 = gxsm.get("dsp-fbs-bias")
+try:
+    for bias in (0.5, 0.2, -0.2, -0.5):       # V
+        gxsm.set("dsp-fbs-bias", "%g" % bias)
+        gxsm.logev("bias series: %g V" % bias)
+        time.sleep(2)                         # settle
+        gxsm.startscan()
+        wait_scan()
+finally:
+    gxsm.set("dsp-fbs-bias", "%g" % bias0)
+\end{lstlisting}
+
+With \gui{AutoSave} on, each image is saved under its own number. \gui{Abort Script} ends the script but not a scan that is
+already running; stop that with the \gui{Stop} button or \texttt{gxsm.stopscan()}. This series changes the sign of the
+bias with the feedback on: the bias passes through zero, where the feedback drives the tip toward the surface.
+Retract the tip or hold the feedback for that step if your sample does not forgive it.
+
+\subsection{Putting results back into a channel}
+
+Processed data can go into a free channel, where all views and math functions work on it. This script takes
+the median of each line out of channel~1 and writes the result to channel~8:
+
+\begin{lstlisting}[language=Python]
+import numpy as np
+
+src, dst = 0, 7                         # channels 1 and 8
+nx, ny, nv, nt = gxsm.get_dimensions(src)
+rx, ry, x0, y0, alpha = gxsm.get_geometry(src)
+
+z = gxsm.get_slice(src, -1, -1, 0, ny)
+z = z - np.median(z, axis=1, keepdims=True)
+
+gxsm.chmodea(dst)
+gxsm.createscanf(dst, nx, ny, 1, rx, ry,
+                 np.ascontiguousarray(z, dtype=np.float32), 0)
+\end{lstlisting}
+
+\texttt{chmodea} makes the channel active and creates an empty scan if there is none. Data already in the channel is
+replaced. The new scan has its center at 0,0, not at the offset of the original.
+
+\section{Action scripts and libraries}
+\label{sec:py:actions}
+
+Python files in \file{\textasciitilde/.gxsm4/pyaction/} can run without the console:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  File & Runs \\
+  \midrule
+  \file{sf1.py} \ldots\ \file{sf12.py} & with \gui{Shift-F1} \ldots\ \gui{Shift-F12} in a scan window, or from its
+    context menu \\
+  \file{auto-save-ch00.py}, \file{-ch01.py} \ldots & each time channel 1, 2 \ldots\ was auto saved; good for automatic
+    analysis \\
+  \file{vp-sts-initial.py}, \file{vp-gvp-initial.py} \ldots & before a probe of that kind, if switched on there \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\gui{Action Scripts} in the console's file menu opens them in the editor and creates a missing one from a template. Each
+action script runs in its own thread, next to others and to the console script. \gui{Abort Script} does not stop
+them, so give loops in action scripts a way to end, for example the \gui{Script Control} value.
+
+\subsection{Libraries}
+
+\gui{Libraries} in the same menu opens five collections of helper classes: \file{gxsm4-lib-utils}, \file{-control},
+\file{-scan}, \file{-probe} and \file{-analysis}. Opening one for the first time creates it. A console script includes
+one with a special comment:
+
+\begin{lstlisting}[language=Python]
+#GXSM_USE_LIBRARY <gxsm4-lib-scan>
+scan = scan_control()
+\end{lstlisting}
+
+The line is replaced by the library's text when you press \gui{Execute Script}, so line numbers in error
+messages count from there. This works only in the console; in action scripts the line is just a comment. For code shared by all scripts, a normal Python module is the better
+way:
+
+\begin{lstlisting}[language=Python]
+import sys
+sys.path.insert(0, "/home/me/gxsm-scripts")
+import mytools                          # uses: import gxsm
+\end{lstlisting}
+
+An imported module stays loaded until GXSM4 is closed. After you edit it, reload it with
+\texttt{importlib.reload}.
+
+\subsection{Python packages}
+
+GXSM4 uses the Python of the system. For additional packages, create a virtual environment at the place where GXSM4 looks
+for one at startup:
+
+\begin{lstlisting}
+python3 -m venv --system-site-packages ~/.gxsm4/pyaction/GxsmPythonVenv
+~/.gxsm4/pyaction/GxsmPythonVenv/bin/pip install <package>
+\end{lstlisting}
+
+It must be made with the Python version GXSM4 was built with, and its \texttt{numpy} must match too. If they differ,
+GXSM4 can crash at the first data access.
+
+\section{Control from outside}
+\label{sec:py:outside}
+
+An external program gets the same functions from \file{gxsm4process.py}, as shown in section~\ref{sec:data:live}. This
+start makes a script work in both places:
+
+\begin{lstlisting}[language=Python]
+try:
+    import gxsm                         # inside GXSM4
+except ImportError:                     # outside
+    import sys
+    sys.path.insert(0, "/path/to/Gxsm4/pyremote-tools")
+    import gxsm4process
+    gxsm = gxsm4process.gxsm_process()
+\end{lstlisting}
+
+Choose the external way for long jobs, for programs with their own window, and for packages that do not fit into GXSM4: if the
+program crashes, GXSM4 keeps running. Olli, the microscope copilot, works this way.
+
+Some things differ outside:
+
+\begin{itemize}
+  \item A call takes longer, since at least 0.5\,s passes between two of them. A call without an answer fails after 90\,s. The environment
+    variables \texttt{GXSM\_PYSHM\_MIN\_INTERVAL\_S} and \texttt{GXSM\_PYSHM\_TIMEOUT\_S} change these times.
+  \item A few functions are missing or incomplete in the module: \texttt{chinfo}, \texttt{waitscan(0)},
+    \texttt{load}, \texttt{get\_scan\_unit}, \texttt{progress}. Call them by name, with the arguments
+    as a tuple:
+\begin{lstlisting}[language=Python]
+line = gxsm.exec_pyshm_method("waitscan", (0,))
+gxsm.exec_pyshm_method("load", (ch, "/path/scan.nc"))
+\end{lstlisting}
+  \item \texttt{import} is called \texttt{data\_import}, because the word is reserved in Python.
+  \item One call can carry up to 16\,MB. Read larger images in parts with the last two arguments of
+    \texttt{get\_slice}.
+  \item Run only one GXSM4 while you use it. The module finds the program by its name, and a second instance
+    (\cmd{gxsm4 -s}) does not answer.
+\end{itemize}
+
+The rules of section~\ref{sec:data:guest} apply as well.
+
+\section{Overview of the functions}
+\label{sec:py:api}
+
+The plug-in reference (section~\ref{pi:common-pyremote-pyremote-39}) describes every function and lists the menu keys.
+\texttt{for h in gxsm.help(): print(h)} prints the list of the version you run.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Task & Functions \\
+  \midrule
+  Entries, buttons, menus & \texttt{set}, \texttt{get}, \texttt{gets}, \texttt{action}, \texttt{signal\_emit},
+    \texttt{list\_refnames}, \texttt{list\_actions} \\
+  Scan and tip & \texttt{startscan}, \texttt{stopscan}, \texttt{waitscan}, \texttt{y\_current},
+    \texttt{moveto\_scan\_xy}, \texttt{rtquery} \\
+  Channels & \texttt{chinfo}, \texttt{chfname}, \texttt{chmodea}, \texttt{chmodex}, \texttt{chmodem},
+    \texttt{chmoden}, \texttt{set\_view\_indices} \\
+  Files & \texttt{load}, \texttt{save}, \texttt{saveas}, \texttt{autosave}, \texttt{autoupdate}, \texttt{import},
+    \texttt{export}, \texttt{save\_drawing} \\
+  Reading data & \texttt{get\_dimensions}, \texttt{get\_geometry}, \texttt{get\_differentials}, \texttt{get\_slice},
+    \texttt{get\_slice\_v}, \texttt{get\_probe\_event}, \texttt{get\_instrument\_gains} \\
+  Creating data & \texttt{createscan}, \texttt{createscanf}, \texttt{put\_data\_pkt}, \texttt{set\_scan\_unit},
+    \texttt{set\_scan\_lookup}, \texttt{crop} \\
+  Objects & \texttt{get\_object}, \texttt{add\_marker\_object}, \texttt{marker\_getobject\_action} \\
+  Messages & \texttt{logev} (GXSM4 log), \texttt{echo} (terminal), \texttt{progress}, \texttt{set\_sc\_label} \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Most functions return $-1$ when something went wrong instead of stopping the script, so check the result of important
+calls. Larger scripts to learn from are in the source tree, in \file{pyremote-tools/} and in
+\file{pyremote-gxsm-lib-script-collection/} under \file{plug-ins/common/}. Some of them were written for the Signal Ranger; check the ids before you use one with other hardware.

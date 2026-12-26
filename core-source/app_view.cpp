@@ -162,9 +162,9 @@ static GActionEntry win_view_popup_entries[] = {
         { "move-all-objects-loc-max", ViewControl::view_tool_all2locmax_callback, NULL, NULL, NULL },
         { "remove-all-objects", ViewControl::view_tool_remove_all_callback, NULL, NULL, NULL },
         { "remove-active-object", ViewControl::view_tool_remove_active_callback, NULL, NULL, NULL },
-        //        { "show-probe-events", ViewControl::events_probe_callback, NULL, NULL, NULL },
-        //        { "show-user-events", ViewControl::events_user_callback, NULL, NULL, NULL },
-        { "show-event-lables", ViewControl::events_labels_callback, NULL, NULL, NULL },
+        { "show-probe-events", ViewControl::events_probe_action_callback, NULL, "false", NULL },
+        { "show-user-events", ViewControl::events_user_action_callback, NULL, "false", NULL },
+        { "show-event-lables", ViewControl::events_labels_callback, NULL, "false", NULL },
         { "events-verbose", ViewControl::events_verbose_callback, NULL, NULL, NULL },
         { "remove-all-events", ViewControl::events_remove_callback, NULL, NULL, NULL },
         { "remove-all-trails", ViewControl::indicators_remove_callback, NULL, NULL, NULL },
@@ -573,6 +573,7 @@ ViewControl::ViewControl (Gxsm4app *app,
 
 	label = gtk_label_new (N_("Probe Events"));
 	gtk_notebook_append_page (GTK_NOTEBOOK (notebook), scrolled_window, label);
+        side_pane_tab_probe_events = scrolled_window;
         gtk_widget_add_css_class(label, "rotated-label");
 
         //     Events Control ----------------------------------------
@@ -726,6 +727,7 @@ ViewControl::ViewControl (Gxsm4app *app,
 
 	label = gtk_label_new (N_("User Events"));
 	gtk_notebook_append_page (GTK_NOTEBOOK (notebook), scrolled_window, label);
+        side_pane_tab_user_events = scrolled_window;
         gtk_widget_add_css_class(label, "rotated-label");
 
         ue_bp->new_grid_with_frame (N_("User Events"), 1, 1);
@@ -733,7 +735,7 @@ ViewControl::ViewControl (Gxsm4app *app,
         ue_bp->set_input_nx (1);
         ue_bp->set_input_width_chars (12);
 
-        tog_probe_events = ue_bp->grid_add_check_button ("Show", NULL, 1, G_CALLBACK (ViewControl:: events_user_callback), this);
+        tog_user_events = ue_bp->grid_add_check_button ("Show", NULL, 1, G_CALLBACK (ViewControl:: events_user_callback), this);
         ue_bp->new_line ();
 
         const gchar *ue_what[] = { "Type", "X", "Y", "Z", "time", "What", "...", "...", "...", "...", NULL };
@@ -3938,12 +3940,15 @@ void ViewControl::events_probe_callback (GtkWidget *widget,
         ViewControl *vc = (ViewControl *) user_data;
 	vc->RemoveEventObjects ();
 
-	if (gtk_check_button_get_active (GTK_CHECK_BUTTON (widget)))
+	gboolean show = gtk_check_button_get_active (GTK_CHECK_BUTTON (widget));
+	if (show)
 		vc->SetEventFilter ("P",0);
 	else
 		vc->SetEventFilter ("-",0);
 
 	vc->RescanEventObjects ();
+	vc->events_sync_action_state ("show-probe-events", show);
+	vc->events_show_status ('P', show);
 }
 
 // Events user show/hide control
@@ -3952,18 +3957,98 @@ void ViewControl::events_user_callback (GtkWidget *widget,
         ViewControl *vc = (ViewControl *) user_data;
 	vc->RemoveEventObjects ();
 
-	if (gtk_check_button_get_active (GTK_CHECK_BUTTON (widget)))
+	gboolean show = gtk_check_button_get_active (GTK_CHECK_BUTTON (widget));
+	if (show)
 		vc->SetEventFilter ("U",1);
 	else
 		vc->SetEventFilter ("-",1);
 
 	vc->RescanEventObjects ();
+	vc->events_sync_action_state ("show-user-events", show);
+	vc->events_show_status ('U', show);
 }
 
+// keep the Events menu check items in step with the side pane check buttons (sets state only, no activation)
+void ViewControl::events_sync_action_state (const gchar *action_name, gboolean show){
+        if (!app_window) return;
+        GAction *a = g_action_map_lookup_action (G_ACTION_MAP (app_window), action_name);
+        if (a && G_IS_SIMPLE_ACTION (a))
+                g_simple_action_set_state (G_SIMPLE_ACTION (a), g_variant_new_boolean (show));
+}
+
+// report in the status line how many events of this type the scan holds
+void ViewControl::events_show_status (gchar type, gboolean show){
+        GtkWidget *statusbar = (GtkWidget*)g_object_get_data (G_OBJECT (canvas), "statusbar");
+        if (!statusbar || !scan || !scan->mem2d) return;
+
+        gint n = 0;
+        for (GSList *ev = scan->mem2d->scan_event_list; ev; ev = g_slist_next (ev)){
+                ScanEvent *se = (ScanEvent*) ev->data;
+                if (se && se->event_list && ((EventEntry*)(se->event_list->data))->description_id () == type)
+                        ++n;
+        }
+        const gchar *what = type == 'P' ? "probe" : "user";
+        gchar *msg;
+        if (!show)
+                msg = g_strdup_printf ("%s events hidden", type == 'P' ? "Probe" : "User");
+        else if (n == 0)
+                msg = g_strdup_printf ("No %s events in this scan", what);
+        else
+                msg = g_strdup_printf ("%d %s event%s in this scan (display limited by Radius and Number)",
+                                       n, what, n == 1 ? "" : "s");
+
+        gint statusid = gtk_statusbar_get_context_id (GTK_STATUSBAR (statusbar), "events");
+        gtk_statusbar_remove_all (GTK_STATUSBAR (statusbar), statusid);
+        gtk_statusbar_push (GTK_STATUSBAR (statusbar), statusid, msg);
+        g_free (msg);
+}
+
+// Events menu "Show Probe": toggles the side pane "Show" check button, which does the work
+void ViewControl::events_probe_action_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data){
+        ViewControl *vc = (ViewControl *) user_data;
+        GVariant *old_state = g_action_get_state (G_ACTION (action));
+        gboolean show = !g_variant_get_boolean (old_state);
+        g_variant_unref (old_state);
+        g_simple_action_set_state (action, g_variant_new_boolean (show));
+        if (vc->tog_probe_events)
+                gtk_check_button_set_active (GTK_CHECK_BUTTON (vc->tog_probe_events), show); // -> events_probe_callback
+        if (show)
+                vc->show_side_pane_tab (vc->side_pane_tab_probe_events);
+}
+
+// open the side pane (as the header toggle does) and bring a tab to front
+void ViewControl::show_side_pane_tab (GtkWidget *page){
+        if (side_pane_control && !gtk_toggle_button_get_active (GTK_TOGGLE_BUTTON (side_pane_control)))
+                gtk_toggle_button_set_active (GTK_TOGGLE_BUTTON (side_pane_control), TRUE); // -> side_pane_callback
+        if (sidepane && page){
+                gint n = gtk_notebook_page_num (GTK_NOTEBOOK (sidepane), page);
+                if (n >= 0)
+                        gtk_notebook_set_current_page (GTK_NOTEBOOK (sidepane), n);
+        }
+}
+
+// Events menu "Show User"
+void ViewControl::events_user_action_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data){
+        ViewControl *vc = (ViewControl *) user_data;
+        GVariant *old_state = g_action_get_state (G_ACTION (action));
+        gboolean show = !g_variant_get_boolean (old_state);
+        g_variant_unref (old_state);
+        g_simple_action_set_state (action, g_variant_new_boolean (show));
+        if (vc->tog_user_events)
+                gtk_check_button_set_active (GTK_CHECK_BUTTON (vc->tog_user_events), show); // -> events_user_callback
+        if (show)
+                vc->show_side_pane_tab (vc->side_pane_tab_user_events);
+}
+
+// Events menu "Show Labels": a check item (stateful action, no parameter)
 void ViewControl::events_labels_callback (GSimpleAction *simple, GVariant *parameter, 
                                           gpointer user_data){
         ViewControl *vc = (ViewControl *) user_data;
-	vc->SetEventLabels (g_variant_get_int32 (parameter) ? TRUE:FALSE);
+        GVariant *old_state = g_action_get_state (G_ACTION (simple));
+        gboolean on = !g_variant_get_boolean (old_state);
+        g_variant_unref (old_state);
+        g_simple_action_set_state (simple, g_variant_new_boolean (on));
+	vc->SetEventLabels (on);
 }
 
 void ViewControl::events_verbose_callback (GSimpleAction *simple, GVariant *parameter, 

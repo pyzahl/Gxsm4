@@ -1,28 +1,604 @@
-\chapter{Vector probe (GVP)}
+\chapter{The general vector probe (GVP)}
 \label{ch:probe}
 
-General vector probe programs: spectroscopy, tip conditioning and other sequenced actions.
+Scanning measures a surface on a grid. Many experiments, though, need something else at one place: sweep the
+bias and record the current, approach the tip and record the frequency shift, press the tip a few \AA\ into the
+surface to sharpen it, apply a voltage pulse, or just watch a signal for a while. GXSM does all of these with one
+mechanism, the \emph{general vector probe} (GVP, also called vector program, VP): a short program of linear
+segments -- vectors -- that moves the outputs and records the inputs, executed in real time by the controller.
 
-\section{Concepts}
+The idea goes back to the Signal Ranger DSP boards, where it began as the ``vector probe'' behind the
+spectroscopy modes, and it is the core of RPSPMC, where even the image scan is a vector program. This chapter
+explains the common concept, then the two most advanced implementations: Signal Ranger MK2/MK3
+(section~\ref{sec:gvp:sr}) and RPSPMC (section~\ref{sec:gvp:rpspmc}).
 
-\begin{planned}
-  Vectors, sections, options (feedback hold, ...), triggers.
-\end{planned}
+% Verified against plug-ins/hard/rpspmc_control.*, rpspmc_hwi_vectorgen.cpp, rpspmc_hwi_dev.cpp,
+% rpspmc_hwi_eventhandling.cpp, rpspmc_signals.cpp, sranger_mk2_hwi_control.*, sranger_mk2_hwi_vectorgen.cpp,
+% MK3-A810_spmcontrol/FB_spm_dataexchange.h, FB_spm_probe.c, 2026-12-24.
 
-\section{Spectroscopy}
+\section{The concept}
+\label{sec:gvp:concept}
 
-\begin{planned}
-  STS I(V), dI/dV with the lock-in, Z(V), dF(z).
-\end{planned}
+\subsection{Vectors}
 
-\section{Tip conditioning}
+A vector is one straight segment in the space of all outputs. It says:
 
-\begin{planned}
-  Z dips and bias pulses.
-\end{planned}
+\begin{itemize}
+  \item by how much each output changes over the segment: bias $\Delta U$, tip position $\Delta X$, $\Delta Y$,
+    $\Delta Z$, and further outputs depending on the hardware;
+  \item how long it takes (\gui{time}) and how many data points are recorded on the way (\gui{points});
+  \item whether the Z feedback runs during the segment (\gui{FB});
+  \item options: trigger or pulse outputs, sampling modes, limiters, conditions;
+  \item and how the program goes on afterwards (\gui{Nrep}, \gui{PCJR}).
+\end{itemize}
 
-\section{Probe data}
+The changes are \emph{relative}: each vector starts where the previous one ended. A vector with all changes zero
+is a wait, with data recorded or not. The signals recorded at each point are chosen once for the whole program
+(on the \tab{Graphs} tab, below).
 
-\begin{planned}
-  Probe events attached to scans; \file{.vpdata} files.
-\end{planned}
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[x=1.0cm,y=0.8cm,font=\small]
+    % axes
+    \draw[->] (0,0) -- (11.2,0) node[right] {$t$};
+    \draw[->] (0,-2.4) -- (0,2.6);
+    % vector boundaries
+    \foreach \x/\l in {0/0,1.5/1,3.5/2,5.5/3,7.5/4,9.5/5} {
+      \draw[rule,dashed] (\x,-2.3) -- (\x,2.4);
+    }
+    \foreach \x/\l in {0.75/0,2.5/1,4.5/2,6.5/3,8.5/4,10.25/5} {
+      \node[above] at (\x,2.4) {\scriptsize v\l};
+    }
+    % bias U
+    \draw[very thick,blue] (0,1) -- (1.5,-1.5) -- (3.5,0) -- (5.5,1.8) -- (7.5,0) -- (9.5,-1.5) -- (11,1);
+    \node[blue,left] at (0,1) {$U$};
+    % Z
+    \draw[very thick,red] (0,-0.6) -- (1.5,-0.6) -- (3.5,-1.2) -- (5.5,-0.6) -- (7.5,-1.2) -- (9.5,-0.6) -- (10.2,-0.6);
+    \draw[very thick,red,densely dotted] (10.2,-0.6) -- (11,-0.5);
+    \node[red,left] at (0,-0.6) {$Z$};
+    % FB
+    \node[font=\scriptsize,align=center] at (5.5,-2.0) {FB hold: Z follows the program};
+    \node[font=\scriptsize,align=center] at (10.3,-2.0) {FB on};
+  \end{tikzpicture}
+  \caption{A vector program for I(V) spectroscopy, sketched: v0 ramps the bias to the start value, v1 and v2
+    sweep through zero to the end value, lowering Z a little near 0\,V (forward), v3 and v4 do the same
+    backwards (dual mode), v5 returns to the scan bias and the feedback. Each segment is one vector: linear in all outputs, with
+    its own time and number of points.}
+  \label{fig:gvp:concept}
+\end{figure}
+
+\subsection{Program flow}
+
+The controller has a vector program counter (VPC). It runs the vectors in order, VPC $= 0, 1, 2, \ldots$ A
+program ends with the first empty vector (no points, no time); the GUI appends it for you.
+
+Loops are made with two numbers on the vector that closes the loop: \gui{PCJR} (``program counter jump
+relative'') is a negative offset, \gui{Nrep} the number of repetitions. After the vector, the VPC jumps back
+\gui{PCJR} vectors, until the loop counter is used up; then it goes on with the next vector. \gui{PCJR}~$=-2$
+repeats the previous two vectors -- exactly what a raster needs: forward line, return line, step to the next
+line and jump back. A positive \gui{PCJR} or one that points before vector~0 is set to the program start.
+
+\begin{tip}[Duration]
+  The GUI computes the total duration of the program, loops included, and shows it in the status
+  (\texttt{T=\ldots ms}). Check it before you start a long program.
+\end{tip}
+
+\subsection{Feedback}
+
+The \gui{FB} column is checked when the Z feedback runs during the vector. Unchecked means the feedback holds
+Z at its last value, and Z then follows only the \gui{VP-dZ} column -- the usual case for spectroscopy, where the
+feedback would otherwise compensate the very change you want to measure. The hardware option bit is the
+opposite (``feedback hold''); the GUI shows the positive form on both implementations.
+
+\begin{caution}[Return to where you started]
+  Since changes are relative, a program whose $\Delta U$ or $\Delta Z$ do not add up to zero leaves the bias or
+  the tip somewhere else. RPSPMC warns before such a program runs (``Proceed anyways?''). End every program with
+  the feedback on, and with the bias back where it was.
+\end{caution}
+
+\subsection{Recording and timing}
+
+Each vector records its \gui{points} at equal intervals over its \gui{time}. The controller samples much faster
+than that, and the extra samples are averaged (oversampling), so a slow vector gives clean data and a fast vector
+the time resolution. With \gui{Full Ramp} checked, data is recorded on all segments, including the ramps to the
+start and back and the delays; otherwise only the measuring segments are kept.
+
+\subsection{The probe controls}
+\label{sec:gvp:controls}
+
+All vector probe tabs (\tab{STS}, \tab{GVP}, and on the Signal Ranger also \tab{Z}, \tab{PL}, \ldots) end with
+the same probe controller frame:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Control & Effect \\
+  \midrule
+  \gui{Execute} & generate the program from the tab, write it to the controller and run it \\
+  \gui{Plot}, \gui{Save} & plot or save the data of the last run \\
+  \gui{Write Vectors} & write the program without running it (configure mode) \\
+  \gui{ABORT} & stop a running program (configure mode) \\
+  \gui{Feedback On} & keep the feedback on during the measuring segments (for testing) \\
+  \gui{Dual Mode} & add the same sweep backwards (STS) \\
+  \gui{Full Ramp} & record all segments, including ramps and delays \\
+  \gui{Auto Plot}, \gui{Auto Save} & plot and save each run when it ends \\
+  \gui{GLock} & lock the graph settings \\
+  \gui{Run Init Script} & run a PyRemote script before the program \\
+  \gui{Oversampling} & (Signal Ranger) integrate the inputs between points \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+In normal mode only \gui{Execute}, \gui{Plot} and \gui{Save} are visible; the header-bar configure button shows
+the rest (section~\ref{sec:configmode}). Each \gui{Execute} button is a remote action
+\texttt{DSP\_VP\_<id>\_EXECUTE}, for example \texttt{DSP\_VP\_IV\_EXECUTE} for the STS tab.
+
+\subsection{Program memos}
+
+Below the GVP table, \gui{STO} and \gui{RCL} store and recall complete programs in the memo slots \gui{VPA} to
+\gui{VPJ} (and \gui{V0}), each with a free text note. The programs are stored in the settings and survive a
+restart. Keep your standard programs -- a Z dip, a bias pulse, a dF(z) curve -- in fixed slots.
+
+\subsection{Graphs: sources and plots}
+\label{sec:gvp:graphs}
+
+The \tab{Graphs} tab decides what is recorded and what is plotted. Its table \gui{Probe Sources \& Graph Setup}
+has a row per signal and the columns:
+
+\begin{description}
+  \item[Source] record this signal. Only checked sources are transferred and saved.
+  \item[X] use it as the X axis of the plots (for example bias, Z or time).
+  \item[Y] plot it on a Y axis, one profile window per signal.
+  \item[Avg] also plot the average of all spectra of a series.
+  \item[Sec] show all sections (vectors) separately.
+\end{description}
+
+\begin{note}[Nothing plotted?]
+  A signal with \gui{Y} checked but not \gui{Source} is not recorded, so its plot stays empty.
+\end{note}
+
+The rows are the signals of the hardware interface (section~\ref{sec:signals}), the same list the Channel
+Selector offers for scans. Multiplexed signals appear with the name chosen in the multiplexer, and that choice
+holds for the whole program: set it before you execute. The Signal Ranger MK3 has four probe source selectors of
+its own (plus the inputs for trigger, limiter and tracker); RPSPMC records from the same six multiplexer slots as
+the scan.
+
+The plots are profile windows (section~\ref{sec:profile}) with all their tools; the \gui{BI} box colors the
+sections of the program. RPSPMC adds \gui{Join all graphs for same X} and \gui{Use single window}.
+
+\subsection{Results: events and files}
+\label{sec:gvp:results}
+
+When a program ends, GXSM attaches its data as a probe event to the current master scan, at the position where
+it ran. The events are drawn on the image and can be plotted again later (section~\ref{sec:view:events}); they
+are saved in the NetCDF file with the scan.
+
+With \gui{Auto Save} each run is also written as a text file:
+
+\begin{center}
+  \file{<basename><NNN>-VP<NNN>-VP.vpdata}
+\end{center}
+
+in the probe data folder. The second counter goes up with every run (and skips existing files). The file has a
+header, the data table and an appendix:
+
+\begin{itemize}
+  \item \texttt{\# GXSM Vector Probe Data :: VPVersion=\ldots} with the implementation (\texttt{GVP RPSPMC}), the
+    date and the file name;
+  \item the scan offset, the initial tip position (\texttt{GVP-initial-XYZ-Scan}), bias and current setpoint,
+    the comment;
+  \item the source masks and a channel map: mask, label, scale and unit of every column;
+  \item the position at each section boundary (\texttt{\# S[s] :: VP[j]=\ldots});
+  \item the data table, introduced by \texttt{\#C Index} and the column headers \texttt{"label (unit)"}, ended by
+    \texttt{\#C END.};
+  \item an appendix with time, X, Y, Z and section of each section start.
+\end{itemize}
+
+The vector program itself is written to the event log as \texttt{ProbeVector[pc\ldots]} lines. \gui{Load
+Objects} in a view reads the probe positions of \file{.vpdata} files back as markers.
+
+\begin{caution}[Parsing vpdata]
+  The data table starts after \texttt{\#C Index}, not at the first line without \texttt{\#}. Read the column
+  headers from that line; their number depends on the sources.
+\end{caution}
+
+\subsection{GVP from scripts}
+\label{sec:gvp:scripts}
+
+Every entry of the GVP table is a PCS entry with a remote id: \texttt{dsp-gvp-du00} \ldots\
+\texttt{dsp-gvp-du31}, and so on for \texttt{dx}, \texttt{dy}, \texttt{dz}, \texttt{da}, \texttt{db},
+\texttt{dam}, \texttt{dfm}, \texttt{dt} (time), \texttt{n} (points), \texttt{nrep}, \texttt{pcjr}. The feedback
+check boxes are \texttt{dsp-gvp-FB00} \ldots\ (\texttt{VS} for VSet). A script can therefore write a whole
+program and run it:
+
+\begin{verbatim}
+gxsm.set ("dsp-gvp-dz02", "-5.0")         # row 02: Z down 5 A
+gxsm.set ("dsp-gvp-dt02", "30")           #         in 30 s
+gxsm.set ("dsp-gvp-n02",  "500")          #         500 points
+gxsm.action ("UNCHECK-dsp-gvp-FB02")      #         feedback hold
+gxsm.action ("DSP_VP_VP_EXECUTE")         # run (RPSPMC GVP tab)
+data, labels, units, pos = gxsm.get_probe_event (0, -1)  # last event
+\end{verbatim}
+
+\texttt{gxsm.action("GETCHECK-dsp-gvp-FB02")} reads a check box. \file{pyremote-tools/gvp\_save\_restore.py}
+saves the current program to JSON and loads it back; the copilot Olli builds its tip conditioning programs the
+same way.
+
+A raster of probes -- the Python way to a spectroscopy map on RPSPMC -- is a loop around that. The positions are
+scan coordinates in \AA, relative to the center of the scan area and inside it; the program is the one set up in
+the \tab{GVP} tab (or by the script):
+
+\begin{verbatim}
+import time
+nx, ny, step = 8, 8, 10.0                  # 8 x 8 points, 10 A apart
+for j in range (ny):
+    for i in range (nx):
+        x, y = (i-(nx-1)/2)*step, (j-(ny-1)/2)*step
+        if gxsm.moveto_scan_xy (x, y) < 0:  # outside the scan area
+            continue
+        time.sleep (0.5)                    # settle
+        gxsm.action ("DSP_VP_VP_EXECUTE")
+        time.sleep (0.2)
+        while int (gxsm.rtquery ("s")[2]) == 1:   # GVP busy
+            time.sleep (0.1)
+\end{verbatim}
+
+Each run is attached to the scan as a probe event at its position (and saved with \gui{Auto Save}), so the map
+can be reviewed in the \tab{Probe Events} tab afterwards (section~\ref{sec:view:events}). Do not run such a loop
+during a scan, and stay within the scan area: \texttt{moveto\_scan\_xy} refuses positions outside it.
+
+\subsection{Jobs: probes on objects, force volume maps}
+\label{sec:gvp:jobs}
+
+The same few calls -- move, execute, wait, start a scan, wait -- make up longer unattended jobs. The positions
+need not be a grid: they can come from the objects you place on an image (section~\ref{sec:objects}). A working
+example is \file{pyremote-tools/job-zmap.py}:
+
+\begin{description}
+  \item[GVP on points] \texttt{run\_gvp\_on\_points(ch)} walks through the objects of a channel
+    (\texttt{gxsm.get\_object}), and at every \gui{Point} moves the tip there, waits, runs the GVP and waits for
+    it to complete. Put points on the molecules or sites you want, and any vector program -- a spectrum, a
+    dF(z) curve, a pulse -- runs at each of them.
+  \item[Scans on rectangles] \texttt{run\_multi\_sls\_on\_rects(ch)} runs a sub-line scan on every
+    \gui{Rectangle} object, one after the other.
+  \item[Z series] the main loop steps \gui{Z-Pos/Setpoint} (\texttt{dsp-adv-dsp-zpos-ref}) through a list of
+    heights relative to the starting value and records an image at each -- or the rectangles, or the GVP on the
+    points. With the current level set (constant height operation, section~\ref{sec:rpspmc}) this gives a
+    stack of constant-height frequency shift images: an AFM \emph{force volume map}, $\Delta f(x,y,z)$, from which
+    the force and the interaction potential follow at every point. The heights are spaced finely close to the
+    surface and coarser further out, and the scan speed is adapted to the height.
+\end{description}
+
+Switches in the script (\texttt{if 0:} / \texttt{if 1:}) choose what happens at each height: a full image, the
+sub-line scans on the rectangles, or the GVP on the points. The force volume version records one full image per
+height, then runs the GVP -- for example a dF(z) curve -- on all points of channel 3, which complements the map
+with full curves at selected sites, and finally restores the current level. Copies adapted for a session are
+kept with that session's data.
+
+Such jobs use the script controls of the PyRemote console: \gui{Script Control} (\texttt{script-control}) stops
+the job cleanly when set below its run value, and the user entries \texttt{py-sc01} \ldots\ (labeled with
+\texttt{gxsm.set\_sc\_label}) let you change parameters while it runs. The script library has further examples
+(\file{job-gvp.py}, \file{job-probes.py}, \file{job-fmap.py}).
+
+\begin{caution}[Unattended jobs]
+  A job acts on the instrument for hours. Test it with a short list first, keep the Z range safe, and make sure
+  \gui{Script Control} can stop it at every step.
+\end{caution}
+
+\section{Signal Ranger MK2/MK3}
+\label{sec:gvp:sr}
+
+On the Signal Ranger boards the vector probe runs in the DSP, inside the real-time loop of the feedback and the
+scan, at the DSP sample rate. GXSM computes the vectors and writes them into DSP memory.
+
+\subsection{The DSP vector}
+
+The DSP structure \texttt{PROBE\_VECTOR} (\file{FB\_spm\_dataexchange.h}) holds, per vector:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Field & Meaning \\
+  \midrule
+  \texttt{n} & number of points \\
+  \texttt{dnx} & DSP cycles between two points (oversampling) \\
+  \texttt{srcs} & source mask: the signals recorded \\
+  \texttt{options} & option bits (below) \\
+  \texttt{repetitions}, \texttt{ptr\_next} & loop count and relative jump (\gui{Nrep}, \gui{PCJR}) \\
+  \texttt{ptr\_final} & 1 to go on, 0 ends the program \\
+  \texttt{f\_du}, \texttt{f\_dx}, \texttt{f\_dy}, \texttt{f\_dz} & increments per DSP cycle of bias and X, Y, Z \\
+  \texttt{f\_dx0}, \texttt{f\_dy0}, \texttt{f\_dphi} & offsets (on the MK3: mapped outputs) and lock-in phase \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The increments are per DSP cycle, in fixed point: GXSM divides the total change by $n\,(\texttt{dnx}+1)$
+cycles. The DSP adds them in every cycle, which makes the ramps perfectly smooth. The default reference rate is
+75\,kHz (\gui{FrqRef} on the \tab{Advanced} tab); the MK3 with the A810 can run at 150\,kHz. If the time
+of a vector is shorter than $n$ cycles, it runs at full speed with one point per cycle.
+
+The option bits:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Bit & Meaning \\
+  \midrule
+  \texttt{VP\_FEEDBACK\_HOLD} & hold Z (the \gui{FB} column, inverted) \\
+  \texttt{VP\_AIC\_INTEGRATE} & integrate the inputs between points (\gui{Oversampling}) \\
+  \texttt{VP\_TRACK\_*} & tracking: follow a signal gradient up or down (\tab{TK} tab) \\
+  \texttt{VP\_LIMITER\_UP}, \texttt{\_DN} & stop or hold the vector when a signal passes a limit (MK3: hold or
+    abort with a branch) \\
+  \texttt{VP\_GPIO\_SET}, \texttt{\_READ} & set or read the digital I/O; \gui{GPIO} gives data and mask \\
+  \texttt{VP\_TRIGGER\_P}, \texttt{\_N} & wait for a positive or negative edge on a GPIO line \\
+  \texttt{VP\_RESET\_COUNTER\_0}, \texttt{\_1} & reset the counters \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Limiter and triggers make the Signal Ranger GVP conditional: an approach curve can stop at a current limit, a
+measurement can wait for an external trigger (a laser pulse, for example).
+
+\subsection{The vector probe tabs}
+
+The window \gui{SR DSP Control MK3-PLL/A810} (or \ldots\ MK2/A810) has one tab per probe mode. Each generates a
+fixed vector sequence from a few parameters:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Tab & Mode \\
+  \midrule
+  \tab{STS} & I-V spectroscopy, multi-section, with Z lowering near 0\,V (IV-dz), repeated or along a line \\
+  \tab{Z} & Z manipulation: F-Z and I-Z curves, tip tuning; optional limiter \\
+  \tab{PL} & Z dip plus bias pulse (tip tuning); repeated with steps \\
+  \tab{LP} & laser pulse control, triggered \\
+  \tab{SP} & slow pulses (sputter, anneal) \\
+  \tab{TS} & time spectroscopy: signal and noise over time \\
+  \tab{GVP} & the general vector program: the table, free \\
+  \tab{TK} & tracking (follow a maximum or minimum) \\
+  \tab{LockIn} & lock-in setup and lock-in spectroscopy \\
+  \tab{AX} & auxiliary (user, experimental) \\
+  \tab{X} & abort a vector program in progress \\
+  \tab{Graphs} & sources and plots \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The \tab{GVP} table has up to 45 vectors with the columns \gui{Vec[PC]}, \gui{VP-dU}, \gui{VP-dX}, \gui{VP-dY},
+\gui{VP-dZ}, \gui{time}, \gui{points} (at most 4000), \gui{FB}, \gui{Shift} (move rows), and in configure mode
+\gui{VP-dSig} (a mapped signal), the GPIO columns \gui{IOS}, \gui{IOR}, \gui{TP}, \gui{TN}, \gui{GPIO}, and
+\gui{Nrep} (up to 32000) and \gui{PCJR} (down to $-50$). \gui{GVP-Final-Delay} adds a delay after the program.
+Setting a GPIO output requires the \gui{GPIO key} as a safety lock.
+
+The Signal Ranger sources: the inputs \gui{ADC0-I} to \gui{ADC7}, \gui{Zmon}, \gui{Umon}, the lock-in outputs
+(\gui{LockIn0}, A and B, first and second harmonic), \gui{Counter}, \gui{Time}, the positions \gui{XS},
+\gui{YS}, \gui{ZS}, \gui{U}, the phase \gui{PHI} and the section \gui{SEC}.
+
+\subsection{Raster probe}
+
+The Signal Ranger can run a probe program automatically during a scan, every few points along a line and every
+few lines (\tab{Advanced}: \gui{Automatic Raster Probe Mapping Control}, with \gui{RasterAB} for the spacing
+and modes \gui{STS-Raster}, \gui{Z-Raster}, \gui{PL-Raster}, \gui{LP-Raster}, \gui{TS-Raster},
+\gui{GVP-Raster}). The DSP interrupts the scan, runs the program, and goes on; the probe data is mapped into
+extra channels or layers. This gives full spectroscopy maps (current imaging tunneling spectroscopy) in one scan.
+The status shows the probe time against the time between raster points.
+
+The descriptions of the Signal Ranger plug-in (appendix) cover the individual tabs in more detail.
+
+\section{RPSPMC}
+\label{sec:gvp:rpspmc}
+
+In RPSPMC the GVP is a block of the FPGA (section~\ref{sec:rpspmc:gvp}). It is the only motion engine: the image
+scan, all probes and the coarse mover waveforms are vector programs. GXSM sends the vectors as JSON messages
+over the control WebSocket (port 9002); the data comes back through the stream (port 9003).
+
+\subsection{The FPGA vector}
+
+Unlike the DSP, the FPGA takes the \emph{total} changes (in volts, after the unit conversion) and a rate
+(\texttt{slew}, points per second); it computes the steps itself at the 125\,MHz clock. Per vector:
+\texttt{n}, \texttt{slew}, the source mask, the options, \texttt{repetitions} and \texttt{ptr\_next}, and the
+changes \texttt{du}, \texttt{dx}, \texttt{dy}, \texttt{dz}, \texttt{da}, \texttt{db} (outputs A and B),
+\texttt{dam}, \texttt{dfm} (RF amplitude and frequency modulation). A vector extension adds a condition: compare
+a signal with a value and jump.
+
+\begin{itemize}
+  \item up to 32 vectors, the last one being the end vector;
+  \item up to 65535 points per vector (limited by the 16-bit stream index), \gui{Nrep} up to 65536,
+    \gui{PCJR} down to $-16$;
+  \item time stamps with 8\,ns resolution (48-bit counter at 125\,MHz);
+  \item the inputs are decimated and averaged to the point rate: the RF input IN2 at 125\,MS/s through a FIR
+    filter, the 24-bit inputs IN3, IN4 at 2\,MS/s.
+\end{itemize}
+
+\subsection{The GVP tab}
+
+The table of the \tab{GVP} tab (rows \gui{00} to \gui{31}, column \gui{VPC}): \gui{VP-dU} (bias),
+\gui{VP-dX}, \gui{VP-dY} (in scan coordinates: rotated, plus offset), \gui{VP-dZ} (added to the Z servo
+output), \gui{time}, \gui{points}, \gui{FB}, \gui{Shift}. Configure mode adds \gui{VP-dA}, \gui{VP-dB},
+\gui{VP-dAM}, \gui{VP-dFM}, \gui{VSet}, the option bits, \gui{Nrep} and \gui{PCJR}:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Option & Meaning \\
+  \midrule
+  \gui{A}, \gui{B} & pulse on the digital outputs A, B during the vector \\
+  \gui{R} & reset the digital lock-in at the start of the vector \\
+  \gui{FS} & full speed sampling \\
+  \gui{RF} & maximum rate sampling of the RF inputs IN1, IN2 \\
+  \gui{VX} & enable the vector extension (conditional jump) \\
+  \gui{VSet} & (row 00) treat the marked components as absolute set values: the FPGA computes the change from
+    the actual value. Used to go to a defined start bias, whatever the bias was. Does not apply to X, Y, Z in the
+    GUI. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Above the table a monitor row shows the bias and the tip position (\gui{Mon}, XS, YS, ZS) and the feedback
+state; below it, \gui{GVP Wave Preview} draws the program -- the header buttons \gui{VP-dU} \ldots\ select the
+traces -- and \gui{Toggle VP Flow Chart} (on row 00) shows the flow with its loops. Check the preview before
+you execute anything new.
+
+\begin{note}[The FB column]
+  The tooltip of the \gui{FB} header still says ``CHECKED=FB-OFF''. That is a leftover from the early Signal
+  Ranger GUI, where the column was inverted. Today checked means the Z servo is enabled during the vector, on
+  both implementations; GXSM inverts the bit to the hardware's ``feedback hold'' when it writes the vectors.
+\end{note}
+
+\subsection{STS: a generated program}
+
+The \tab{STS} tab writes a vector program from \gui{Start}, \gui{End}, \gui{Points}, \gui{Slope}, \gui{dZ} and
+\gui{Slope Ramp} (defaults $-1$\,V, $+1$\,V, 100 points, 1\,V/s, 5\,V/s):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{llL}
+  \toprule
+  Vector & What & Details \\
+  \midrule
+  v0 & to the start bias & absolute set (VSet, bias only) at \gui{Slope Ramp}; feedback held with \gui{FB off} \\
+  v1 & start $\to$ 0\,V & points in proportion; Z lowered by \gui{dZ} on the way to 0\,V \\
+  v2 & 0\,V $\to$ end & the remaining points; Z back up \\
+  (v3, v4) & backwards & with \gui{Dual Mode} \\
+  next & back to the bias & 100 points at \gui{Slope Ramp} \\
+  last & recover delay & \gui{IV-Recover-Delay}; with \gui{\#IV sets} $>1$ the loop vector (\gui{Nrep} = sets) \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+This is figure~\ref{fig:gvp:concept} in real life. \gui{dZ} brings the tip closer where the current is small,
+which extends the dynamic range near zero bias.
+
+\subsection{The scan program}
+
+A scan is written as a vector program too (section~\ref{sec:rpspmc:gvp}): v0 sets X and Y absolutely to the scan
+start, v1 is the forward line with \texttt{nx} points and the forward sources, v2 the return line with the
+backward sources, v3 steps to the next line with \gui{Nrep}~$=$~\texttt{ny} and \gui{PCJR}~$=-2$, then the end
+vector. The scan speed is the \gui{time} of v1.
+
+\subsection{Execution and status}
+
+\gui{Execute} first checks the program (sums of $\Delta U$ and $\Delta Z$), asks before it aborts a running scan
+or program, resets the GVP, writes all vectors and starts. While the GVP runs, the status (\texttt{gxsm.rtquery
+("s")}) has the GVP bit set. The mover refuses to move while a scan or a program runs.
+
+\subsection{Recording sources}
+
+The sources of a probe are the rows checked as \gui{Source} on the \tab{Graphs} tab: the fixed signals
+\gui{XS-Mon}, \gui{YS-Mon}, \gui{ZS-Topo}, \gui{Bias-Mon}, \gui{Current}, \gui{IN2-RF-FIR},
+\gui{IN3-AD463-24-CHA}, \gui{IN4-AD463-24-CHB}, the six swappable signals chosen in the GVP MUX (frequency
+shift, excitation, phase, amplitude, lock-in, Kelvin, \ldots), and \gui{Time-Mon}. The GVP itself adds the
+index, time, section and the programmed X, Y, Z, bias, A, B, AM, FM.
+
+\subsection{Coarse motion}
+
+The mover (\gui{Mover Control}) generates its waveforms -- \gui{Sawtooth}, \gui{Sine}, \gui{Cycloide},
+\gui{Pulse}, \gui{Stepfunc}, \gui{Stepper Motor}, \ldots\ -- as short vector programs on the outputs of the
+chosen axis. A sawtooth step, for example, is a slow half ramp, a 2-point jump and a slow half ramp, looped for
+the number of steps.
+
+\section{Signal Ranger and RPSPMC compared}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  & Signal Ranger MK2/MK3 & RPSPMC \\
+  \midrule
+  Engine & DSP program, in the feedback loop & FPGA block \\
+  Clock & 75\,kHz (MK3 up to 150\,kHz) & 125\,MHz, decimated per point \\
+  Vector format & increments per cycle, cycles per point & total change, points per second \\
+  Vectors & 45 (GUI) & 32 including end \\
+  Points per vector & 4000 & 65535 \\
+  Loops & repeat \gui{Nrep} $\le 32000$, jump \gui{PCJR} $\ge -50$ & repeat \gui{Nrep} $\le 65536$, jump \gui{PCJR} $\ge -16$ \\
+  Outputs & U, X, Y, Z, mapped signal, lock-in phase & U, X, Y, Z, A, B, RF AM, RF FM \\
+  Options & feedback, integrate, tracking, limiter, GPIO, triggers & feedback, pulses A/B, lock-in reset,
+    sampling modes, conditional jump, absolute set \\
+  Scan & separate DSP scan engine & a vector program \\
+  Raster probe & yes, in the DSP & not built in: a GVP program (generator planned) or a Python script \\
+  Predefined modes & STS, Z, PL, LP, SP, TS, TK, AX, GVP & STS, GVP \\
+  Execute action & \texttt{DSP\_VP\_GVP\_EXECUTE} & \texttt{DSP\_VP\_VP\_EXECUTE} \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The Signal Ranger offers more ready-made modes and the raster probe; RPSPMC offers far higher rates, more
+outputs, the absolute set vector and a single engine for everything. On RPSPMC, what the Signal Ranger does in
+the \tab{Z} or \tab{PL} tab is a stored program in the \tab{GVP} table.
+
+\begin{note}[Raster probe on RPSPMC]
+  RPSPMC has no raster probe mode of its own, but nothing stops a vector program from doing the same: a scan
+  line whose vectors pause every few points and run a probe sequence is just a longer program. A dedicated
+  generator for such raster programs -- like the one that writes the scan program -- is planned. Until then, a
+  raster of spectra is easy to run from Python, not in full real time but with full control: move the tip to each
+  point, execute the GVP, wait for it to end, collect the event (section~\ref{sec:gvp:scripts}).
+\end{note}
+
+\section{Example programs}
+\label{sec:gvp:examples}
+
+Values as used on our LT-STM/AFM with RPSPMC; adapt them to your instrument. Rows not listed are empty.
+
+\subsection{Tip conditioning: Z dip}
+
+A controlled indentation into a clean metal area sharpens or reshapes the tip. The bias goes to zero before the
+contact, so no current flows through the contact.
+
+\begin{center}
+\small
+\begin{tabular}{rrrlc}
+  \toprule
+  Row & time & points & change & FB \\
+  \midrule
+  00 & 1\,s & 500 & -- (settle) & on \\
+  01 & 0.2\,s & 100 & $\Delta U = -U_{\mathrm{bias}}$ (to 0\,V) & \\
+  02 & 30\,s & 500 & $\Delta Z = -5$\,\AA\ (into the surface) & \\
+  03 & 0.5\,s & 100 & contact bias (default 0) & \\
+  04 & 30\,s & 500 & $\Delta Z = +5$\,\AA & \\
+  05 & 10\,s & 500 & $\Delta Z = +10$\,\AA\ (retract) & \\
+  06 & 0.1\,s & 500 & undo the contact bias & \\
+  07 & 0.5\,s & 100 & $\Delta U = +U_{\mathrm{bias}}$ (restore) & \\
+  08 & 1\,s & 500 & $\Delta Z = -10$\,\AA & on \\
+  09 & 1\,s & 500 & -- (settle) & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+All $\Delta U$ and $\Delta Z$ add up to zero. Record \gui{Current} and \gui{ZS-Topo} (and the frequency shift on
+an AFM) to see what happened at the contact. Start with shallow dips (1--2\,\AA) and go deeper step by step.
+
+\subsection{Bias pulse}
+
+\begin{center}
+\small
+\begin{tabular}{rrrlc}
+  \toprule
+  Row & time & points & change & FB \\
+  \midrule
+  00 & 0.5\,s & 5000 & -- & on \\
+  01 & 20\,ms & 200 & $\Delta U = -3$\,V, $\Delta Z = -0.4$\,\AA & \\
+  02 & 20\,ms & 200 & -- (hold) & \\
+  03 & 20\,ms & 200 & $\Delta U = +3$\,V, $\Delta Z = +0.4$\,\AA & \\
+  04 & 0.5\,s & 5000 & -- & on \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Frequency shift versus distance: dF(z)}
+
+For an AFM approach curve: feedback held, Z down by $z$ over many points while recording \gui{dFrequency},
+\gui{Current} and \gui{ZS-Topo}, then back up by $z$ (a second, backward curve), then a settle vector with the
+feedback on. Set the plot X axis to \gui{ZS-Topo}. This is the structure of the Signal Ranger \tab{Z} mode. To
+average, close the down and up vectors into a loop: \gui{Nrep} on the up vector, \gui{PCJR}~$=-2$.
+
+\subsection{I(V) spectroscopy}
+
+Use the \tab{STS} tab (above), with \gui{Feedback On} unchecked and a few hundred points; for dI/dV, record the
+lock-in output (modulation on the bias, chapter~\ref{ch:hardware}). Set \gui{\#IV sets} for repeated curves and
+use \gui{Avg} on the \tab{Graphs} tab.

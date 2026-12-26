@@ -7,8 +7,19 @@ LuaLaTeX book in the same style as the Local Microscope Copilot manual
 Build: `make` (needs TeX Live with LuaLaTeX, plex-otf, fontawesome5, tcolorbox). Build out of tree to keep the
 repo clean, e.g. `latexmk -lualatex -outdir=/tmp/gxsm4man gxsm4_manual.tex`.
 
-Status (2026-12-22): skeleton only. Every section holds a `planned` box ("To be written") with its intended
-content; replace the box when the section is written.
+Status (2026-12-24): written -- preface (original Gxsm history, continued), ch_intro, ch_install, ch_start
+(main window, channels, Channel Selector, data sources), ch_math, ch_architecture (layers, plug-ins, HwI,
+scan data flow, new HwI), ch_scan, ch_probe, ch_views, ch_data, ch_pyremote, ch_hardware (RPSPMC in detail, SR, simulator). The other chapters still hold `planned`
+boxes ("To be written"); replace a box when the section is written.
+
+Keep up to date:
+- Dependencies are listed in four places: the top-level README.md, debian/control (+ control_ubuntu*),
+  meson.build (+ plug-ins/*/meson.build) and ch_install.tex. Change them together; ch_install.tex carries the
+  date of the last check (Debian testing + the PPA ppa:totto/gxsm).
+- The preface is a running history: add a new entry at the end for each major step (same form as the others).
+- RPSPMC labels, tabs and remote ids in ch_hardware.tex follow rpspmc_control.cpp / rpspmc_pacpll.cpp; recheck
+  them when the GUI changes. Screenshots in figures/live/ come from `tools/take_screenshots.py` (read-only on
+  the live instance).
 
 ## Plan
 

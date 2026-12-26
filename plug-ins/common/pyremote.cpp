@@ -43,7 +43,7 @@
 % PlugInAuthorEmail: stefan_fkp@users.sf.net
 % PlugInMenuPath: Tools/Pyremote Console
 % PlugInStatus: current
-% PlugInReviewed: 2026-12-22
+% PlugInReviewed: 2026-12-24
 
 % PlugInDescription
 This plug-in embeds a Python 3 interpreter into GXSM4 and provides the \texttt{gxsm} module
@@ -77,62 +77,94 @@ python3 -m venv ~/.gxsm4/pyaction/GxsmPythonVenv
 
 % OptPlugInSection: Reference
 
-The \texttt{gxsm} module provides the following functions (see \verb+gxsm.help()+ for the
-exact argument lists). Channel numbers count from 0, while the GXSM4 GUI numbers channels from 1.
+The \texttt{gxsm} module provides the following functions; \verb+print(gxsm.help())+ shows them with their
+argument lists. Channel numbers count from 0, while the GXSM4 GUI numbers channels from 1 (channel 1 in the
+Channel Selector is \texttt{ch=0}). Most functions return $-1$ on error.
 
-\begin{longtable}{p{0.36\linewidth}p{0.58\linewidth}} \hline
+\begin{longtable}{p{0.37\linewidth}p{0.57\linewidth}} \hline
 \multicolumn{2}{l}{\GxsmEmph{Entries and actions}}\\
+\texttt{help()}                 & List all functions with signature and a short description.\\
 \texttt{set(id, 'value')}       & Set a remote enabled entry; the value is a string and may include a unit.\\
 \texttt{get(id)}                & Get the entry value as number (in the entry's unit).\\
 \texttt{gets(id)}               & Get the entry text as string, including the unit.\\
 \texttt{list\_refnames()}       & List all entry ids.\\
-\texttt{action(id)}             & Trigger a remote enabled button or remote action.\\
-\texttt{list\_actions()}        & List all remote action ids.\\
-\texttt{signal\_emit(key)}      & Activate a menu action by its action key (see table below).\\
-\texttt{rtquery(what)}          & Real time query to the active HwI; returns three values (more for some queries).\\
-\texttt{y\_current()}           & Current scan line index of a scan in progress.\\
-\texttt{moveto\_scan\_xy(x,y)}  & Move the tip to the scan coordinate x, y.\\ \hline
+\texttt{action(id)}             & Trigger a remote enabled button, check button or remote action.\\
+\texttt{list\_actions()}        & List all action ids.\\
+\texttt{signal\_emit(key)}      & Activate a menu entry by its action key (see the table below).\\
+\texttt{rtquery(q)}             & Real-time query to the hardware interface, \texttt{q} one of
+  \texttt{X}, \texttt{Y}, \texttt{Z}, \texttt{xy}, \texttt{zxy} (position), \texttt{o} (offsets),
+  \texttt{f} (frequency shift), \texttt{s} (status), \texttt{i} (current), \texttt{U} (bias); returns three values.\\
+\texttt{y\_current()}           & Current line of a scan in progress.\\
+\texttt{moveto\_scan\_xy(x, y)} & Move the tip to the scan coordinate x, y.\\ \hline
 \multicolumn{2}{l}{\GxsmEmph{Scan control}}\\
-\texttt{startscan()}, \texttt{stopscan()} & Start / stop a scan.\\
-\texttt{waitscan(blocking)}     & Returns $-1$ if no scan is in progress, else the current line index.\\
-\texttt{scaninit()}, \texttt{scanupdate()}, \texttt{scanylookup()}, \texttt{scanline()} & Low level scan setup calls.\\ \hline
+\texttt{startscan()}, \texttt{stopscan()} & Start / stop a scan (same as the toolbar buttons).\\
+\texttt{waitscan(blocking)}     & $-1$ if no scan is in progress, else the current line. With \texttt{blocking=1}
+  (or no argument) it returns only when the scan has ended and blocks all other Python code until then; a loop
+  with \texttt{waitscan(0)} and \texttt{time.sleep()} is better.\\
+\texttt{scaninit()}, \texttt{scanupdate()}, \texttt{scanylookup()}, \texttt{scanline()} & Low level scan
+  setup calls (older hardware interfaces).\\ \hline
 \multicolumn{2}{l}{\GxsmEmph{Files}}\\
 \texttt{save()}                 & Auto save all scan channels.\\
-\texttt{autosave()}, \texttt{autoupdate()} & Auto save / update scans; return the current line and file name(s).\\
+\texttt{autosave()}, \texttt{autoupdate()} & Auto save / update the scans; while scanning they return the current
+  line and the file name(s).\\
 \texttt{saveas(ch, 'file.nc')}  & Save channel ch as file.\\
 \texttt{load(ch, 'file.nc')}    & Load a file into channel ch.\\
-\texttt{import(ch, file)}, \texttt{export(ch, file)} & Import / export using the file format plug-ins.\\
-\texttt{save\_drawing(ch, t, l, file)} & Save the channel view as png, pdf or svg.\\ \hline
+\texttt{import(ch, file)}, \texttt{export(ch, file)} & Import / export with the file format plug-ins.\\
+\texttt{save\_drawing(ch, t, l, file)} & Save the channel view (time t, layer l) as png, pdf or svg.\\ \hline
 \multicolumn{2}{l}{\GxsmEmph{Channels and views}}\\
+\texttt{chinfo(ch)}             & Read-only channel setup as dict: mode, view, scan direction, auto save flag
+  (\texttt{as}), data source (\texttt{source}: the HwI signal name, \texttt{source\_label},
+  \texttt{source\_unit}, \texttt{source\_mask}), title, Z unit, file name, \dots;
+  \texttt{chinfo()} or \texttt{chinfo(-1)} returns a list for all channels. Use it to find the channel of a
+  signal by name instead of relying on channel numbers.\\
 \texttt{chfname(ch)}            & File name of channel ch.\\
-\texttt{chinfo(ch)}             & Read-only channel setup as dict (mode, view, scan direction, auto save flag, source signal name, label, unit, title, Z unit, file name, \dots); \texttt{chinfo()} returns a list for all channels.\\
-\texttt{chmodea(ch)}, \texttt{chmodex(ch)}, \texttt{chmodem(ch)}, \texttt{chmoden(ch,n)}, \texttt{chmodeno(ch)} & Set channel mode: active, X, math, data channel X+n, no.\\
-\texttt{chview1d(ch)}, \texttt{chview2d(ch)}, \texttt{chview3d(ch)} & Set the view mode.\\
+\texttt{chmodea(ch)}, \texttt{chmodex(ch)}, \texttt{chmodem(ch)} & Set the channel mode to Active, X, Math.\\
+\texttt{chmoden(ch, n)}         & Set the channel mode to data source number n: the n-th signal after the five
+  channel modes in the Channel Selector's Mode list, counted from 1 (the Info column shows the HwI position,
+  n$-$1).\\
+\texttt{chmodeno(ch)}, \texttt{chview1d(ch)}, \texttt{chview2d(ch)}, \texttt{chview3d(ch)} & Currently without
+  effect (disabled because changing the view from a script thread is not safe); return 0.\\
 \texttt{set\_view\_indices(ch, t, l)} & Set the displayed time and layer index.\\
 \texttt{autodisplay()}          & Auto display the active channel.\\
 \texttt{quick()}, \texttt{direct()}, \texttt{log()} & Set the display mode of the active channel.\\
-\texttt{crop(src, dst)}         & Crop.\\
-\texttt{unitbz()}, \texttt{unitvolt()}, \texttt{unitev()}, \texttt{units()} & SPA-LEED unit selection.\\ \hline
+\texttt{crop(src, dst)}         & Crop the rectangle selected in channel src into channel dst; dst becomes the active channel.\\
+\texttt{unitbz()}, \texttt{unitvolt()}, \texttt{unitev()}, \texttt{units()} & SPA-LEED unit selection.\\
+\texttt{list\_windows()}        & Titles of all visible GXSM4 windows (read-only).\\
+\texttt{screenshot\_window(regex, file.png[, scale])} & Save a PNG of the first visible window whose title
+  matches the regular expression (read-only, used for the manual). Returns 0 on success, $-1$ bad arguments,
+  $-2$ no matching window, $-3$ window has no size, $-4$ empty snapshot, $-5$ rendering failed,
+  $-6$ PNG not written.\\ \hline
 \multicolumn{2}{l}{\GxsmEmph{Data access}}\\
 \texttt{createscan(...)}, \texttt{createscanf(...)} & Create a scan from an integer / float array (see below).\\
 \texttt{get\_geometry(ch)}      & [rx, ry, x0, y0, alpha].\\
 \texttt{get\_differentials(ch)} & [dx, dy, dz, dl].\\
 \texttt{get\_dimensions(ch)}    & [nx, ny, nv, nt].\\
-\texttt{get\_instrument\_gains()} & Current instrument gain settings.\\
-\texttt{get\_data\_pkt(ch,x,y,v,t)}, \texttt{put\_data\_pkt(value,ch,x,y,v,t)} & Read / write one data value.\\
-\texttt{get\_slice(ch,v,t,yi,yn)}, \texttt{get\_slice\_v(ch,x,t,yi,yn)} & Get lines yi \dots yi+yn as numpy array.\\
-\texttt{get\_probe\_event(ch, n)} & Probe event data (sets, labels, units, position) attached to the scan.\\
-\texttt{get\_x|y|v\_lookup(ch,i)}, \texttt{set\_x|y|v\_lookup(ch,i,v)} & Index to world coordinate mapping.\\
-\texttt{get\_scan\_unit}, \texttt{set\_scan\_unit}, \texttt{set\_scan\_lookup} & Units and lookup of a scan dimension.\\
-\texttt{get\_object(ch, n)}, \texttt{add\_marker\_object(...)}, \texttt{marker\_getobject\_action(...)} & Read / place / manage view objects and markers.\\
+\texttt{get\_instrument\_gains()} & Current instrument gain settings (piezo gains VX, \dots).\\
+\texttt{get\_data\_pkt(ch,x,y,v,t)}, \texttt{put\_data\_pkt(value,ch,x,y,v,t)} & Read / write one data value, raw (not multiplied by dz).\\
+\texttt{get\_slice(ch,v,t,yi,yn)} & Numpy array [line, point] of yn lines from line yi, layer v,
+  time t, multiplied by dz (in the unit of the channel). \texttt{v=-1}, \texttt{t=-1}: as displayed; $-1$ on error.\\
+\texttt{get\_slice\_v(ch,x,t,yi,yn)} & Numpy array [line, layer]: the same across the layers at column x.\\
+\texttt{get\_probe\_event(ch, n)} & [sets, labels, units, position [x, y, ix, iy]] of the n-th probe event of the
+  scan. If n is beyond the last event, returns the number of events; \texttt{n=-99} removes all events.\\
+\texttt{get\_x|y|v\_lookup(ch, i)}, \texttt{set\_x|y|v\_lookup(ch, i, value)} & Index to world coordinate
+  mapping of one index.\\
+\texttt{set\_scan\_lookup(ch, 'X|Y|L', start, end)} & Linear lookup of a whole dimension.\\
+\texttt{get\_scan\_unit(ch, dim)}, \texttt{set\_scan\_unit(ch, dim, unit, label)} & Unit and label of dimension
+  X, Y, Z, L or T.\\
+\texttt{get\_object(ch, n)}     & [type, x, y, \dots] of the n-th object drawn in the channel.\\
+\texttt{add\_marker\_object(ch, label, grp, x, y, size)} & Place a marker or rectangle at pixel coordinates, or at
+  the current tip position with label \texttt{'xy'}.\\
+\texttt{marker\_getobject\_action(ch, id, action)} & \texttt{'REMOVE'}, \texttt{'REMOVE-ALL'},
+  \texttt{'GET\_COORDS'} or \texttt{'SET-OFFSET'} for markers and rectangles.\\
 \texttt{add\_layerinformation(text, ch)} & Add layer information text.\\
 \texttt{set\_global\_share\_parameter(key, x)} & Set a global parameter shared with plug-ins.\\ \hline
 \multicolumn{2}{l}{\GxsmEmph{Misc}}\\
 \texttt{echo(text)}             & Print to the terminal.\\
 \texttt{logev(text)}            & Write to the GXSM4 log file and log monitor.\\
 \texttt{progress(text, f)}      & Progress info: $f<0$ open, $0\dots1$ progress, $f>1$ close.\\
-\texttt{sleep(n)}               & Sleep $n/10$ seconds.\\
-\texttt{set\_sc\_label(id, text)} & Set one of the console's script control labels (1..8).\\
+\texttt{sleep(n)}               & Sleep $n/10$ seconds. Blocks all other Python code meanwhile; use
+  \texttt{time.sleep()} instead.\\
+\texttt{set\_sc\_label(id, text)} & Set the label of a script value, id \texttt{'py-sc01'} \dots{} \texttt{'py-sc20'}.\\
 \texttt{da0(x)}                 & Not available.\\ \hline
 \end{longtable}
 
@@ -204,133 +236,142 @@ slashes and colons replaced by dashes, for example:
 gxsm.signal_emit("math-filter1d-section-Koehler")
 \end{alltt}
 
+The table lists the keys of the plug-ins built in a standard GXSM4 (checked 2026-12-24).
+
 {\small
 \begin{longtable}{l|l}
-Menu Entry & Action Key (\texttt{gxsm.signal\_emit})\\
+Menu entry & Action key (\texttt{gxsm.signal\_emit})\\
 \hline\hline
 \endhead
-Stat Diff & \texttt{math-filter2d-section-Stat-Diff}\\
-to float & \texttt{math-convert-section-to-float}\\
-Z Rescale & \texttt{math-arithmetic-section-Z-Rescale}\\
-Add Trail & \texttt{math-statistics-section-Add-Trail}\\
-OctoCorr & \texttt{math-transformations-section-OctoCorr}\\
-Mul X & \texttt{math-arithmetic-section-Mul-X}\\
-Edge & \texttt{math-filter2d-section-Edge}\\
-Max & \texttt{math-arithmetic-section-Max}\\
-Stepcounter & \texttt{math-statistics-section-Stepcounter}\\
-to double & \texttt{math-convert-section-to-double}\\
-Koehler & \texttt{math-filter1d-section-Koehler}\\
-Histogram & \texttt{math-statistics-section-Histogram}\\
-Line: 2nd order & \texttt{math-background-section-Line--2nd-order}\\
-Despike & \texttt{math-filter2d-section-Despike}\\
-Auto Align & \texttt{math-transformations-section-Auto-Align}\\
-Plane Regression & \texttt{math-background-section-Plane-Regression}\\
-Cross Correlation & \texttt{math-statistics-section-Cross-Correlation}\\
-Z Usr Rescale & \texttt{math-arithmetic-section-Z-Usr-Rescale}\\
-Diff & \texttt{math-filter1d-section-Diff}\\
-T derive & \texttt{math-filter2d-section-T-derive}\\
-Pass CC & \texttt{math-background-section-Pass-CC}\\
-Auto Correlation & \texttt{math-statistics-section-Auto-Correlation}\\
-Rotate 90deg & \texttt{math-transformations-section-Rotate-90deg}\\
-Invert & \texttt{math-arithmetic-section-Invert}\\
-Plane max prop & \texttt{math-background-section-Plane-max-prop}\\
-U to float & \texttt{math-convert-section-U-to-float}\\
-Movie Concat & \texttt{math-transformations-section-Movie-Concat}\\
-Shear Y & \texttt{math-transformations-section-Shear-Y}\\
-NN-distribution & \texttt{math-statistics-section-NN-distribution}\\
-Waterlevel & \texttt{math-background-section-Waterlevel}\\
-Quench Scan & \texttt{math-transformations-section-Quench-Scan}\\
-Div X & \texttt{math-arithmetic-section-Div-X}\\
-Vacancy Line Analysis & \texttt{math-statistics-section-Vacancy-Line-Analysis}\\
-Shear X & \texttt{math-transformations-section-Shear-X}\\
-to complex & \texttt{math-convert-section-to-complex}\\
-make test & \texttt{math-convert-section-make-test}\\
-Spectrocut & \texttt{math-misc-section-Spectrocut}\\
-Log & \texttt{math-arithmetic-section-Log}\\
-Average X Profile & \texttt{math-statistics-section-Average-X-Profile}\\
-Lineinterpol & \texttt{math-filter2d-section-Lineinterpol}\\
-Z drift correct & \texttt{math-background-section-Z-drift-correct}\\
-Line Regression & \texttt{math-background-section-Line-Regression}\\
-SPALEED Simkz & \texttt{math-statistics-section-SPALEED-Simkz}\\
-to byte & \texttt{math-convert-section-to-byte}\\
-Slope Abs & \texttt{math-statistics-section-Slope-Abs}\\
-Small Convol & \texttt{math-filter2d-section-Small-Convol}\\
-to long & \texttt{math-convert-section-to-long}\\
-Multi Dim Transpose & \texttt{math-transformations-section-Multi-Dim-Transpose}\\
-Sub X & \texttt{math-arithmetic-section-Sub-X}\\
-Stop CC & \texttt{math-background-section-Stop-CC}\\
-FT 2D & \texttt{math-filter2d-section-FT-2D}\\
-to short & \texttt{math-convert-section-to-short}\\
-Volume Transform & \texttt{math-transformations-section-Volume-Transform}\\
-Gamma & \texttt{math-background-section-Gamma}\\
-Plane 3 Points & \texttt{math-background-section-Plane-3-Points}\\
-Affine & \texttt{math-transformations-section-Affine}\\
-Shape & \texttt{math-misc-section-Shape}\\
-Sub Const & \texttt{math-background-section-Sub-Const}\\
-Flip Diagonal & \texttt{math-transformations-section-Flip-Diagonal}\\
-Timescale FFT & \texttt{math-background-section-Timescale-FFT}\\
-Layersmooth & \texttt{math-misc-section-Layersmooth}\\
-Lin stat diff & \texttt{math-filter1d-section-Lin-stat-diff}\\
-Smooth & \texttt{math-filter2d-section-Smooth}\\
-Manual Drift Fix/Align & \texttt{math-transformations-section-Manual-Drift-Fix-Align}\\
-Polar Histogramm & \texttt{math-statistics-section-Polar-Histogramm}\\
-feature match & \texttt{math-statistics-section-feature-match}\\
-Angular Analysis & \texttt{math-statistics-section-Angular-Analysis}\\
-Merge V & \texttt{math-transformations-section-Merge-V}\\
-Local height & \texttt{math-filter2d-section-Local-height}\\
-IFT 2D & \texttt{math-filter2d-section-IFT-2D}\\
-Baseinfo & \texttt{math-statistics-section-Baseinfo}\\
-Scale Scan & \texttt{math-transformations-section-Scale-Scan}\\
-Curvature & \texttt{math-filter2d-section-Curvature}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Arithmetic}}\\
+Absolute Value & \texttt{math-arithmetic-section-Absolute-Value}\\
 Add X & \texttt{math-arithmetic-section-Add-X}\\
-Mirror X & \texttt{math-transformations-section-Mirror-X}\\
-Merge H & \texttt{math-transformations-section-Merge-H}\\
-feature recenter & \texttt{math-statistics-section-feature-recenter}\\
-Shift-Area & \texttt{math-transformations-section-Shift-Area}\\
-Workfuncextract & \texttt{math-misc-section-Workfuncextract}\\
-t dom filter & \texttt{math-filter1d-section-t-dom-filter}\\
-SPALEED Sim. & \texttt{math-statistics-section-SPALEED-Sim.}\\
-Slope Dir & \texttt{math-statistics-section-Slope-Dir}\\
-Reverse Layers & \texttt{math-transformations-section-Reverse-Layers}\\
-Despike & \texttt{math-filter1d-section-Despike}\\
-Rm Line Shifts & \texttt{math-background-section-Rm-Line-Shifts}\\
-Rotate & \texttt{math-transformations-section-Rotate}\\
-Mirror Y & \texttt{math-transformations-section-Mirror-Y}\\
+Div X & \texttt{math-arithmetic-section-Div-X}\\
+Invert & \texttt{math-arithmetic-section-Invert}\\
+Log & \texttt{math-arithmetic-section-Log}\\
+Max & \texttt{math-arithmetic-section-Max}\\
+Mul X & \texttt{math-arithmetic-section-Mul-X}\\
+Sub X & \texttt{math-arithmetic-section-Sub-X}\\
 Z Limiter & \texttt{math-arithmetic-section-Z-Limiter}\\
-AFM Mechanical Simulation & \texttt{math-probe-section-AFM-Mechanical-Simulation}\\
+Z Rescale & \texttt{math-arithmetic-section-Z-Rescale}\\
+Z Usr Rescale & \texttt{math-arithmetic-section-Z-Usr-Rescale}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Background}}\\
+Gamma & \texttt{math-background-section-Gamma}\\
+Line Regression & \texttt{math-background-section-Line-Regression}\\
+Line: 2nd order & \texttt{math-background-section-Line--2nd-order}\\
+Multiply Const & \texttt{math-background-section-Multiply-Const}\\
+Pass CC & \texttt{math-background-section-Pass-CC}\\
+Plane 3 Points & \texttt{math-background-section-Plane-3-Points}\\
+Plane max prop & \texttt{math-background-section-Plane-max-prop}\\
+Plane Regression & \texttt{math-background-section-Plane-Regression}\\
+Rm Line Shifts & \texttt{math-background-section-Rm-Line-Shifts}\\
+Stop CC & \texttt{math-background-section-Stop-CC}\\
+Sub Const & \texttt{math-background-section-Sub-Const}\\
+Timescale FFT & \texttt{math-background-section-Timescale-FFT}\\
+Waterlevel & \texttt{math-background-section-Waterlevel}\\
+Z drift correct & \texttt{math-background-section-Z-drift-correct}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Convert}}\\
+make test & \texttt{math-convert-section-make-test}\\
+to byte & \texttt{math-convert-section-to-byte}\\
+to complex & \texttt{math-convert-section-to-complex}\\
+to double & \texttt{math-convert-section-to-double}\\
+to float & \texttt{math-convert-section-to-float}\\
+to long & \texttt{math-convert-section-to-long}\\
+to short & \texttt{math-convert-section-to-short}\\
+to short fix & \texttt{math-convert-section-to-short-fix}\\
+U to float & \texttt{math-convert-section-U-to-float}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Filter 1D}}\\
+Despike & \texttt{math-filter1d-section-Despike}\\
+Diff & \texttt{math-filter1d-section-Diff}\\
+FT 1d & \texttt{math-filter1d-section-FT-1d}\\
+Koehler & \texttt{math-filter1d-section-Koehler}\\
+Lin stat diff & \texttt{math-filter1d-section-Lin-stat-diff}\\
+Repair & \texttt{math-filter1d-section-Repair}\\
+t dom filter & \texttt{math-filter1d-section-t-dom-filter}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Filter 2D}}\\
+Curvature & \texttt{math-filter2d-section-Curvature}\\
+Despike & \texttt{math-filter2d-section-Despike}\\
+Edge & \texttt{math-filter2d-section-Edge}\\
+FT 2D & \texttt{math-filter2d-section-FT-2D}\\
+IFT 2D & \texttt{math-filter2d-section-IFT-2D}\\
+Lineinterpol & \texttt{math-filter2d-section-Lineinterpol}\\
+Local height & \texttt{math-filter2d-section-Local-height}\\
+Normal\_Z & \texttt{math-filter2d-section-Normal\_Z}\\
+Small Convol & \texttt{math-filter2d-section-Small-Convol}\\
+Smooth & \texttt{math-filter2d-section-Smooth}\\
+Stat Diff & \texttt{math-filter2d-section-Stat-Diff}\\
+T derive & \texttt{math-filter2d-section-T-derive}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Misc}}\\
+Layersmooth & \texttt{math-misc-section-Layersmooth}\\
+Make Volume & \texttt{math-misc-section-Make-Volume}\\
+Minzlayer & \texttt{math-misc-section-Minzlayer}\\
+PSD Add & \texttt{math-misc-section-PSD-Add}\\
+Shape & \texttt{math-misc-section-Shape}\\
+Spectrocut & \texttt{math-misc-section-Spectrocut}\\
+Workfuncextract & \texttt{math-misc-section-Workfuncextract}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Probe}}\\
 Image Extract & \texttt{math-probe-section-Image-Extract}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Statistics}}\\
+Add Trail & \texttt{math-statistics-section-Add-Trail}\\
+Angular Analysis & \texttt{math-statistics-section-Angular-Analysis}\\
+Auto Correlation & \texttt{math-statistics-section-Auto-Correlation}\\
+Average X Profile & \texttt{math-statistics-section-Average-X-Profile}\\
+Cross Correlation & \texttt{math-statistics-section-Cross-Correlation}\\
+feature match (OpenCV build only) & \texttt{math-statistics-section-feature-match}\\
+feature recenter (OpenCV build only) & \texttt{math-statistics-section-feature-recenter}\\
+Histo HOP & \texttt{math-statistics-section-Histo-HOP}\\
+Histogram & \texttt{math-statistics-section-Histogram}\\
+NN-distribution & \texttt{math-statistics-section-NN-distribution}\\
+Polar Histogramm & \texttt{math-statistics-section-Polar-Histogramm}\\
+Slope Abs & \texttt{math-statistics-section-Slope-Abs}\\
+Slope Dir & \texttt{math-statistics-section-Slope-Dir}\\
+SPALEED Sim. & \texttt{math-statistics-section-SPALEED-Sim.}\\
+SPALEED Simkz & \texttt{math-statistics-section-SPALEED-Simkz}\\
+Stepcounter & \texttt{math-statistics-section-Stepcounter}\\
+Vacancy Line Analysis & \texttt{math-statistics-section-Vacancy-Line-Analysis}\\
+\multicolumn{2}{l}{\GxsmEmph{Math/Transformations}}\\
+Affine & \texttt{math-transformations-section-Affine}\\
+Auto Align & \texttt{math-transformations-section-Auto-Align}\\
+Flip Diagonal & \texttt{math-transformations-section-Flip-Diagonal}\\
+Manual Drift Fix/Align & \texttt{math-transformations-section-Manual-Drift-Fix-Align}\\
+Merge H & \texttt{math-transformations-section-Merge-H}\\
+Merge V & \texttt{math-transformations-section-Merge-V}\\
+Mirror X & \texttt{math-transformations-section-Mirror-X}\\
+Mirror Y & \texttt{math-transformations-section-Mirror-Y}\\
+Movie Concat & \texttt{math-transformations-section-Movie-Concat}\\
+Multi Dim Transpose & \texttt{math-transformations-section-Multi-Dim-Transpose}\\
+OctoCorr & \texttt{math-transformations-section-OctoCorr}\\
+Quench Scan & \texttt{math-transformations-section-Quench-Scan}\\
+Reverse Layers & \texttt{math-transformations-section-Reverse-Layers}\\
+Rotate & \texttt{math-transformations-section-Rotate}\\
+Rotate 90deg & \texttt{math-transformations-section-Rotate-90deg}\\
+Scale Scan & \texttt{math-transformations-section-Scale-Scan}\\
+Shear X & \texttt{math-transformations-section-Shear-X}\\
+Shear Y & \texttt{math-transformations-section-Shear-Y}\\
+Shift-Area & \texttt{math-transformations-section-Shift-Area}\\
+Unwrap & \texttt{math-transformations-section-Unwrap}\\
+Volume Transform & \texttt{math-transformations-section-Volume-Transform}\\
 \hline
-PNG & \texttt{file-import-section-PNG}\\
-PNG & \texttt{file-export-section-PNG}\\
-WIP & \texttt{file-import-section-WIP}\\
-WIP & \texttt{file-export-section-WIP}\\
-primitive auto & \texttt{file-import-section-primitive-auto}\\
-primitive auto & \texttt{file-export-section-primitive-auto}\\
-UKSOFT & \texttt{file-import-section-UKSOFT}\\
-UKSOFT & \texttt{file-export-section-UKSOFT}\\
-PsiHDF & \texttt{file-import-section-PsiHDF}\\
-PsiHDF & \texttt{file-export-section-PsiHDF}\\
-WSxM & \texttt{file-import-section-WSxM}\\
-WSxM & \texttt{file-export-section-WSxM}\\
-RHK-200 & \texttt{file-import-section-RHK-200}\\
-RHK SPM32 & \texttt{file-import-section-RHK-SPM32}\\
-RHK SPM32 & \texttt{file-export-section-RHK-SPM32}\\
+\multicolumn{2}{l}{\GxsmEmph{File/Import, File/Export}}\\
+ASCII & \texttt{file-import-section-ASCII}, \texttt{file-export-section-ASCII}\\
+Binary & \texttt{file-import-section-Binary}, \texttt{file-export-section-Binary}\\
+Cube & \texttt{file-import-section-Cube}, \texttt{file-export-section-Cube}\\
+G-dat & \texttt{file-import-section-G-dat}, \texttt{file-export-section-G-dat}\\
+GME Dat & \texttt{file-import-section-GME-Dat}, \texttt{file-export-section-GME-Dat}\\
 Nano Scope & \texttt{file-import-section-Nano-Scope}\\
 Omicron Scala & \texttt{file-import-section-Omicron-Scala}\\
-UK2k & \texttt{file-import-section-UK2k}\\
-Vis5D & \texttt{file-import-section-Vis5D}\\
-Vis5D & \texttt{file-export-section-Vis5D}\\
-G-dat & \texttt{file-import-section-G-dat}\\
-G-dat & \texttt{file-export-section-G-dat}\\
+PNG & \texttt{file-import-section-PNG}, \texttt{file-export-section-PNG}\\
+primitive auto & \texttt{file-import-section-primitive-auto}, \texttt{file-export-section-primitive-auto}\\
+PsiHDF & \texttt{file-import-section-PsiHDF}, \texttt{file-export-section-PsiHDF}\\
+Quicktime & \texttt{file-import-section-Quicktime}, \texttt{file-export-section-Quicktime}\\
+RHK-200 & \texttt{file-import-section-RHK-200}\\
+RHK SPM32 & \texttt{file-import-section-RHK-SPM32}, \texttt{file-export-section-RHK-SPM32}\\
 SDF & \texttt{file-import-section-SDF}\\
-GME Dat & \texttt{file-import-section-GME-Dat}\\
-GME Dat & \texttt{file-export-section-GME-Dat}\\
-ASCII & \texttt{file-import-section-ASCII}\\
-ASCII & \texttt{file-export-section-ASCII}\\
-SPA4-d2d & \texttt{file-import-section-SPA4-d2d}\\
-SPA4-d2d & \texttt{file-export-section-SPA4-d2d}\\
-Quicktime & \texttt{file-import-section-Quicktime}\\
-Quicktime & \texttt{file-export-section-Quicktime}\\
+SPA4-d2d & \texttt{file-import-section-SPA4-d2d}, \texttt{file-export-section-SPA4-d2d}\\
+UKSOFT-LEEM & \texttt{file-import-section-UKSOFT-LEEM}, \texttt{file-export-section-UKSOFT-LEEM}\\
+Vis5D & \texttt{file-import-section-Vis5D}, \texttt{file-export-section-Vis5D}\\
+WIP & \texttt{file-import-section-WIP}, \texttt{file-export-section-WIP}\\
+WSxM & \texttt{file-import-section-WSxM}, \texttt{file-export-section-WSxM}\\
 \end{longtable}
 }
 
@@ -339,7 +380,9 @@ Quicktime & \texttt{file-export-section-Quicktime}\\
 Action scripts are Python files in \GxsmFile{\textasciitilde/.gxsm4/pyaction/}. They are run by
 name: the scan view popup menu entries SF1 \dots SF12 run \GxsmFile{sf1.py} \dots
 \GxsmFile{sf12.py}, and after a scan channel is auto saved the script
-\GxsmFile{auto-save-chNN.py} (NN = channel number) is run if it exists.
+\GxsmFile{auto-save-chNN.py} is run if it exists, with NN the channel index counted from 00
+(channel 1 in the GUI runs \GxsmFile{auto-save-ch00.py}). In a scan window, Shift-F1 \dots{} Shift-F12 run
+\GxsmFile{sf1.py} \dots{} \GxsmFile{sf12.py} as well.
 Use the console menu \GxsmMenu{Action Scripts} to open (and create from a template) the scan
 action scripts, the VP init scripts (\GxsmFile{vp-*-initial.py}), control and data analysis
 script templates, and the libraries.
@@ -350,7 +393,8 @@ when opened for the first time. A script includes a library with a comment line
 \begin{alltt}
 #GXSM_USE_LIBRARY <gxsm4-lib-utils>
 \end{alltt}
-which is replaced by the library source before the script runs (nested includes work).
+which is replaced by the library source before the script runs (nested includes work). This applies to scripts
+run from the console, not to action scripts.
 More example scripts are in the source tree in
 \GxsmFile{plug-ins/common/pyremote-gxsm-lib-script-collection/}.
 
@@ -362,13 +406,19 @@ The external process writes the method name and its pickled arguments into the b
 GXSM4 and reads the pickled result back. \GxsmFile{pyremote-tools/gxsm4process.py} wraps this
 in the class \texttt{gxsm\_process}, which offers the same functions as the embedded
 \texttt{gxsm} module, so most scripts run inside and outside of GXSM4. With the RPSPMC it also
-maps the monitor block \GxsmFile{gxsm4rpspmc\_monitors}.
+maps the monitor block \GxsmFile{gxsm4rpspmc\_monitors} with the live values of the controller
+(positions, bias, current, PAC-PLL and Z servo values), which can be read without any call into GXSM4.
+The read-only functions \texttt{chinfo}, \texttt{list\_windows} and \texttt{screenshot\_window} are made for
+such external clients: the manual's screenshot tool (\GxsmFile{docs/manual/tools/take\_screenshots.py}) and the
+Local Microscope Copilot (Olli) use them.
 
 \begin{caution}
 GXSM4 owns the shared memory segments: external clients must not close or unlink them.
 Keep calls sequential (\texttt{gxsm4process.py} serializes them with a lock file and a minimum
 interval) and do not poll in bursts while an action is running.
 PySHM is not started for a second instance (\texttt{gxsm4 -s}).
+An external client maps the segments when it starts; after GXSM4 is restarted, restart the client too, or it
+keeps reading the old, frozen data.
 \end{caution}
 
 % OptPlugInConfig
@@ -387,9 +437,11 @@ wanted results. Remember that channel counting in scripts begins with 0.
 Most functions return $-1$ on error; check critical calls.
 
 The view functions \texttt{quick}, \texttt{direct}, \texttt{log}
-change the view mode, but not the button in the main window.
+change the display mode, but not the corresponding menu state. \texttt{chmodeno} and the \texttt{chview*}
+functions are disabled for now.
 
-Use \texttt{gxsm.sleep()} for waiting in scripts.
+Use \texttt{time.sleep()} for waiting in scripts, not \texttt{gxsm.sleep()} or a blocking \texttt{waitscan()}:
+these stop all other Python code, and Abort Script pressed meanwhile can freeze GXSM4.
 
 % OptPlugInHints
 If you write a particularly interesting remote script, please give it back

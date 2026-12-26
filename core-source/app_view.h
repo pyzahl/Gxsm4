@@ -107,6 +107,11 @@ public:
 
         static void events_probe_callback (GtkWidget *widget, gpointer user_data);
         static void events_user_callback (GtkWidget *widget, gpointer user_data);
+        // Events menu "Show Probe" / "Show User": toggle the side pane "Show" check buttons
+        static void events_probe_action_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data);
+        static void events_user_action_callback (GSimpleAction *action, GVariant *parameter, gpointer user_data);
+        void events_show_status (gchar type, gboolean show);
+        void events_sync_action_state (const gchar *action_name, gboolean show);
 
         static void events_labels_callback (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
         static void events_verbose_callback (GSimpleAction *simple, GVariant *parameter, gpointer user_data);
@@ -385,6 +390,9 @@ private:
         GtkWidget* tog_average;
         GtkWidget* tog_probe_events;
         GtkWidget* tog_user_events;
+        GtkWidget* side_pane_tab_probe_events; // notebook pages, for Events menu -> open tab
+        GtkWidget* side_pane_tab_user_events;
+        void show_side_pane_tab (GtkWidget *page);
         GtkWidget* control_box;
 
         GtkWidget* pe_info[5];

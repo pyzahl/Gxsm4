@@ -1,28 +1,111 @@
 \chapter{What GXSM4 is}
 \label{ch:intro}
 
-GXSM4 (Gnome X Scanning Microscopy) controls scanning probe instruments, acquires multi-dimensional data (up to 4D: image, layers, time) and visualizes and analyses it. It is a GTK4 application ported from Gxsm3.
+GXSM -- Gnome X Scanning Microscopy -- is a graphical interface for any kind of 2D, layered and timed (up to 4D)
+data acquisition, especially designed for scanning probe microscopy. It controls the instrument, acquires the
+data, shows it while it comes in, and analyses it afterwards. GXSM4 is the GTK4 generation of the program,
+ported from Gxsm3.
 
 \section{Overview}
 
-\begin{planned}
-  What GXSM4 does; supported instrument types (STM, AFM, SPA-LEED, ...); history Gxsm $\to$ Gxsm3 $\to$ GXSM4.
-\end{planned}
+The aim of the project is a versatile control system for all kinds of scanning probe instruments: STM and AFM in
+the first place, but also SPA-LEED and other methods. What all of them have in common is the acquisition of data
+by scanning points sequentially in the XY plane, and that is what GXSM is built around.
+
+GXSM4 offers:
+
+\begin{itemize}
+  \item \textbf{Instrument control} through a hardware interface plug-in: today mainly RPSPMC, the FPGA SPM
+    controller on a RedPitaya, and the SoftdB Signal Ranger MK2/MK3 DSP boards.
+  \item \textbf{Multi-channel acquisition}: many signals recorded at the same time, in both scan directions.
+  \item \textbf{Multi-dimensional data}: each channel holds images with layers (for example bias values) and time
+    frames (movies), plus events such as spectra (probe data) tied to a position and time.
+  \item \textbf{Views}: 2D images with on-the-fly display transforms, line profiles, and an OpenGL 3D view.
+  \item \textbf{Analysis}: about a hundred math plug-ins (background, filters, transforms, statistics, \ldots).
+  \item \textbf{Files}: NetCDF as the native format, import and export of many foreign formats.
+  \item \textbf{Python}: an embedded console and scripting interface that reaches nearly every control, plus
+    tools that talk to a running GXSM4 from outside.
+\end{itemize}
+
+GXSM4 is free software under the GNU General Public License. It is developed on GitHub
+(\url{https://github.com/pyzahl/Gxsm4}); the historic web site and forums are at \url{http://gxsm.sf.net}.
 
 \section{Main concepts}
+\label{sec:concepts}
 
-\begin{planned}
-  Scan channels, the master channel, data sources from the hardware interface (HwI), layers and time frames, probe events, plug-ins.
-\end{planned}
+A few ideas run through the whole program and through this manual:
+
+\begin{description}
+  \item[Channels.] GXSM keeps data in channels (up to 30). A channel is a slot that holds one scan with its
+    window. Channels serve three purposes: they are the targets for data coming from the instrument, they hold
+    loaded files for comparison, and they are the history of an analysis, because a math operation never
+    overwrites its source but puts the result into another channel. See section~\ref{sec:channels}.
+  \item[The active channel.] One channel is \gui{Active}. Math operations work on it, and many tools refer to
+    it.
+  \item[Signals and data sources.] What can be measured is defined by the instrument, not by GXSM: ADC inputs,
+    control values such as Z or bias, values computed in real time (frequency shift, phase, lock-in, \ldots),
+    monitors, time. The instrument need not even be a scanning probe microscope -- anything that scans works. The
+    hardware interface describes each signal with a name, a unit and a conversion factor, and offers a fixed
+    set of \emph{positions} through which signals are recorded. Some positions are fixed, others can be switched
+    to one of many signals (multiplexed). In the Channel Selector you assign positions to channels before a scan
+    (section~\ref{sec:signals}, figure~\ref{fig:signals}).
+  \item[The hardware interface (HwI).] GXSM itself is hardware independent. One HwI plug-in, chosen at start,
+    does all the low level work for a particular controller and provides its control windows.
+  \item[Plug-ins.] Almost everything beyond the core is a plug-in: the hardware interfaces, scan control,
+    the math, file import/export, the Python console. Plug-ins register themselves in the menus.
+  \item[Scans, layers, time, events.] One scan is a 2D data field of a given type, extended by layers and time
+    frames. Events (a bias change, a spectrum taken at a point) are attached to the scan with their position and
+    time.
+\end{description}
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[font=\small, node distance=4mm,
+      box/.style={draw=rule, rounded corners=2pt, align=center, inner sep=4pt, fill=white},
+      arr/.style={-{Stealth[length=2mm]}, thick}]
+    \node[box, text width=3.0cm] (sig) {\textbf{Instrument signals}\\[2pt] ADCs, Z, bias, PLL, lock-in,
+      Kelvin, filters, monitors, time \ldots\\ \footnotesize (tens of them)};
+    \node[box, text width=2.6cm, right=12mm of sig, yshift=12mm] (fix) {\textbf{fixed positions}\\ \footnotesize
+      always the same signal};
+    \node[box, text width=2.6cm, right=12mm of sig, yshift=-12mm] (mux) {\textbf{MUX positions}\\ \footnotesize
+      one signal each, chosen before a run};
+    \node[box, text width=2.7cm, right=12mm of fix, yshift=-12mm] (hwi) {\textbf{HwI signal list}\\
+      \footnotesize name, unit, factor, mask or index};
+    \node[box, text width=2.3cm, right=10mm of hwi, yshift=8mm] (ch) {\textbf{Channels}\\ \footnotesize scan
+      images};
+    \node[box, text width=2.3cm, right=10mm of hwi, yshift=-8mm] (gr) {\textbf{Graphs}\\ \footnotesize probe
+      (GVP) data};
+    \draw[arr] (sig.east) -- ++(4mm,0) |- (fix.west);
+    \draw[arr] (sig.east) -- ++(4mm,0) |- (mux.west);
+    \draw[arr] (fix.east) -- ++(4mm,0) |- (hwi.west);
+    \draw[arr] (mux.east) -- ++(4mm,0) |- (hwi.west);
+    \draw[arr] (hwi.east) -- ++(4mm,0) |- (ch.west);
+    \draw[arr] (hwi.east) -- ++(4mm,0) |- (gr.west);
+  \end{tikzpicture}
+  \caption{From the instrument to the channels: many signals, a fixed number of positions -- some fixed, some
+    multiplexed -- described by the hardware interface and assigned to channels (scans) or graphs (probes).}
+  \label{fig:signals}
+\end{figure}
 
 \section{Hardware at a glance}
 
-\begin{planned}
-  RPSPMC (FPGA SPM controller on a RedPitaya, current main target), SoftdB Signal Ranger MK2/MK3 DSP boards, the simulator.
-\end{planned}
+\begin{description}
+  \item[RPSPMC] The current main target: a complete SPM controller in the FPGA of a RedPitaya, with 20-bit
+    output DACs, 24-bit inputs, the 125\,MHz PAC-PLL for non-contact AFM, lock-in, and the general vector
+    program (GVP) engine that runs scans, spectroscopy and coarse motion. GXSM4 reaches it over the network.
+  \item[Signal Ranger MK2/MK3] SoftdB DSP boards with the A810 analog module (and the MK3 PLL option), connected
+    by USB. Still fully supported, no longer developed further.
+  \item[Simulator] \file{spm\_simulator\_hwi} produces data without hardware, for tests and training.
+  \item[No hardware] \cmd{gxsm4 -h no} runs GXSM4 for data analysis only.
+\end{description}
 
 \section{How this manual is organized}
 
-\begin{planned}
-  Part I: using GXSM4; Part II: instrument and setup; appendices: plug-in and remote-id reference.
-\end{planned}
+Part~I is about using GXSM4: installing it, a first session with channels and scans, scan control, probing,
+views, the data model, math, files and Python. Part~II covers the instrument side: how hardware interfaces and
+plug-ins are built, the RPSPMC and Signal Ranger interfaces, settings and the window management. The appendices
+hold the plug-in reference, generated from the plug-in sources, the reference of remote ids, and
+troubleshooting.
+
+The Local Microscope Copilot (``Olli'') has its own manual in
+\file{pyremote-tools/local\_microscope\_copilot/docs/manual}.

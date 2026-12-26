@@ -1,28 +1,363 @@
 \chapter{Hardware interfaces}
 \label{ch:hardware}
 
-The hardware interface (HwI) plug-ins.
+The hardware interfaces (HwI) in use with GXSM4. How a HwI works in general is explained in
+chapter~\ref{ch:architecture}; choose one in the preferences (\gui{Hardware/Card}) or with \cmd{gxsm4 -h <name>}.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{llL}
+  \toprule
+  Hardware name & Plug-in & Controller \\
+  \midrule
+  \cmd{RPSPMC:SPM} & \file{rpspmc\_pacpll} & RPSPMC, FPGA SPM controller on a RedPitaya (network) \\
+  \cmd{SRangerMK2:SPM} & \file{sranger\_mk2\_hwi} & SoftdB Signal Ranger MK2/MK3 with A810 (USB) \\
+  \cmd{SPM-SIM:SPM} & \file{spm\_simulator\_hwi} & simulator, no hardware \\
+  \cmd{no} & -- & no hardware, data analysis only \\
+  \bottomrule
+\end{tabularx}
+\end{center}
 
 \section{RPSPMC}
+\label{sec:rpspmc}
 
-\begin{planned}
-  FPGA SPM controller on a RedPitaya: connection, PAC-PLL, streaming, GVP, GVP mover.
-\end{planned}
+RPSPMC is a complete SPM controller in the FPGA of a RedPitaya. One FPGA core holds the Z feedback, the scan and
+offset generation with rotation and slope compensation, the general vector program engine (GVP) that runs scans,
+spectroscopy and coarse motion, a digital lock-in, the 125\,MHz dual PAC-PLL for non-contact AFM (amplitude,
+phase and frequency shift controllers, heterodyne Kelvin control, a pulse former), and the streaming of all
+signals to GXSM. The analog side uses 20-bit AD5791 DACs ($\pm$5\,V) for the outputs and a 24-bit AD4630-24
+($\pm$5\,V) for inputs 3 and 4, next to the RedPitaya's own fast inputs IN1/IN2 ($\pm$1\,V).
+
+\begin{note}[Status]
+  RPSPMC is young: two prototypes are in use in our lab (December 2026). The Signal Ranger boards
+  (section~\ref{sec:sranger}) are the established controllers in labs worldwide.
+\end{note}
+
+\subsection{How GXSM4 talks to RPSPMC}
+
+GXSM4 reaches the RedPitaya over the network with two WebSocket connections:
+
+\begin{itemize}
+  \item port \textbf{9002}: parameters and monitor values as JSON (libsoup-3), and
+  \item port \textbf{9003}: the data stream of the GVP -- scan lines, spectra, fast monitor vectors -- plus
+    status messages (websocketpp).
+\end{itemize}
+
+Before that, GXSM4 asks the web server on the RedPitaya to start the RPSPMC server (HTTP). The plug-in needs
+the build options gsl, libsoup-3 and websocketpp with Boost (section~\ref{sec:install:deps}).
+
+\begin{caution}[HTTP to the RedPitaya can reload the FPGA]
+  Starting the RPSPMC application through the RedPitaya web server -- \gui{Restart} in GXSM4, or opening the
+  RedPitaya web interface in a browser -- reloads the FPGA. All outputs restart, Z and bias jump. Never do this
+  with the tip in tunneling range. To attach to a running controller use \gui{Re-Connect}.
+\end{caution}
+
+\subsection{The windows}
+
+The RPSPMC HwI opens three windows:
+
+\begin{description}
+  \item[RP-SPM Control Window] the SPM controller: feedback, scan, lock-in, spectroscopy, GVP, graphs and the
+    connection (tabs below).
+  \item[RPSPMC PACPLL Control for RedPitaya] the PAC-PLL for non-contact AFM and the oscilloscope.
+  \item[Mover Control] (or \gui{Slider Control}) coarse motion and auto approach, driven by GVP waveforms.
+\end{description}
+
+\phantomsection\label{sec:configmode}
+\begin{note}[Configure mode]
+  Many expert settings are hidden in normal use: CP, Z limits, input offset, transfer mode, move speed, extra GVP
+  columns, the swappable signal selectors and more. Show them with the configure toggle
+  (\gui{Configuration: Enable This} at the top of the window, or \gui{Configure} in the window's menu button).
+\end{note}
+
+\subsection{Connecting}
+\label{sec:rpspmc:connect}
+
+% TODO screenshot: live/rp-spm-control-connect.png is blank (captured while connected); recapture the tab with the log.
+
+On the \tab{RedPitaya Web Socket} tab:
+
+\begin{enumerate}
+  \item Enter the \gui{RedPitaya Address}, a host name such as \file{rp-f05603.local} or an IP address. It is
+    remembered.
+  \item Check \gui{Re-Connect} to attach to an FPGA that is already running (the normal case, for example after
+    restarting GXSM4): GXSM4 reads all settings back from the controller and does not change them.
+    Check \gui{Restart} only for a cold start (first start after power on, or after an FPGA update): the FPGA is
+    reloaded and GXSM4 then sends all its parameters to it.
+  \item Watch the log: the server start, \emph{RedPitaya WebSocket Connected}, the PAC-PLL initialization, the
+    server and FPGA versions (they are checked; an invalid combination is reported as an error), the read-back of
+    the Z servo settings, and finally \emph{Connecting SPMC Data Stream} and the stream thread. \gui{Connect
+    Stream} is checked automatically. The whole procedure takes about ten seconds.
+  \item If the Z polarity of the controller does not agree with the preferences, GXSM4 asks. Answer carefully:
+    the polarity decides whether the feedback moves the tip toward or away from the surface.
+\end{enumerate}
+
+Further on this tab: \gui{DMA rate limit} (how often the stream is read, ms), \gui{Verbosity} and the debug
+levels, \gui{RedPitaya Health}, and the stop button that forces a reset of the GVP.
+
+\begin{caution}[The GVP reset button]
+  The stop button resets the vector program engine after asking. XYZ can jump. Use it only to recover a stuck
+  controller, with the tip retracted.
+\end{caution}
+
+\subsection{Feedback and scan}
+
+\shot{live/rp-spm-control-feedback-scan}{The \tab{Feedback \& Scan} tab in configure mode.}{fig:rpspmc:fbs}
+
+\begin{description}
+  \item[Bias] the sample bias (V).
+  \item[Z-Pos/Setpoint] the Z position reference (\AA) for constant height work; the field on the right shows
+    the actual Z.
+  \item[Z-Servo] which input feeds the current feedback: \gui{IN2-RF-FIR} or the 24-bit input 3 with different
+    filters (\gui{IN3-1MSPS}, \gui{IN3-1M@FIR1024}, \gui{IN3-1M@FIR128}).
+  \item[STM Current] the current setpoint (nA); \gui{In-Offset} compensates the current amplifier offset;
+    \gui{Transfer} is the feedback mode: \gui{OFF}, \gui{LIN} or \gui{LOG} (logarithmic, the usual choice
+    for STM).
+  \item[Fuzzy-Level] constant height with current compliance: with a level above zero the tip stays at
+    \gui{Z-Pos/Setpoint}, and the feedback only acts as a limit when the current exceeds the level. Set the current
+    setpoint a notch below the level.
+  \item[CP, CI] proportional and integral gain of the Z feedback (dB); \gui{Z Upper} and \gui{Z Lower} limit the
+    Z output (V).
+  \item[MoveSpd, ScanSpd] tip speed for moves and for scanning (\AA/s); \gui{Fast Return} is the speed factor
+    for the return line.
+  \item[Slope X, Slope Y] slope compensation; the controller adds the plane to Z in real time.
+  \item[Configure Scan Source GVP MUX Selectors] six slots that choose which of the many internal signals are
+    streamed as \emph{swappable signals} (default: \gui{dFrequency}, \gui{Excitation}, \gui{Phase},
+    \gui{Amplitude}, \gui{dFreq-Control}, \ldots; figure~\ref{fig:rpspmc:mux}). The Channel Selector shows the
+    chosen names.
+  \item[Piezo Drive Settings] the high voltage amplifier gains \gui{VX}, \gui{VY}, \gui{VZ} (and the offset gains
+    if used); they must match the amplifier. They cannot be changed during a scan.
+  \item[Gain Settings] \gui{VG-IVC}: the gain of the current amplifier (V/A), used to convert to nA.
+\end{description}
+
+\subsection{Non-contact AFM: the PAC-PLL}
+
+\shot{live/rpspmc-pacpll-control-for-redpitaya}{The PAC-PLL window.}{fig:rpspmc:pacpll}
+
+The PAC-PLL drives the sensor (for example a qPlus or tuning fork) at its resonance and measures amplitude,
+phase and frequency shift:
+
+\begin{description}
+  \item[RedPitaya PAC Setup] \gui{Frequency}: the reference frequency, the frequency shift is measured against
+    it; \gui{Center}: the result of a tune, \gui{Copy} takes it over; \gui{Volume}: the excitation; \gui{Tau DC},
+    \gui{Tau PAC}: time constants; \gui{Tune dF,Span}: step and span of a frequency sweep.
+  \item[Amplitude Controller] keeps the oscillation amplitude at its \gui{Setpoint} (mV) by adjusting the
+    excitation; \gui{CP gain}, \gui{CI gain}, \gui{Limits}, \gui{Enable}.
+  \item[Phase Controller] the PLL: tracks the resonance by keeping the phase at its setpoint; \gui{Limits} is the
+    frequency window. \gui{DDS Freq} shows the actual frequency, the frequency shift is its difference to the
+    reference.
+  \item[delta Frequency Controller] (shown with \gui{dFreq Control}) regulates on the frequency shift:
+    \gui{Control Z} for FM-AFM topography, \gui{Control Bias} for Kelvin-type bias control. Its output is also
+    available as the signal \gui{dFreq-Control}.
+  \item[Heterodyne Kelvin PAC Controller] a further loop for heterodyne Kelvin probe measurements.
+  \item[Oscilloscope and Data Transfer Control] the operation mode -- \gui{STREAMING OPERATION} in normal use,
+    \gui{RUN TUNE} and variants for a resonance sweep, scope modes -- and the plot selections.
+\end{description}
+
+\begin{tip}[Frequency shift and AFM tip quality]
+  Zero the frequency shift far from the surface by setting \gui{Frequency} to the free resonance (tune, then
+  \gui{Copy}). The frequency shift over the bare metal then measures how sharp the tip is.
+\end{tip}
+
+\subsection{Lock-In and STS}
+
+\tab{Lock-In}: the digital lock-in with its readings (X, Y, magnitude, phase), the \gui{Ref. Frequency}, the
+modulation target (\gui{Modulate}: bias, Z, X or Y scan, outputs A, B) and its volume, sensitivity and phase,
+\gui{Auto Phase}, two biquad filter sections, the input filter of the Z servo, and the RF generator for AM/FM
+modulation.
+
+\tab{STS}: I-V spectroscopy with \gui{Start}, \gui{End}, \gui{Points}, \gui{Slope} and \gui{dZ} (Z change along
+the ramp), \gui{Slope Ramp} for the way to the start bias, and \gui{FB off}. The probe controls are the same on
+the STS and GVP tabs (section~\ref{sec:gvp:controls}): \gui{Execute}, \gui{Plot} and \gui{Save}, and in
+configure mode \gui{Feedback On}, \gui{Dual Mode} (STS only), \gui{Full Ramp}, \gui{Auto Plot}, \gui{Auto
+Save}, \gui{GLock}, \gui{Run Init Script}, \gui{Write Vectors} and \gui{ABORT}.
+
+\subsection{GVP: the general vector program}
+\label{sec:rpspmc:gvp}
+
+The GVP is the heart of RPSPMC; chapter~\ref{ch:probe} explains the concept, the options and examples. A vector
+program is a table of up to 32 vectors; each vector moves the outputs
+linearly by a given change over a number of points in a given time, records the selected signals, and may
+repeat or jump back. The columns of the \tab{GVP} tab:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Column & Meaning \\
+  \midrule
+  \gui{VP-dU} & bias change (V) \\
+  \gui{VP-dX}, \gui{VP-dY}, \gui{VP-dZ} & tip movement (\AA); X and Y in scan coordinates (rotated, plus offset) \\
+  \gui{VP-dA}, \gui{VP-dB}, \gui{VP-dAM}, \gui{VP-dFM} & outputs A and B, RF amplitude and frequency
+    modulation (configure mode) \\
+  \gui{time} & duration of the vector (s) \\
+  \gui{points} & number of data points recorded (at most 65535) \\
+  \gui{FB} & Z feedback on during this vector \\
+  \gui{Nrep}, \gui{PCJR} & repeat: jump back \gui{PCJR} vectors (e.g.\ $-2$) and do this \gui{Nrep} times \\
+  options, \gui{VSet} & sampling options, digital lock-in reset, pulses A/B, absolute set vector
+    (configure mode) \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\gui{Execute} runs the program; the data comes back through the stream, is plotted (\tab{Graphs} selects which
+signals and axes) and saved with \gui{Auto Save} as \file{<basename><NNN>-VP<NNN>-VP.vpdata}, a text table
+with a header (positions, setpoints, channel map; section~\ref{sec:gvp:results}); the vector program itself goes
+to the event log. The probe position and data are attached to the current scan
+as an event. Programs can be stored in and recalled from the memo slots (\gui{STO}/\gui{RCL} \gui{VPA} \ldots
+\gui{VPJ}).
+
+\begin{note}[Scans are vector programs too]
+  RPSPMC runs an image scan as a GVP: vector 0 moves to the start point, vector 1 is the forward line, vector 2
+  the return line, vector 3 steps to the next line and jumps back two vectors, repeated for all lines. This is
+  why the scan speed, the return speed and the data of both directions follow exactly the same rules as any
+  other vector program.
+\end{note}
+
+A typical GVP use beyond spectroscopy is controlled tip conditioning: bias to zero, Z ramp down by a few \AA\
+with the feedback held, wait, ramp back, retract, return to the feedback.
+
+\subsection{Data sources}
+
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.95\linewidth]{live/rpspmc-gvp-mux-selectors}}
+  \caption{The six \gui{GVP MUX Selectors} on the \tab{Feedback \& Scan} tab, with the list of swappable signals
+    open for the sixth slot.}
+  \label{fig:rpspmc:mux}
+\end{figure}
+
+The signals RPSPMC offers to the Channel Selector (the concept is explained in section~\ref{sec:signals}):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Signal & Meaning \\
+  \midrule
+  \gui{XS-Mon}, \gui{YS-Mon} & X, Y position (\AA) \\
+  \gui{ZS-Topo} & Z, the topography (\AA) \\
+  \gui{Bias-Mon} & bias (V) \\
+  \gui{Current} & tunneling current (nA), from the input selected for the Z servo \\
+  \gui{IN2-RF-FIR}, \gui{IN3-\ldots}, \gui{IN4-\ldots} & the analog inputs (V) \\
+  six swappable signals & as chosen in the GVP MUX selectors (below) \\
+  \gui{Time-Mon} & time since the start of the vector program (ms) \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The swappable signals each multiplexer slot can carry:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Group & Signals \\
+  \midrule
+  PAC-PLL & \gui{dFrequency} (Hz), \gui{Excitation} (mV), \gui{Phase} (deg), \gui{Amplitude} (mV),
+    \gui{dFreq-Control} \\
+  fast inputs & \gui{05-IN1-RF-FBW}, \gui{06-IN1-RF-FIR}, \gui{07-IN2-RF-FBW}, \gui{11-IN4-FIR} \\
+  lock-in & \gui{08-LockIn-Mag}, \gui{09-LockIn-Phase}, \gui{10-LockIn-Y}, \gui{12-LockIn-X},
+    \gui{13-LockIn-CosRef}, \gui{14-LockIn-Mag-pass}, \gui{15-LockIn-S-AC}, \gui{16-LockIn-DC},
+    \gui{22-DLockIn} \\
+  heterodyne Kelvin & \gui{17-HTD-Amplitude}, \gui{18-HTD-UKelvin}, \gui{19-HTD-Phase} \\
+  Z servo & \gui{20-Z-OUT}, \gui{21-ZS-BQ-Out} (after the biquad filter) \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\subsection{Coarse motion}
+
+The mover window drives the coarse positioner with waveforms generated as vector programs (sawtooth, sine,
+cycloid, pulse, step function, stepper motor, \ldots), mapped to the outputs per axis. Its tabs: \tab{XY},
+\tab{Rot}, \tab{PSD}, \tab{Lens}, \tab{Auto} (auto approach), \tab{Z0} (Z offset), \tab{Config}. Moves are refused
+while a scan or a vector program runs.
+
+\subsection{Monitoring from outside}
+
+RPSPMC publishes its live values in a shared memory block (\file{/dev/shm/gxsm4rpspmc\_monitors}, 512 doubles:
+positions, bias, current, PAC-PLL values, Z servo and scan settings, and a short history of the fast monitor
+vectors). External programs read it without disturbing GXSM4, for example \file{pyremote-tools/gxsm4process.py},
+the HUD and the Local Microscope Copilot.
 
 \section{Signal Ranger MK2/MK3}
+\label{sec:sranger}
 
-\begin{planned}
-  DSP boards and their firmware.
-\end{planned}
+The SoftdB Signal Ranger MK2 and MK3 DSP boards with the A810 analog module, connected by USB, with open source
+DSP firmware (\file{plug-ins/hard/MK2-A810\_spmcontrol}, \file{MK3-A810\_spmcontrol}). The kernel modules come
+from the PPA (\file{sranger-modules-mk23-dkms}) or from \url{https://github.com/pyzahl/SRanger}. The MK3 with its
+signal configuration was the predecessor of the RPSPMC approach: signals with names, units and ranges that can be
+routed freely. Both boards are fully supported and in wide use worldwide.
 
-\section{Simulator and template}
+\begin{description}
+  \item[MK2] fixed signals: the inputs, Z, bias, lock-in, counter and time, each on its own position.
+  \item[MK3] the DSP signal manager routes any DSP signal -- inputs, control and servo values, mixer, lock-in,
+    RMS, PAC-PLL, vector probe -- to the inputs of the DSP modules: the feedback mixer, the four vector probe
+    sources, the trigger, limiter and tracker inputs, and the four multiplexed scan positions
+    (\tab{Feedback \& Scan}, configure mode: \gui{Signal Scan Sources Selections}). The Channel Selector shows the
+    four as \gui{DataMap0} \ldots\ \gui{DataMap3}, renamed after the chosen signal.
+\end{description}
 
-\begin{planned}
-  \file{spm\_simulator\_hwi}, and \file{spm\_template\_hwi} as the starting point for a new HwI.
-\end{planned}
+\subsection{MK3 signal management and the configurator}
+\label{sec:sranger:mk3signals}
 
-\section{Data sources}
+% Source: plug-ins/hard/MK3-A810_spmcontrol/dsp_signals.h, python3_scripts/mk3_spm_configurator.py,
+% mk3_spmcontol_class.py (2026-12-24).
 
-\begin{planned}
-  How a HwI defines its signals (names, units, scaling) for the Channel Selector.
-\end{planned}
+The MK3 firmware exposes every value its modules compute as a named signal with unit and scale: a table of 110
+signals -- the A810 inputs, Z and the servo outputs, the feedback mixer, lock-in components, RMS, counters, the
+PAC-PLL amplitude, phase and frequency, the vector probe outputs, and more. Every module input is a pointer
+into that table and can be patched to any signal while the DSP runs:
+
+\begin{itemize}
+  \item the inputs of the Z servo and the M servo (the second, general purpose servo);
+  \item the four feedback mixer inputs, and four differential input pairs;
+  \item the four multiplexed scan positions (\gui{DataMap0}\ldots\gui{3} in GXSM);
+  \item the lock-in A and B inputs;
+  \item the four vector probe sources and controls, and the trigger, limiter (up, down) and tracker inputs;
+  \item the output mixer: each of the 14 output channels has an input, an \emph{add A}, a \emph{subtract B} and
+    two multiply-accumulate inputs, so every output can be a computed combination of signals;
+  \item 30 monitor slots for live readings.
+\end{itemize}
+
+The routing is part of the DSP state. It can be stored in the DSP flash (and restored at power up), saved to and
+loaded from a file, or reverted to the power-up defaults. GXSM reads it when it connects and names the
+multiplexed positions after the signals they carry.
+
+The tool for this is \file{mk3\_spm\_configurator.py} in \file{plug-ins/hard/MK3-A810\_spmcontrol/python3\_scripts}
+(Python~3, GTK~3; needs numpy, scipy and pydot). Its main window \gui{MK3-SPM} lists the apps:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  App & Purpose \\
+  \midrule
+  \gui{810 AD/DA Monitor} & live readings of all A810 inputs and outputs \\
+  \gui{SPM Signal Monitor} & any signal on the 30 monitor slots, with meters \\
+  \gui{SPM Signal Patch Rack} & the routing table: which signal feeds which module input; change it here \\
+  \gui{SPM Signal+DSP Manager} & save and load the configuration (file, flash), revert to defaults; DSP core
+    status, clock and real-time process management \\
+  \gui{SPM Create Signal Graph} & draws the complete signal flow as a graph (Graphviz): sources, module
+    inputs, process flow, and missing signals in red \\
+  \gui{SPM Signal Oscilloscope}, \gui{Signal Plotter}, \gui{Deci Stream Recorder} & watch and record any
+    signals, triggered or as a slow plotter \\
+  \gui{Diode Temp Plotter} & temperature from a diode sensor signal \\
+  \gui{PLL: Osc. Tune App}, \gui{Ampl. Step App}, \gui{Phase Step App} & resonance tuning with a fit, and step
+    responses to adjust the PAC-PLL controllers \\
+  \gui{SCO Config}, \gui{Vector Index Selector}, \gui{User Values} & further DSP modules and user parameters \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{caution}[Patching acts immediately]
+  A patch takes effect in the running DSP at once. Re-routing the input of the Z servo or an output mixer channel
+  changes what the feedback or the piezo drive does -- retract the tip before you experiment, and store a known
+  good configuration in a file first.
+\end{caution}
+
+\section{Simulator}
+
+\file{spm\_simulator\_hwi} (\cmd{SPM-SIM:SPM}) produces image data and offers three data sources
+(\gui{ZS-Topo}, \gui{I-Tunnel}, \gui{dFreq}). It is meant for tests, training, screenshots, and as the smallest
+example of a complete hardware interface (section~\ref{sec:arch:newhwi}).

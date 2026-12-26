@@ -1,28 +1,192 @@
 \chapter{Getting started}
 \label{ch:start}
 
-A first session: the main window, the channel selector and a first scan.
+A first session: the main window, the channels and the Channel Selector, and a first scan.
 
 \section{The main window}
+\label{sec:mainwindow}
 
-\begin{planned}
-  Menus, scan parameters, the file counter and the AutoSave folder; SPM and SPA-LEED modes, drag and drop, keyboard accelerators (Gxsm3 manual, chapter The main window).
-\end{planned}
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.62\linewidth]{live/gxsm4}}
+  \caption{The GXSM4 main window during a session with RPSPMC.}
+  \label{fig:mainwindow}
+\end{figure}
 
-\section{The Channel Selector}
+The main window has two jobs. Its menus and header buttons start everything else, and its fields hold the scan
+parameters: you enter them before a scan, and they show the values of a scan you load. From top to bottom:
 
-\begin{planned}
-  View, mode, scan direction and the AS (autosave) flag per channel; data sources come from the HwI and are set up at scan start; stored setups (presets A, B, C, Default).
-\end{planned}
+\begin{description}
+  \item[Header bar.] Buttons for \gui{Start Scan}, \gui{Start Movie}, \gui{Stop Scan}, \gui{Open File} and
+    \gui{Save All} (saves all scans with automatically generated names), and quit. On the right, the main menu
+    (\gui{File}, \gui{Math}, \gui{Windows}, \gui{Tools}, \gui{Plug-Ins}, preferences, window geometry, about)
+    and a second menu button.
+  \item[Scan Parameter.] The geometry of the next scan (below).
+  \item[File/Autosave.] \gui{Basename} and the file counter \gui{\#}, \gui{Auto Save}, and \gui{Original}, the
+    file name of the scan shown.
+  \item[User Info \& Comment.] Free text stored with each scan; \gui{Date of Scan}.
+  \item[Status line.] What GXSM4 did last, for example \emph{Saving done}.
+\end{description}
+
+\subsection{Scan parameters}
+
+Each image is characterized by its size and resolution. \gui{Range XY} gives the size, like the scale of a city
+map; \gui{Steps XY} is the distance between two points and \gui{Points XY} the number of points. Given two of
+them, the third follows: the radio button on the right of a row picks the one that is calculated (in
+figure~\ref{fig:mainwindow} the steps).
+
+\gui{Offset XY} is the position of the scan area within the physical scan range: the distance of its center from
+the center of the range (section~\ref{sec:scan:geometry}).
+\gui{Scan XY} shows where the tip is right now, and \gui{Rotation} turns the scan area; \gui{Move to Origin}
+takes the tip back to the offset.
+
+\gui{Layers} and \gui{Time} are the extra dimensions: channels with probe data or scans repeated at several
+values (for example bias) have layers, movies have time frames. GXSM shows one slice at a time; the spin
+buttons next to them pick which.
+
+\subsection{File names, counter and AutoSave}
+\label{sec:filenames}
+
+File names for new data are generated automatically from the \gui{Basename} and the counter:
+
+\begin{center}
+  \file{<Basename><NNN>-[M-]X[p|m]-<signal>.nc}, \quad e.g.\ \file{Au111-3F-Chevron2046-M-Xp-ZSmTopo.nc}
+\end{center}
+
+\file{M-} marks the master scan of a set (the one that also holds events and probe data), \file{Xp} and
+\file{Xm} the scan direction (forward, backward), and the last part the signal. With \gui{Auto Save} checked,
+each scan is saved when it is finished, and updated periodically while it runs. The folder is set in the
+preferences. The counter goes up by one with every new scan.
+
+AutoSave does not overwrite existing files: it advances the counter to the next free number. A manual \gui{Save
+All} does replace a file of the same name. Section~\ref{sec:scan:autosave} has the details; a new folder per session
+keeps the numbering clear.
+
+\subsection{Drag and drop}
+
+GXSM accepts every file it can load by drag and drop. Drop a file on a channel window to load it into that
+channel, or onto the main window to load it into a new channel. Files given on the command line are loaded into
+free channels.
+
+\section{Channels}
+\label{sec:channels}
+
+One of the most important features of GXSM is its multi-channel capability: the simultaneous acquisition and
+display of data from different sources, for example topography, tunneling current and frequency shift in one
+scan, each in both scan directions. The same channels also hold loaded files, so you can compare images and
+combine them. And they are the history of an analysis: the result of a math operation never overwrites its
+source but goes into another channel.
+
+GXSM4 has 30 channels. Each channel holds at most one scan and shows it in its own window, titled for example
+\gui{Ch2:0:1: X+ Current Q1/1 Float[4]}: channel 2, signal \gui{Current} acquired in the \gui{X+} direction (a
+loaded scan shows its file name here), zoom/quench factor, data type and bytes per value.
+
+\subsection{The Channel Selector}
+
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.6\linewidth]{live/channel-selector}}
+  \caption{The Channel Selector set up for an AFM scan with RPSPMC: topography (master and active), current,
+    frequency shift and four more PAC-PLL and monitor signals; channel 8 is the math target.}
+  \label{fig:channelselector}
+\end{figure}
+
+\gui{Windows}\then\gui{Channel Selector} opens it. Each row is one channel:
+
+\begin{description}
+  \item[View] how the channel is shown: \gui{No} (kept in memory and saved, but no window), \gui{Grey 2D}
+    (image, the usual choice) or \gui{Surface 3D} (the OpenGL 3D view). You can switch at any time, also while
+    scanning.
+  \item[Mode] what the channel is used for -- one of the five channel modes, or a data source of the
+    hardware (below).
+  \item[Dir] the scan direction a data source is recorded in: \gui{->} forward (X+, files \file{Xp}),
+    \gui{<-} backward (X$-$, \file{Xm}).
+  \item[AS] AutoSave for this channel: when checked, the channel's data is saved by AutoSave (and \gui{Save All}).
+  \item[Info] what the channel holds, and for a data source \file{[position:name:mask]}, the identification of
+    the signal in the hardware interface.
+\end{description}
+
+The channel modes:
+
+\begin{description}
+  \item[Off] The channel is free. Setting a channel with data to \gui{Off} deletes its scan (GXSM asks first).
+  \item[Active] The active channel. All math operations use it as their source, and many tools refer to it.
+    Only one channel can be active; making another one active turns the old one to \gui{On}.
+  \item[On] The channel holds data but is not active.
+  \item[Math] The target for the result of the next math operation. Without a \gui{Math} channel GXSM takes the
+    first free one and sets it to \gui{Math}.
+  \item[X] The second source for math operations that need two (subtract two scans, correlate, \ldots).
+\end{description}
+
+\subsection{Data sources: what goes into which channel}
+\label{sec:datasources}
+
+After the five modes the \gui{Mode} list offers the \emph{data sources}: the signals the hardware interface
+can record during a scan, with their names and units (for RPSPMC \gui{ZS-Topo}, \gui{Current},
+\gui{dFrequency}, \gui{Excitation}, \gui{Phase}, \gui{Amplitude}, \gui{Time-Mon}, \ldots). The list comes from
+the hardware interface when it starts; it is not a setting of its own.
+
+Each entry is a \emph{position}. Most positions always carry the same signal. A few are multiplexed: in the
+controller's window you choose which signal each of them carries -- on RPSPMC the six \gui{GVP MUX Selectors}
+(figure~\ref{fig:rpspmc:mux}), on the Signal Ranger MK3 the four scan source selectors, shown as
+\gui{DataMap0} \ldots\ \gui{DataMap3}. The Channel Selector renames such an entry as soon as you change it, so
+the list always shows what will actually be recorded.
+
+\begin{tip}[Choose the signals before you start]
+  The multiplexer setting holds for a whole run -- a scan or a vector program. Set it before the scan, and do not
+  change it while a scan or a probe runs. In practice you rarely need more than about ten signals at once; the
+  multiplexed positions let you pick those ten out of many.
+\end{tip}
+
+To record a signal, choose it as the \gui{Mode} of a free channel and pick the direction in \gui{Dir}. To
+record the same signal in both directions, use two channels, one with \gui{->} and one with \gui{<-}. Each
+signal can go into one channel per direction.
+
+At scan start, the scan control (\gui{SPM Scan Control}) collects all channels with a data source, creates a
+fresh scan in each with the current geometry, and hands the list of signals per direction to the hardware
+interface. The first of them becomes the \emph{master scan} (marked \gui{M} in the title and \file{-M-} in the
+file name); it also receives the events and probe data taken during the scan. While the scan runs, the
+hardware interface writes each line directly into the scans, and the windows are refreshed as lines come in.
+Chapter~\ref{ch:architecture} describes this in detail.
+
+\begin{note}[Where the old manuals differ]
+  In Gxsm-2 and Gxsm-3 the data sources were configured in the preferences (\emph{DataAq}: \key{PIDSrcA1},
+  \key{DataSrcA1}, \ldots). In GXSM4 the hardware interface provides them; there is nothing to configure in the
+  preferences any more.
+\end{note}
+
+\subsection{Stored channel setups}
+
+The buttons \gui{Store} and \gui{Restore} at the bottom save and recall the whole table (view, mode, direction
+of every channel) in one of four slots, \gui{A}, \gui{B}, \gui{C} and \gui{Default}. Keep one setup per
+measurement type, for example STM and AFM.
 
 \section{A first scan}
+\label{sec:firstscan}
 
-\begin{planned}
-  Choose channels, set range and resolution, start, watch, stop; where the files go.
-\end{planned}
+\begin{enumerate}
+  \item Start GXSM4 with the hardware interface of your instrument (or the simulator), connect the controller
+    (for RPSPMC see section~\ref{sec:rpspmc:connect}), and bring the tip into range.
+  \item In the Channel Selector choose the signals: for STM topography (\gui{ZS-Topo}) and \gui{Current}, both
+    \gui{->}; set one more channel to \gui{Math} for later analysis. Store the setup.
+  \item In the main window set \gui{Range XY} and \gui{Points XY}, and the \gui{Offset XY}. Check
+    \gui{Basename}, counter and \gui{Auto Save}.
+  \item Set the scan speed and the feedback in the control window of the hardware interface.
+  \item \gui{Start Scan} (header bar, or \gui{Start} in \gui{SPM Scan Control}). The channel windows open and
+    fill line by line.
+  \item \gui{Stop Scan} ends a scan early. With \gui{Auto Save} the files are in the AutoSave folder when the
+    scan is complete (or stopped).
+\end{enumerate}
+
+\begin{tip}[Scan control options]
+  \gui{SPM Scan Control} (chapter~\ref{ch:scan}) adds \gui{Movie} (repeat and append frames in time),
+  \gui{Repeat}, the Y direction (\gui{Top-Down}, \gui{Up-Down}, \gui{Bot-Up}), sub-line scans (\gui{SLS}) and
+  multi-layer scans that step a parameter (for example the bias) from scan to scan.
+\end{tip}
 
 \section{Window layout}
 
-\begin{planned}
-  Many windows: placement and geometry restore (see chapter~\ref{ch:windows}).
-\end{planned}
+GXSM4 opens many windows: the main window, one per channel, and the control windows of the hardware interface
+and plug-ins. Each window remembers its position and size; \gui{Save Geometry} and \gui{Load Geometry} in the
+main menu store and restore the whole layout. On Wayland this needs the GNOME Shell extension or Hyprland, see
+chapter~\ref{ch:windows}.

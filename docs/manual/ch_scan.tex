@@ -1,34 +1,383 @@
 \chapter{Scan control}
 \label{ch:scan}
 
-Setting up and running image scans.
+Setting up and running image scans: where the tip goes, how fast, with which feedback, and how the images are
+saved. The scan frame is set in the main window, start, stop and the scan modes are in \gui{SPM Scan Control},
+and speed, slope and feedback are in the control window of the hardware interface. Labels and details of the
+last group are given for RPSPMC; section~\ref{sec:scan:sr} lists what differs on the Signal Ranger. How to choose
+the signals to record is explained in section~\ref{sec:datasources}.
 
 \section{Scan geometry}
+\label{sec:scan:geometry}
 
-\begin{planned}
-  Range, points, offset, rotation, slope compensation (dz/dx, dz/dy).
-\end{planned}
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[scale=0.8,>=stealth,font=\footnotesize\sffamily]
+    \draw[ink!50,dashed] (0,0) rectangle (14,8.4);
+    \node[ink!70,anchor=south west] at (0,8.4) {physical scan range};
+    % absolute world axes, origin = center of the scan range
+    \draw[->,thick,ink] (7,4.2) -- (8.2,4.2) node[anchor=north] {X};
+    \draw[->,thick,ink] (7,4.2) -- (7,5.4) node[anchor=east] {Y};
+    \fill[ink] (7,4.2) circle (1.6pt);
+    \node[ink,anchor=north east,align=right] at (7,4.15) {absolute (0, 0)};
+    \begin{scope}[shift={(11,5.2)},rotate=-15]
+      \draw[accent,thick,fill=accentlight] (-2.1,-2.1) rectangle (2.1,2.1);
+      \draw[amber,thick,fill=amberlight] (0.6,0.9) rectangle (1.8,1.7);
+      \node[amber,rotate=-15] at (1.2,1.3) {SLS};
+      % pixel index axes, origin top left
+      \draw[->,thick,amber] (-2.1,2.1) -- (-0.9,2.1) node[anchor=south] {i};
+      \draw[->,thick,amber] (-2.1,2.1) -- (-2.1,0.9) node[anchor=east] {j};
+      \fill[amber] (-2.1,2.1) circle (1.8pt);
+      \node[amber,anchor=south east] at (-1.75,2.1) {pixel (0, 0)};
+      % scan axes, right handed, origin = center
+      \draw[->,thick,accent] (0,0) -- (1.3,0) node[anchor=north] {x};
+      \draw[->,thick,accent] (0,0) -- (0,1.3) node[anchor=east] {y};
+      \fill[accent] (0,0) circle (1.8pt);
+      \node[accent,anchor=north,rotate=-15] at (0,-0.6) {scan (0, 0)};
+      \draw[<->,accent] (-2.1,-2.4) -- (2.1,-2.4);
+      \node[accent,anchor=north,rotate=-15] at (0,-2.4) {Range X};
+    \end{scope}
+    \draw[->,thick,ink!60] (7,4.2) -- (10.9,5.17);
+    \node[ink!80,anchor=south] at (7.85,4.5) {Offset};
+  \end{tikzpicture}
+  \caption{The scan frame in the physical scan range, with its coordinate systems: absolute world coordinates
+    (X,~Y), scan coordinates (x,~y) from the center of the frame, and pixel indices (i,~j) from the top left corner.
+    \gui{Offset XY} moves the center, \gui{Rotation} turns the frame around it (drawn: a positive angle). A sub-line
+    scan (SLS) records a window of the frame.}
+  \label{fig:scan:geometry}
+\end{figure}
+
+Three coordinate systems are in use:
+
+\begin{description}
+  \item[Scan coordinates] $(x, y)$ in \AA, relative to the center of the frame and along its axes: right handed, x to
+    the right, y up. \gui{Scan XY} and vector programs use them.
+  \item[Absolute world coordinates] $(X, Y)$ in \AA, along the axes of the scanner, with (0,\,0) at zero offset. They
+    follow from the scan coordinates by rotation $\alpha$ and offset $(X_0, Y_0)$:
+    \[ X = X_0 + x\cos\alpha + y\sin\alpha, \qquad Y = Y_0 - x\sin\alpha + y\cos\alpha . \]
+    A positive \gui{Rotation} therefore turns the frame clockwise.
+  \item[Pixel indices] $(i, j)$ address the data: (0,\,0) is the top left pixel, i counts to the right and j
+    \emph{down}, line by line. The SLS window is given in pixels.
+\end{description}
+
+The entries in the main window:
+
+\begin{description}
+  \item[Range, Steps, Points] The size of the frame, the distance between points and their number. Two of them
+    are entered, the third is calculated; the radio button on the right selects which. The usual choice is to
+    calculate \gui{Steps XY}: the frame and the number of points then stay as you enter them.
+  \item[Offset XY] The center of the frame. The offset is \emph{not} rotated: it always counts along the axes of
+    the scanner. The tip moves there at \gui{MoveSpd} as soon as you enter a value.
+  \item[Rotation] Turns the frame around its center. The slope values refer to the rotated axes, so check them
+    again after a large rotation.
+  \item[Scan XY] The tip position inside the frame, relative to its center and along the rotated axes. Entering a
+    value moves the tip (at \gui{ScanSpd}, with the feedback on).
+  \item[Move to Origin] Sets the offset to zero, which moves the tip across the sample. The lock button next to it
+    protects against doing this by accident.
+\end{description}
+
+While a scan runs these entries are locked.
+
+\begin{tip}[Place the next frame with the mouse]
+  Draw a \gui{Point} or a \gui{Rectangle} in the last image. In the context menu, \gui{Set current Offset to Point}
+  centers the next frame on the point, and \gui{Get Coordintes} on a rectangle takes over its position and size
+  (section~\ref{sec:objects}). The pan view shows where the frame lies in the physical range.
+\end{tip}
+
+\begin{note}[Where is the zero point of an image?]
+  With the preference \gui{Instrument/ScanOrgCenter} at its default \gui{true}, the zero point is the center of the
+  frame. With \gui{false} it is the middle of the topmost line, as in many older GXSM files.
+\end{note}
 
 \section{Speed and line timing}
+\label{sec:scan:speed}
 
-\begin{planned}
-  Fast scan speed, line time, repeat mode.
-\end{planned}
+\gui{ScanSpd} is the tip speed on the forward line in \AA/s, and \gui{Fast Return} the factor by which the return
+line is faster. Behind \gui{ScanSpd} GXSM shows the resulting time per pixel and the pixel rate. With range $R_x$,
+speed $v$ and return factor $f$, one line and a full frame take
+\[
+  t_{\mathrm{line}} \approx \frac{R_x}{v}\left(1 + \frac{1}{f}\right),
+  \qquad
+  t_{\mathrm{frame}} \approx N_y\, t_{\mathrm{line}} .
+\]
+For example, 300\,\AA\ at 360\,\AA/s with $f=1$ gives 1.7\,s per line, and 11 minutes for 400 lines. The number of
+points per line does not change the time, only the time per pixel.
 
-\section{Sub-line scans (SLS)}
+\begin{itemize}
+  \item The feedback must follow the surface at this speed. If forward and backward topography do not match, or steps
+    look smeared, scan slower or raise the gains.
+  \item The time per pixel should be longer than the time constant of the slowest signal: the lock-in, or the PLL
+    for the frequency shift.
+  \item Use \gui{Fast Return} above 1 only if you do not need the backward images.
+\end{itemize}
 
-\begin{planned}
-  Scanning a window inside the frame; what is stored.
-\end{planned}
+The status line shows the elapsed time, the estimated time left (ETA) and the percentage done.
+
+You can change \gui{ScanSpd} during a scan. RPSPMC then rewrites the scan program about a second later, and the
+change is stored as a user event in the image.
+
+\begin{caution}[No speed change during a bottom-up scan on RPSPMC]
+  The rewritten scan program always counts lines from top to bottom. During a scan that runs upwards (\gui{Bot-Up},
+  and every second scan with \gui{Up-Down}) a speed change would therefore reverse the line steps and lead the tip
+  out of the frame. Stop the scan first.
+\end{caution}
+
+\section{Slope compensation}
+\label{sec:scan:slope}
+
+A sample is never mounted perfectly flat. \gui{Slope X} and \gui{Slope Y} are the tilt $dz/dx$ and $dz/dy$ along the
+axes of the frame (0.01 is 1\,\AA\ in 100\,\AA). The controller adds this plane to Z in real time. With the
+feedback on this leaves it only the real corrugation to follow; at constant height it is essential, because nothing
+else keeps the tip parallel to the surface.
+
+To adjust it, scan with the feedback on and look at the topography without background correction, in the \gui{Direct}
+view. Read the tilt from a line profile along x and one along y, on one terrace, and correct the slope until
+both profiles are level. Change it in small steps: it moves Z everywhere except at the center.
 
 \section{Feedback and setpoints}
+\label{sec:scan:feedback}
 
-\begin{planned}
-  Bias, current setpoint, Z feedback; constant height (CZ) and AFM modes.
-\end{planned}
+The control window is described in section~\ref{sec:rpspmc}. For scanning there are three typical situations:
+
+\begin{description}
+  \item[Constant current (STM)] \gui{Fuzzy-Level} is 0. The feedback keeps the current at the setpoint
+    \gui{STM Current}, normally with \gui{Transfer} set to \gui{LOG}. The image is the topography \gui{ZS-Topo}; the
+    current channel shows how well the feedback follows.
+  \item[Constant height with a current limit] \gui{Fuzzy-Level} is above 0. The tip stays at \gui{Z-Pos/Setpoint}
+    (plus the slope plane), and the feedback only retracts it when the current exceeds the level. The image is the
+    current or, for non-contact AFM, the frequency shift.
+  \item[Constant frequency shift] The PAC-PLL regulates Z on the frequency shift with \gui{Control Z} in its delta
+    frequency controller.
+\end{description}
+
+\subsection{From constant current to constant height}
+\label{sec:scan:cz}
+
+\begin{enumerate}
+  \item Scan the area with constant current, find a flat and clean spot and adjust the slope
+    (section~\ref{sec:scan:slope}).
+  \item Read the actual Z over the flat spot (the field to the right of \gui{Z-Pos/Setpoint}) and enter a
+    value several \AA\ \emph{higher} into \gui{Z-Pos/Setpoint}. Larger values are further away from the surface.
+  \item Set \gui{Fuzzy-Level} to the largest current you accept, a notch above the current setpoint. From now on the
+    tip is held at \gui{Z-Pos/Setpoint}.
+  \item For AFM set the bias close to zero. Bring the tip closer in small steps, watching the current and the frequency
+    shift, and start the scan.
+  \item To return, first raise \gui{Z-Pos/Setpoint}, restore the bias, and then set \gui{Fuzzy-Level} to 0. The feedback
+    then approaches to the current setpoint.
+\end{enumerate}
+
+\begin{caution}[The limit is not a crash protection]
+  With the bias near zero hardly any current flows, even close to the surface, so the current limit may not react.
+  Steps, adsorbates, drift and a wrong slope can then bring the tip into contact. Choose a frame without steps, and
+  retract to constant current before you move the offset.
+\end{caution}
+
+Changes of bias, setpoint, Z position and gains during a scan take effect at once and are stored in the image as
+user events (section~\ref{sec:view:events}), so you can see later at which line they were made.
+
+\section{Running scans}
+\label{sec:scan:run}
+
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.42\linewidth]{live/spm-scan-control}}
+  \caption{\gui{SPM Scan Control} with the buttons, the scan modes, and the settings for sub-line and multi-layer
+    scans.}
+  \label{fig:scan:control}
+\end{figure}
+
+\gui{Windows}\then\gui{SPM Scan Control} opens the window. The most important buttons are also in the header bar of the
+main window.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Control & What it does \\
+  \midrule
+  \gui{Start} & starts a scan with the current settings; continues a paused scan \\
+  \gui{Movie} & scans until \gui{Stop}, and appends each frame in time \\
+  \gui{SLS}, \gui{SLSC} & prepare a sub-line scan (section~\ref{sec:scan:sls}) \\
+  \gui{Pause} & pauses the scan, a second click continues it (Signal Ranger) \\
+  \gui{Stop} & ends the scan; the lines recorded so far are kept, and saved with \gui{Auto Save} \\
+  \addlinespace
+  \gui{Top-Down} & from the first line to the last (default) \\
+  \gui{Up-Down} & changes direction with every scan, which avoids the long way back to the start \\
+  \gui{Bot-Up} & from the last line to the first \\
+  \addlinespace
+  \gui{Repeat} & starts the next scan when one is finished; each scan gets its own file \\
+  \gui{Multi Layer} & steps a parameter from image to image (section~\ref{sec:scan:multilayer}) \\
+  \gui{SubScan} & the sub-line window is in use; unchecking it returns to the full frame \\
+  \gui{RAD} & remap available data: at the start, existing data of the channel (and of the world map) is
+    transferred to its correct place in the new frame \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+A change of the scan direction applies from the next scan on.
+
+\begin{note}[Pause has no effect on RPSPMC yet]
+  On RPSPMC the scan program in the FPGA keeps running when you press \gui{Pause}: only the display stops, and catches
+  up when you continue. To halt the tip, use \gui{Stop}, then \gui{SLSC} and \gui{Start} to go on from that line.
+\end{note}
+
+\begin{caution}[Starting a scan aborts a running vector program on RPSPMC]
+  \gui{Start} resets the GVP engine without asking. Wait until a probe or a tip conditioning program has finished.
+\end{caution}
+
+\subsection{Movies}
+
+\gui{Movie} repeats the scan and keeps all frames in memory, as the time dimension of the same scan. After \gui{Stop} the
+whole movie is saved as one file; the last frame is usually incomplete. \gui{Repeat}, in contrast, writes one file per
+scan. Browse the frames with \gui{Time} in the main window or play them with the movie control
+(section~\ref{sec:view:layers}). For drift studies or slow processes, \gui{Repeat} is the safer choice: every finished
+image is already on disk.
+
+\section{Sub-line scans (SLS)}
+\label{sec:scan:sls}
+
+A sub-line scan records only a window of the frame, at the same pixel size and in the same pixel grid. It is the
+quick way to repeat an interesting detail, or to look at a small area without moving the offset.
+
+\begin{enumerate}
+  \item Draw one \gui{Rectangle} around the area in the active channel.
+  \item Press \gui{SLS}. GXSM takes over the rectangle (one pixel larger on each side) as the start \gui{SLS Xs},
+    \gui{SLS Ys} and the size \gui{SLS Xn}, \gui{SLS Yn}, in pixels from the top left corner, and checks
+    \gui{SubScan}. You can edit the values.
+  \item \gui{Start}.
+  \item Uncheck \gui{SubScan} to go back to the full frame.
+\end{enumerate}
+
+\gui{SLSC} sets the window to the full width, from the current line to the end of the frame: it continues a stopped
+top-down scan.
+
+\begin{caution}[What an SLS image contains]
+  An SLS file has the size of the full frame. Outside the window it still holds what the channel contained before,
+  usually the previous image. That is useful after a repeat at the same place, but misleading if you changed offset,
+  rotation or range in between and kept the number of points: the old pixels then belong to another place. Check
+  \gui{RAD} to have them remapped, or evaluate the window only.
+\end{caution}
+
+If the window does not fit into the frame, GXSM scans the full frame instead. Keep the rectangle at least one pixel away
+from the border. For a series on a small detail, a separate small frame (offset on the detail, small range, few points) is
+often the better choice: the files are small and contain only new data.
+
+\section{Multi-layer scans: stepping a parameter}
+\label{sec:scan:multilayer}
+
+With \gui{Multi Layer} checked, GXSM records one image for each value in a list and stores them as the layers of one
+scan. The classic use is a bias series, but \gui{Target Param.} accepts any entry with a remote id:
+
+\begin{enumerate}
+  \item Enter the remote id of the parameter, for example \texttt{dsp-fbs-bias}. The values are in the unit of that entry.
+  \item Set \gui{\# Values to use}, \gui{MV Start} and \gui{MV End} (at least two values), and press \gui{Generate List}.
+    A \gui{MV Gap} above zero keeps the values out of $\pm$\,gap around zero, for a bias series that would otherwise
+    lower the tip into the surface near 0\,V.
+  \item Edit single values in the list if needed. Values are sent with four decimals.
+  \item Check \gui{Multi Layer} and press \gui{Start}.
+\end{enumerate}
+
+The file is saved when the last image is complete. Each layer uses up one number of the file counter, and the file carries
+the last one. Browse the layers with \gui{Layers} in the main window; a \gui{Point} object with the profile dimension
+\gui{Layer (Value)} plots the signal against the stepped parameter.
+
+\begin{caution}[Stopping, and Repeat]
+  \begin{itemize}
+    \item \gui{Stop} ends only the image in progress, and the next value starts. To end the series, uncheck
+      \gui{Multi Layer} first, then press \gui{Stop}.
+    \item Do not combine \gui{Multi Layer} with \gui{Repeat}. After the last layer GXSM would not scan again, but save the
+      same data over and over under new numbers, until you uncheck \gui{Repeat}.
+    \item The parameter stays at the last value of the list.
+  \end{itemize}
+\end{caution}
+
+For a series that needs more than one changed parameter, for example Z and speed, use a script (section~\ref{sec:gvp:jobs}).
 
 \section{AutoSave and file numbering}
+\label{sec:scan:autosave}
 
-\begin{planned}
-  Counter, overwrite protection, AutoUpdate while scanning.
-\end{planned}
+File names are described in section~\ref{sec:filenames}. The counter \gui{\#} advances at every scan start and is stored
+at once. With \gui{Auto Save} checked in the main window, all channels with the \gui{AS} flag in the Channel Selector are
+saved when the scan is complete or stopped.
+
+\begin{description}
+  \item[During the scan] the files are updated regularly, so that a crash costs only the last part. The preferences
+    \gui{User/AutosaveUnit} (\gui{percent}, \gui{lines} or \gui{seconds}) and \gui{User/AutosaveValue} set the interval.
+    The default, 100 percent, means no update before the end. For long scans choose for example 300 seconds.
+  \item[Existing files] are not overwritten by AutoSave: if a file with the number exists and was not written by the
+    running scan, GXSM advances the counter to the next free number, the same for all channels.
+  \item[Save All] in the header bar saves the current scans at any time. During a scan it starts the regular update; the
+    icon changes to show this.
+  \item[Folder] The files go to the AutoSave folder. Use a new one for each sample or session; the session log is
+    written to the same place.
+\end{description}
+
+\begin{caution}[Save All does overwrite]
+  The protection covers AutoSave only. A manual \gui{Save All} replaces an existing file of the same name.
+\end{caution}
+
+\section{Scans from Python}
+\label{sec:scan:python}
+
+Everything in this chapter can be scripted (chapter~\ref{ch:pyremote}). The ids:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Setting & Remote id \\
+  \midrule
+  frame & \texttt{RangeX}, \texttt{RangeY}, \texttt{PointsX}, \texttt{PointsY}, \texttt{StepsX}, \texttt{StepsY} \\
+  position & \texttt{OffsetX}, \texttt{OffsetY}, \texttt{Rotation}, \texttt{ScanX}, \texttt{ScanY} \\
+  speed & \texttt{dsp-fbs-scan-speed-scan}, \texttt{dsp-fbs-scan-speed-move}, \texttt{dsp-adv-scan-fast-return} \\
+  slope & \texttt{dsp-adv-scan-slope-x}, \texttt{dsp-adv-scan-slope-y} \\
+  feedback & \texttt{dsp-fbs-bias}, \texttt{dsp-fbs-mx0-current-set}, \texttt{dsp-fbs-mx0-current-level},
+    \texttt{dsp-adv-dsp-zpos-ref} \\
+  sub-line scan & \texttt{SPMC-sls-xs}, \texttt{SPMC-sls-xn}, \texttt{SPMC-sls-ys}, \texttt{SPMC-sls-yn} \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+A small overview, followed by a sub-line scan of its center:
+
+\begin{lstlisting}[language=Python]
+import time
+
+def scan ():
+    gxsm.startscan ()
+    time.sleep (5)            # let the scan start
+    while gxsm.waitscan (0) >= 0:   # -1 when the scan is done
+        time.sleep (1)
+
+gxsm.set ("RangeX", "300");  gxsm.set ("RangeY", "300")
+gxsm.set ("PointsX", "400"); gxsm.set ("PointsY", "400")
+gxsm.set ("dsp-fbs-scan-speed-scan", "300")
+scan ()
+
+for key, pixels in (("xs", 150), ("xn", 100), ("ys", 150), ("yn", 100)):
+    gxsm.set ("SPMC-sls-" + key, str (pixels))
+scan ()
+
+for key in ("xs", "xn", "ys", "yn"):    # back to the full frame
+    gxsm.set ("SPMC-sls-" + key, "0")
+\end{lstlisting}
+
+The sub-line values act even if \gui{SubScan} is not checked, so reset them at the end of a script. A scan started by a
+script never repeats, even with \gui{Repeat} checked; use a loop instead.
+
+\section{Signal Ranger}
+\label{sec:scan:sr}
+
+The scan control is the same for all hardware. On the Signal Ranger MK2 and MK3, \gui{ScanSpd} and \gui{MoveSpd} are on the
+\tab{Feedback \& Scan} tab, the other scan settings on \tab{Advanced} under \gui{Scan Characteristics - Expert}:
+
+\begin{description}
+  \item[Fast Return, Fwd Slow Down] speed up the return line, or slow down the forward line.
+  \item[Slope X, Slope Y] act only with \gui{Enable Slope Compensation} checked.
+  \item[XS 2nd ZOff] Z offset for the second pass of a two-pass scan (the \gui{2>} and \gui{<2} scan directions), for example
+    for lift mode; \gui{Fwd Slow Down 2nd} sets its speed.
+  \item[Enable automatic Tip return to center] moves the tip to the center of the frame after a scan.
+  \item[Enable Linear Drift Correction (LDC)] moves the scan along with a constant drift. RPSPMC does not have this yet.
+\end{description}
+
+A raster probe during the scan is described in section~\ref{sec:gvp:sr}.

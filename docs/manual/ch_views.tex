@@ -1,28 +1,394 @@
-\chapter{Viewing data}
+\chapter{Viewing data: 2D view, profiles and objects}
 \label{ch:views}
 
-The 2D image view, profiles and the OpenGL 3D surface view.
+Every channel that holds data has a view. The standard one is the 2D image view: a grey or false-color map of the
+data, with objects drawn on top -- points, lines, rectangles, circles and more -- that select regions, extract
+profiles and steer the tip. Profiles of lines, of the live scan line and of spectroscopy data appear in profile
+windows. This chapter covers the 2D view, the objects and the profile window; the 3D surface view and the
+browsing of layers and time are summarized at the end.
 
-\section{2D view}
+% Verified against core-source/app_view.cpp, view.cpp, app_vobj.cpp, app_profile.cpp, lineprofile.cpp,
+% gxsm4-popupmenus.ui and gxsm_app.cpp (accelerators), 2026-12-24.
 
-\begin{planned}
-  Palettes, scaling, objects (points, lines, rectangles, markers), events.
-\end{planned}
+\section{The 2D view window}
+\label{sec:view2d}
 
-\section{Profiles}
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.5\linewidth]{live/ch1-0-1-au111-3f-chevron2046-m-xp-zsmtopo-nc-q1-1-float-4}}
+  \caption{A 2D view (channel 1, topography of graphene nanoribbons on Au(111)) with a rectangle object, the
+    on-screen display of bias and current in the corners, the tip marker (lower left) and the readout of the
+    last point in the status line. The yellow frame marks the active channel.}
+  \label{fig:view2d}
+\end{figure}
 
-\begin{planned}
-  1D profiles and their tools.
-\end{planned}
+\subsection{Title}
+
+The window title tells which data is shown:
+
+\begin{center}
+  \texttt{Ch<channel>:<time>:<layer>: <file name> Q<zoom>/<quench> <type>}, \quad
+  e.g.\ \texttt{Ch1:0:1: Au111-3F-Chevron2146-M-Xp-ZSmTopo.nc Q1/1 Float[4]}
+\end{center}
+
+\texttt{Q} is the display scale: the zoom and quench factors (\texttt{Q2/1} shows each data point as $2\times2$
+screen pixels, \texttt{Q1/2} shows every second point). Data that was never saved is marked
+\texttt{*NOT-SAVED*}. The subtitle shows the original file name.
+
+\begin{note}[Keep the titles]
+  The window placement on Wayland (chapter~\ref{ch:windows}) finds the channel windows by their title
+  (\texttt{Ch1:}, \texttt{Ch2:}, \ldots, channels 1--20). The title format must therefore stay as it is.
+\end{note}
+
+\subsection{Header bar}
+
+From left to right:
+
+\begin{description}
+  \item[Tip follow] (pin icon) a toggle: when it is on, dragging a point object moves the tip to the point, and
+    the tip position is drawn as a pin instead of the red scan line.
+  \item[Side pane] shows or hides the side pane (also \key{F9}), see below.
+  \item[File, Mode, Objects, View] short menus with the sections of the full view menu.
+  \item[Menu] (arrow) the full view menu, also opened by a right click on the image (not on an object).
+\end{description}
+
+The status line at the bottom says whether the channel is active and shows the readout of the object being
+moved, for example \texttt{Point: (1200 Å, -1200 Å)=-616.94 Å}.
+
+\subsection{The view menu}
+
+\begin{description}
+  \item[Top level] \gui{Activate} (\key{F1}) makes this channel the active one; \gui{Auto Display} (\key{F2})
+    fits the color range to the data; \gui{Update World Map} (\key{F4}) and \gui{Clear World Map}
+    (\key{Ctrl}+\key{F4}) maintain the overview of all scanned areas (shown with \gui{Show World}).
+  \item[Mode] the channel mode, as in the Channel Selector: \gui{Active}, \gui{On}, \gui{Math}, \gui{X},
+    \gui{Off}.
+  \item[File] \gui{Open here} (load a file into this channel), \gui{Save}, \gui{Update} (write the data back into
+    its NetCDF file), \gui{Save as\ldots}, \gui{Save Image/Drawing} (image, legend and objects as PNG, SVG or PDF,
+    chosen by the extension), \gui{Save Objects}, \gui{Load Objects}, \gui{Get Info}, \gui{Close}.
+  \item[Edit] \gui{Copy}, \gui{Crop} (the rectangle object into a new channel), \gui{Cpy zoom in}, \gui{Cpy zoom
+    out}.
+  \item[View] the display mode, the profiles, the palette and the zoom (sections~\ref{sec:viewmodes}
+    to~\ref{sec:zoom}).
+  \item[Objects] the object type created by the next click, labels, legend, marker groups and counters
+    (section~\ref{sec:objects}).
+  \item[Events] display of probe and user events (section~\ref{sec:view:events}).
+  \item[Sort] orders the time frames of a series: \gui{by Index}, \gui{by Time}, \gui{by Bias}, \gui{by
+    ZSetPoint}, \gui{do Re-Index}.
+  \item[Actions] \gui{SF1} \ldots\ \gui{SF12}: send the action to the plug-ins; PyRemote runs the user scripts
+    \file{sf1.py} \ldots\ \file{sf12.py} (chapter~\ref{ch:pyremote}). Also \key{Shift}+\key{F1} \ldots\
+    \key{Shift}+\key{F12}.
+\end{description}
+
+\subsection{Display modes}
+\label{sec:viewmodes}
+
+The display mode changes only how the data is shown, never the data. Choose it in \gui{View} or with the gear
+button:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Mode & What is shown \\
+  \midrule
+  \gui{Quick} (\key{Ctrl}+\key{Q}) & each line minus its own linear regression: removes slope and line offsets,
+    the usual mode during a scan \\
+  \gui{Direct} (\key{Ctrl}+\key{D}) & the data, linearly scaled into the color range \\
+  \gui{Direct Hi-Lit} & as Direct, plus the values between the profile cursors A and B in a separate color band \\
+  \gui{Plane} & the data minus the plane through the first three point objects \\
+  \gui{Horizontal} & each line minus its offset \\
+  \gui{Periodic} & the colors repeat (modulo the range): contour-like display of large height ranges \\
+  \gui{Logarithmic} & $\log(1+z-z_{\mathrm{min}})$, for example for diffraction data \\
+  \gui{Differential} & the data minus a smoothed copy: enhances edges and small features \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\gui{Smart Scale} makes \gui{Auto Display} ignore the outliers of the histogram instead of using the full
+minimum to maximum range. \gui{X linearize} corrects a nonlinear X axis, \gui{Use Aspect Range} shows the image
+with its physical aspect ratio when the X and Y ranges differ.
+
+The color range can also be set by hand in the side pane (\tab{View}: \gui{High Limit}, \gui{Low Limit},
+\gui{Max. Range}, \gui{rel. Offset}).
+
+\subsection{Palette}
+
+\gui{Palette} switches between grey scale and the false-color palette. The palette is a file set in the
+preferences (\gui{User/Palette}): a $1024\times1$ pixel ASCII PNM image, by default \file{xxsmpalette.pnm},
+searched in the palette folders \gui{Paths/GxsmPalette} and \gui{Paths/UserPalette}. Any color map can be made
+into a palette this way. \gui{Native RGB} shows data that is itself color (RGBA) as such.
+
+\subsection{Coordinates}
+
+\gui{View}\then\gui{Coordinates} sets the units of all readouts: \gui{Absolute} (including the scan offset),
+\gui{Relative} (to the scan area) or \gui{Pixels} (indices; the raw value is also shown in hex and binary, handy
+for digital signals).
+
+\subsection{Zoom}
+\label{sec:zoom}
+
+\gui{Zoom In} (\key{Ctrl}+\key{+}) and \gui{Zoom Out} (\key{Ctrl}+\key{-}), or a fixed factor from
+\gui{View}\then\gui{Zoom}: \gui{Auto} (\key{Ctrl}+\key{A}, fit to the default size from the preferences),
+\gui{Fit Width} (\key{Ctrl}+\key{W}), and \gui{10:1} to \gui{1:10} (\key{Q} for 1:1, \key{Shift}+\key{W} for
+2:1, \key{W} for 1:2). The mouse wheel scrolls; it does not zoom.
+
+\subsection{The red line: watching the scan}
+\label{sec:redline}
+
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.5\linewidth]{live/red-line-ch1}}
+  \caption{\gui{Red Line Ch1}: the topography of the current scan line, with the quick options on the right.}
+  \label{fig:redline}
+\end{figure}
+
+During a scan the image is drawn line by line, and the current line is marked red (a yellow box marks the area
+of a sub-line scan). \gui{View}\then\gui{Red Profile} opens a profile window \gui{Red Line Ch<n>} with the data
+of the current line (figure~\ref{fig:redline}); \gui{Add Blue Profile (CH+1)} adds the line of the next channel
+to the same plot, for example the backward scan. \gui{Attach Red Profile} draws the profile directly below the
+image, inside the view.
+
+\begin{tip}[Red line and CPU load]
+  Each red profile is redrawn for every line. On a slow machine or with many channels, close the ones you do not
+  need.
+\end{tip}
+
+\subsection{The side pane}
+
+\key{F9} or the side-pane button opens a pane with these tabs:
+
+\begin{description}
+  \item[View] the color range (above) and \gui{Drift Compensation}: a drift in X and Y in pixels, with a time
+    constant (\gui{Tau}) for the exponential model of piezo creep; \gui{Get Circle Coords} takes the shift from a
+    circle object.
+  \item[Info, NetCDF] all parameters of the scan and a dump of the NetCDF file.
+  \item[Probe Events] probe events attached to the scan: display, selection and plotting (below).
+  \item[User Events] user events (for example a bias or setpoint change during a scan).
+  \item[Objects] the properties of the active object.
+  \item[OSD] the on-screen display: up to 20 entries of layer information (for example bias, current, time)
+    that can be shown in the corners of the image. The choice is stored.
+\end{description}
+
+\section{Objects}
+\label{sec:objects}
+
+Objects are drawn on top of the image. They mark positions, select areas, extract profiles and pass coordinates to
+math plug-ins, the scan control and the tip.
+
+\subsection{Creating, moving, removing}
+
+Select the object type in \gui{Objects} (or with the Objects header button), then click (button~1) on the image.
+\key{F5} selects rectangles, \key{F6} points, \key{F7} lines with profile. Drag a handle to move one node; drag
+the label or an arrow head to move the whole object. Button~2 (middle) shows the coordinates and the value at
+the mouse position. A right click on an object opens its context menu; \gui{Remove} deletes it,
+\gui{Objects}\then\gui{Remove all} (\key{F12}) deletes all.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Object & Use \\
+  \midrule
+  \gui{Point} & a position: readout, offset, tip position, plane for the Plane mode, path through layers \\
+  \gui{Marker} & a point in a colored group with a counter, for counting features \\
+  \gui{Line} & a profile, a scan along a line, distance and angle \\
+  \gui{PolyLine} & a profile along a path of several nodes \\
+  \gui{Rectangle} & an area: crop, math on a region, a new scan area \\
+  \gui{Circle} & a circular area or a radius, drift compensation \\
+  \gui{Lattice} & a coordinate system with a lattice grid -- (111), (100), hexagons, coronene and others -- to
+    overlay and fit a surface lattice \\
+  \gui{Parabel} & a parabola, for example to mark a dispersion \\
+  \gui{Show Point}, \gui{Show Line}, \gui{Show Circle} & the same objects, created with their profile window
+    already open \\
+  \gui{Disable} & clicks create nothing \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Probe events (section~\ref{sec:view:events}) and the tip trace are objects too, but GXSM creates them.
+
+\subsection{Context menu}
+
+The context menu depends on the number of nodes of the object:
+
+\begin{description}
+  \item[Points] \gui{Properties}; \gui{Set current Offset to Point} (the scan offset moves there: the next scan is
+    centered on the point); \gui{Global Reference Point} (a reference for drift readouts); \gui{Go Loc.Max.}
+    (snap to the local maximum within 10 pixels); \gui{Dump}; \gui{Remove}.
+  \item[Lines and rectangles] \gui{Properties}; \gui{Get Coordintes} (sic): a line sets up a scan along the line
+    (points, angle; one line), a rectangle sets the scan offset and size to the rectangle -- the quick way to zoom
+    in on a feature; \gui{Go Loc.Max.}; \gui{Add Node}; \gui{Dump}; \gui{Remove}.
+  \item[Objects with more nodes] \gui{Properties}, \gui{Add Node}, \gui{Delete Node}, \gui{Dump}, \gui{Remove}.
+\end{description}
+
+\subsection{Properties}
+
+The dialog \gui{Object Properties} (or the \tab{Objects} tab of the side pane) edits:
+
+\begin{itemize}
+  \item the label (text, font, color, \gui{On}), the line and fill colors;
+  \item \gui{Show Profile} and \gui{Lock Position};
+  \item \gui{Show SpcT[t:l]}: show the object only for a range of time frames and layers;
+  \item \gui{Marker Scale} and the coordinates of the nodes \gui{P0}, \gui{P1}, \ldots\ (pixels);
+  \item for points and lines with profile: \gui{Path Width} (averaging across the line), \gui{Path Step},
+    \gui{Series Limits}, and which dimension the profile runs along: \gui{XY} (a normal profile), \gui{Layer
+    (Value)} or \gui{Time} (the value at the point through all layers or frames -- for example a spectrum from a
+    stack of images taken at different bias);
+  \item for the lattice: the grid type, multiples, size, aspect, and the parameters for fitting it to the image.
+\end{itemize}
+
+\subsection{Markers}
+
+Markers are points in six groups (\gui{Objects}\then\gui{Marker Group}: \gui{Red}, \gui{Green}, \gui{Blue},
+\gui{Yellow}, \gui{Magenta}, \gui{Cyan}), labeled with group and running number. \gui{Show Counter} prints the
+counts, \gui{Reset Counter} restarts them. \gui{All loc max} moves all markers to the local maximum within the
+radius set in \gui{Local Radius} (2 to 100 pixels). Use them to count molecules, adatoms or defects.
+
+\subsection{Legend and scale bar}
+
+\gui{Objects}\then\gui{Legend} adds a Z color bar, optionally with values and an X scale bar, drawn over the
+image (\gui{Overlay}) or below it (\gui{Below}), with small or large font and a purple, white, black or
+transparent bar. Together with \gui{Save Image/Drawing} this gives figures ready for a talk.
+
+\subsection{Saving and loading objects}
+
+\gui{File}\then\gui{Save Objects} writes all objects to a text file (default \file{<basename>-objects}), one
+S-expression per object with its type, label, colors and node coordinates. \gui{Load Objects} reads points,
+markers, lines, rectangles, circles and lattices back -- to put the same frame on another image, for example.
+It also reads \file{.xyz} molecule models (atoms become circles) and the vector probe headers of
+\file{.vpdata} files (the probe positions become markers). Polylines and parabolas are not reloaded.
+
+\subsection{Objects from scripts}
+
+PyRemote reads and creates objects: \texttt{gxsm.get\_object(ch, n)}, \texttt{gxsm.add\_marker\_object(\ldots)},
+\texttt{gxsm.marker\_getobject\_action(ch, id, action)} with \texttt{REMOVE}, \texttt{REMOVE-ALL},
+\texttt{GET\_COORDS} or \texttt{SET-OFFSET}, and \texttt{gxsm.save\_drawing(\ldots)} for the image with its
+objects. See chapter~\ref{ch:pyremote}.
+
+\section{Events in the view}
+\label{sec:view:events}
+
+\begin{figure}[htbp]
+  \centering
+  \fcolorbox{rule}{white}{\includegraphics[width=0.95\linewidth]{live/view-side-pane-probe-events}}
+  \caption{A 2D view with the side pane open on \tab{Probe Events}: probe events shown as arrows on the image,
+    the selected event's position and time, and the plot controls (here \gui{ZS-Topo} against \gui{Time-Mon}).}
+  \label{fig:view:probeevents}
+\end{figure}
+
+Probe events -- a spectrum or a GVP program run at a position (chapter~\ref{ch:probe}) -- and user events are
+stored with the scan at their coordinates and time. The \tab{Probe Events} tab of the side pane is the place to
+review and analyze them inside GXSM: where each one was taken, what it recorded, and how the curves compare.
+
+Probe data saved earlier comes back the same way: drop \file{.vpdata} files onto a view (or open them with
+\gui{File}\then\gui{Open}), and each becomes a probe event of the active scan, placed at the position where it was
+recorded. Without an active scan, a \file{.vpdata} file opens as a plain profile window. This puts spectra from
+another session -- or many files at once -- back onto the image they belong to. \tab{Probe Events}\then\gui{Show} draws
+them as arrows on the image (\gui{Radius}, \gui{Number} and \gui{Arrow-Size} limit how many and how large).
+A middle click on the image sets the center of the selection. The fields \gui{Type}, \gui{X}, \gui{Y},
+\gui{Z}, \gui{t} and \gui{Src} show the selected event: its position in \AA\ and pixels, and its time.
+
+The \gui{Plot \& Selection Control} plots the data of the selected events: choose the X column and up to four Y
+columns (and a normalization column \gui{YN}), which events (\gui{Active}, \gui{Visible}, \gui{All}, projected on
+X or Y, or \gui{Map all}), and the formula (\gui{Y(X)} or the normalized \gui{Y(X)/(YN(X)/X)}, for example
+$(dI/dV)/(I/V)$). \gui{Go!} plots; with \gui{On Click} each click on an event plots it. \gui{Add Reference}
+keeps a curve for comparison. \gui{Dump to stdout} writes the selected data as text.
+
+\gui{Events}\then\gui{Remove All} deletes all events of the scan, \gui{Remove Trails} only the tip trails.
+
+\gui{Events}\then\gui{Show Probe} and \gui{Show User} switch the same \gui{Show} check boxes, and the two stay
+in step; switched on from the menu, they also open the side pane on the \tab{Probe Events} or \tab{User Events}
+tab. The status line then tells how many probe or user events the scan holds, or that
+it has none. \gui{Show Labels} adds the event names to the arrows.
+% Known issues (2026-12-24): Events/Open and F10 (win.gear-menu) have no action; Events/Verbose and View Print are stubs;
+% Objects/Remove active never finds an object (current_vobject reset in AddObject); Load Objects lacks a NULL
+% check on cancel; ~ViewControl stores ArrowSize into view-cursor-radius; saved label color order R,B,G.
+
+\section{The profile window}
+\label{sec:profile}
+
+Profile windows show 1D data: line profiles from objects, the red line, spectra from the vector probe, results of
+math plug-ins such as histograms. Their titles say what they show: \gui{Red Line Ch1}, \gui{Path Profile from
+Ch1 \ldots} (a line), \gui{Slice Profile from Ch1 \ldots} (a point through layers or time), the probe data plots.
+
+\subsection{Line profiles}
+
+A line (or polyline) object with \gui{Show Profile} -- or created with \gui{Show Line} -- opens a profile window
+that follows the line while you move it. \gui{Path Width} averages the data across the line, which reduces
+noise; \gui{Path Step} sets the sampling along it. The cursor positions of the profile are drawn as small blue
+(A) and green (B) ticks on the line in the image.
+
+\subsection{Quick options}
+
+The check boxes on the right of the plot (figure~\ref{fig:redline}):
+
+\begin{center}
+\small
+\begin{tabular}{ll}
+  \toprule
+  Box & Effect \\
+  \midrule
+  \gui{LR} & subtract the linear regression (slope) \\
+  \gui{LG} & logarithmic Y axis \\
+  \gui{FT} & Fourier transform (power spectrum) \\
+  \gui{dY} & derivative \\
+  \gui{LP} & low-pass filter (each click steps through the strengths) \\
+  \gui{YH} & hold the Y range \\
+  \gui{YE} & expand the Y range only (never shrink) \\
+  \gui{CA}, \gui{CB} & cursor A, cursor B (B appears with A) \\
+  \gui{AB} & scale Y to the data between the cursors \\
+  \gui{BI} & show bits: 8 bit, 16 bit, or color the sections of a vector program \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{The profile menu}
+
+Right click on the plot or the menu button:
+
+\begin{description}
+  \item[File] \gui{Open}, \gui{Save} (ASCII \file{.asc}), \gui{Save Image/Drawing} (PDF, SVG, PNG), \gui{Save
+    Data} (the data as viewed, all curves in blocks).
+  \item[Print] runs a user command with the data, by default \file{gxsmplot1d-xmgrace.sh} (Grace).
+  \item[Options] \gui{Last 1000} (only the last 1000 points, for long time series), \gui{Linregression},
+    \gui{Differential}, \gui{Fourier}, \gui{Auto Decimate}, low-pass: \gui{Lowpass off}, \gui{Lowpass SINC DEC},
+    \gui{Lowpass 0.1\%} to \gui{90\%}.
+  \item[Y Scaling] \gui{Y auto}, \gui{Y log}, \gui{Y hold}, \gui{Y expand}, \gui{Y auto extra}.
+  \item[Cursor] \gui{Cursor A}, \gui{Cursor B}; each can jump to the \gui{left} or \gui{right} end, or the
+    \gui{next min}, \gui{next max}, \gui{prev min}, \gui{prev max}.
+  \item[Settings] \gui{X grid}, \gui{Y grid}, \gui{No tics}; plot style \gui{Connect}, \gui{Points},
+    \gui{Impulses}, \gui{Symbols-X}; \gui{header}, \gui{legend}, \gui{series tics}.
+\end{description}
+
+\subsection{Cursors and readouts}
+
+Drag a cursor with button~1; button~2 shows the coordinates at the mouse. With one cursor the status line shows
+its position, with both the differences, the slope and the integral between them:
+\texttt{Cursor Delta (dx, dy) Slope: \ldots° Y1: \ldots, Y2: \ldots\ Int: \ldots}. This measures step heights and
+distances directly. The two cursors also set the Z window of the \gui{Direct Hi-Lit} display mode.
+
+\subsection{Profile file format}
+
+\gui{Save} writes a text file that starts with \texttt{\# ASC LineProfile Data V2}, followed by header lines
+(length, start time, format, units) and the data columns, in index and physical units. Any plotting program
+reads it.
 
 \section{3D surface view}
+\label{sec:view3d}
 
-\begin{planned}
-  OpenGL view, settings, platform notes.
-\end{planned}
+Set the \gui{View} of a channel to \gui{Surface 3D} in the Channel Selector (only offered when GXSM was built with
+OpenGL). The surface view has its own menu: \gui{Configure GL Scene} (light, colors, camera, height scale),
+the same display modes as the 2D view, \gui{Save Image}, and the GL options \gui{Render Mesh}, \gui{Force simple
+surface shader} and \gui{Show Zero Plane}. With \gui{Auto Update} it follows a running scan. The 3D view needs
+desktop OpenGL 4; on a Raspberry Pi it is optional (section~\ref{sec:platforms}).
 
 \section{Layers and time}
+\label{sec:view:layers}
 
-\begin{planned}
-  Browsing multi-layer and time-series data.
-\end{planned}
+Data with layers (for example images at several bias values, or probe data mapped to layers) or time frames
+(movies) show one slice at a time; the title shows which (\texttt{Ch1:<time>:<layer>:}). Pick the slice with the
+\gui{Layers} and \gui{Time} spin buttons in the main window, or from a script with
+\texttt{gxsm.set\_view\_indices(ch, time, layer)}. \gui{Sort} in the view menu orders the frames by time, bias or
+setpoint. A point object whose profile runs along \gui{Layer} or \gui{Time} shows the value at that point through
+the whole stack.

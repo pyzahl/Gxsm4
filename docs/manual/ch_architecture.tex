@@ -1,0 +1,252 @@
+\chapter{How GXSM4 is built: hardware interfaces and plug-ins}
+\label{ch:architecture}
+
+This chapter explains the design behind GXSM4: the layers between you and the instrument, the plug-in
+mechanism, and how a hardware interface delivers data into the channels. It is meant for advanced users who
+want to understand what happens during a scan, and for developers who want to add a plug-in or support new
+hardware.
+
+\section{Layers}
+
+\begin{center}
+\begin{tikzpicture}[node distance=5mm,
+    box/.style={draw=accent,fill=accentlight,rounded corners=2pt,minimum width=118mm,minimum height=9mm,
+      align=center,font=\sffamily\small}]
+  \node[box] (user) {You: GUI windows, Python scripts, Olli};
+  \node[box,below=of user] (core) {GXSM core: channels and scans, views, files, menus, settings, remote ids};
+  \node[box,below=of core] (pi) {Plug-ins: scan control, math, import/export, PyRemote, \ldots};
+  \node[box,below=of pi] (hwi) {One hardware interface plug-in (HwI): controller specific GUI and data transfer};
+  \node[box,below=of hwi,fill=amberlight,draw=amber] (rt) {Real-time controller: RPSPMC FPGA (network) or
+    Signal Ranger DSP (USB)};
+  \foreach \a/\b in {user/core,core/pi,pi/hwi,hwi/rt} \draw[-{Stealth},accent,thick] (\a) -- (\b);
+\end{tikzpicture}
+\end{center}
+
+GXSM itself is hardware independent. Everything that must happen in real time -- feedback, generating the scan
+and probe waveforms, sampling the signals -- runs on the controller. The hardware interface (HwI) talks to it,
+passes the data to the GXSM core, and provides the GUI for the controller's own parameters. The high level scan
+control is a plug-in as well (\gui{SPM Scan Control}); it does not depend on the hardware either. GXSM can run
+without any hardware for analysis, and then no hardware related plug-ins are needed.
+
+\section{Plug-ins}
+\label{sec:arch:plugins}
+
+The core provides data handling and visualization. Everything else is a plug-in: a shared library linked to the
+core at run time. Plug-ins register themselves in the menus, so you usually do not notice that a function is a
+plug-in.
+
+\subsection{Where plug-ins live and how they are loaded}
+
+Plug-ins are installed into \file{<prefix>/lib/<arch>/gxsm4-plugins/<category>/}:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Folder & Contents \\
+  \midrule
+  \file{hard/} & hardware interfaces; one of them is loaded \\
+  \file{control/} & instrument control and general tools (source folders \file{plug-ins/control} and
+    \file{plug-ins/common}): scan control, PyRemote, Pan View, HUD, \ldots \\
+  \file{math/} & all math plug-ins (source sub-folders \file{plug-ins/math/<group>}) \\
+  \file{scan/} & import and export of file formats \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+At start GXSM first loads the hardware interface, then all other plug-ins. Each plug-in can declare in its
+\emph{category} string for which instrument or hardware it is meant (for example \cmd{+noHARD -SPALEED}); a
+plug-in without category is always loaded. \gui{Plug-Ins}\then\gui{List GXSM Plug-Ins Info} lists all loaded
+plug-ins with their descriptions, \gui{About} and \gui{Configure} functions.
+
+\subsection{The plug-in interface}
+
+A plug-in exports \cmd{get\_gxsm\_plugin\_info()}, which returns a \cmd{GxsmPlugin} structure
+(\file{core-source/plugin.h}): name, category, description, authors, the menu section and entry, help text and
+the callbacks \cmd{init}, \cmd{query}, \cmd{about}, \cmd{configure}, \cmd{run} and \cmd{cleanup}. Math
+plug-ins export a second structure with their math function (section~\ref{sec:math:writing}); hardware
+interfaces export \cmd{get\_gxsm\_hwi\_hardware\_class()} (below).
+
+\begin{caution}[Entry points are C++ symbols]
+  GXSM finds these functions by their C++ (mangled) names. Do not declare them \cmd{extern "C"}.
+\end{caution}
+
+Menu entries are added to named sections of the main menu (\file{core-source/gxsm4-menu.ui}):
+\cmd{math-background-section}, \cmd{math-filter2d-section}, \cmd{math-statistics-section},
+\cmd{math-transformations-section}, \cmd{file-import-section}, \cmd{file-export-section},
+\cmd{tools-section}, \cmd{windows-section}, \ldots; a plug-in with an unknown section ends up under
+\gui{Plug-Ins}.
+
+\subsection{Building a plug-in}
+
+Each source folder has a \file{meson.build} with a \cmd{plugin\_list}. One entry per plug-in:
+
+\begin{lstlisting}
+plugin_list = [
+  {'name': 'my_filter'},                               # my_filter.cpp
+  {'name': 'my_tool', 'sources': ['my_tool.cpp', 'helper.cpp'],
+   'deps': [gsl], 'gschemas': ['org.gnome.gxsm4.my-tool.gschema.xml']},
+]
+\end{lstlisting}
+
+Plug-ins that depend on optional libraries are added inside an \cmd{if dep.found()} block, which is how RPSPMC,
+PyRemote and the OpenCV plug-ins are made optional (section~\ref{sec:install:deps}).
+
+\subsection{Controls, remote ids and settings}
+
+All entries and buttons in plug-in windows are built with the GXSM wrappers (\file{core-source/gapp\_service.h}),
+never with plain GTK. An entry is a \emph{PCS} entry (\cmd{Gtk\_EntryControl}): it is bound to a variable, has
+a unit, limits and a format, remembers its value in GSettings, and carries a \emph{remote id} such as
+\cmd{dsp-fbs-bias}. Python reaches it with \cmd{gxsm.set("dsp-fbs-bias", "0.1")} and \cmd{gxsm.get(...)};
+buttons and actions are reached with \cmd{gxsm.action(...)}. A plug-in's values are stored in the schema
+\file{org.gnome.gxsm4.pcs.plugin-<library-name>} (and \file{\ldots pcsadjustments\ldots} for the entry
+ranges); a new entry needs a key there. Appendix~\ref{ch:remote-ids} lists the ids.
+
+\begin{tip}[Keep ids stable]
+  Scripts depend on the remote ids, and the window layout on window titles and geometry keys. Change them only
+  when there is no other way.
+\end{tip}
+
+\section{Hardware interfaces}
+\label{sec:arch:hwi}
+
+A hardware interface is a plug-in in \file{hard/} with a special role: exactly one (or none) is used. Its
+category is its hardware name, for example \cmd{RPSPMC:SPM}, \cmd{SRangerMK2:SPM} or \cmd{SPM-SIM:SPM}. GXSM
+collects the names of all HwI plug-ins it finds (they appear as choices in the preferences, \gui{Hardware/Card})
+and loads the one that matches the chosen name, or the one given with \cmd{gxsm4 -h <name>}. With \cmd{-h no}
+none is loaded and an internal dummy stands in.
+
+The HwI plug-in returns an object of its own class derived from \cmd{XSM\_Hardware}
+(\file{core-source/xsmhard.h}) from \cmd{get\_gxsm\_hwi\_hardware\_class()}; this is where it probes the
+hardware. \cmd{XSM\_Hardware} defines the generalized SPM functions the core and the scan control call, all
+virtual with a default implementation:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Function(s) & Purpose \\
+  \midrule
+  \cmd{hwi\_init\_overrides()} & set up after start and after the preferences change: ranges, and the data
+    source list for the Channel Selector \\
+  \cmd{SetOffset}, \cmd{SetDxDy}, \cmd{SetNxNy}, \cmd{SetAlpha}, \cmd{MovetoXY} & scan geometry (digital
+    units) \\
+  \cmd{StartScan2D}, \cmd{ScanLineM}, \cmd{EndScan2D}, \cmd{Pause/Resume/KillScan2D} & run a scan \\
+  \cmd{RTQuery(\ldots)} & read live values: \cmd{"zxy"} position, \cmd{"o"} offsets, \cmd{"f"} frequency
+    shift, \cmd{"i"} current, \cmd{"U"} bias, \ldots; plain \cmd{RTQuery()} returns the current scan line \\
+  \cmd{RTQuery\_clear\_to\_start\_scan/\_probe/\_move\_tip} & is the controller ready? \\
+  \cmd{GetMaxPointsPerLine}, \cmd{GetMaxLines} & limits \\
+\end{tabularx}
+\end{center}
+
+\subsection{Signals}
+\label{sec:signals}
+
+The signals are defined by the instrument. A HwI describes each of them in a table of
+\texttt{SOURCE\_SIGNAL\_DEF} entries (the same layout in the RPSPMC, Signal Ranger, simulator and template HwIs):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Field & Meaning \\
+  \midrule
+  \texttt{mask} & the signal's bit in the source mask, or the signal id for a swappable signal \\
+  \texttt{label}, \texttt{description} & name shown in the GUI and in file names, and a longer description \\
+  \texttt{unit}, \texttt{unit\_sym} & GXSM unit id and symbol \\
+  \texttt{scale\_factor} & raw value to unit \\
+  \texttt{garr\_index} & where the data is stored in the probe data arrays \\
+  \texttt{scan\_source\_pos} & position (from 1) in the Channel Selector list; 0: not offered for scans \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Selecting signals: masks and indices.} Historically, a set of signals is selected with a bit mask,
+one bit per signal: simple and efficient for the DSP and for the transfer. The mask started with 32 bits; the
+core now uses 64 bits (\cmd{ConfigureHardwareMapping()} and \cmd{SetModeChannelSignal()} take a
+\texttt{guint64}; some older code paths, such as the source lists of the scan control, still hold an
+\texttt{int}). RPSPMC goes one step further: per vector it sends up to 16 four-bit channel indices (in two
+words, \texttt{SRC} and \texttt{SRCB}), which the FPGA uses to pick the streamed signals. For GXSM the mask
+remains the common language.
+
+\paragraph{Positions and multiplexers.} An instrument may have many more signals than can be transferred at a
+time, while hardly ever more than about ten are needed together. A HwI therefore offers a fixed number of
+positions. Most are fixed; a few are multiplexed (MUX): each carries one signal chosen from a long list, and the
+choice is fixed for one run of the scan or vector program. The Signal Ranger MK2 has fixed signals only. The MK3
+introduced freely routable signals in the DSP (the signal manager, section~\ref{sec:sranger:mk3signals}) and
+four multiplexed scan positions; RPSPMC
+has six. When the user changes a multiplexer, the HwI renames the entry in the Channel Selector with
+\cmd{SetModeChannelSignal()} -- on RPSPMC mode position 13 + slot with mask \texttt{1<<(8+slot)}, on the MK3
+position 17 + slot (\gui{DataMap0}\ldots\gui{3}). The same signal list and multiplexer setting serve the probe
+sources on the \tab{Graphs} tab (section~\ref{sec:gvp:graphs}).
+
+\subsection{Declaring the data sources}
+
+In \cmd{hwi\_init\_overrides()} the HwI announces each signal it can record during a scan:
+
+\begin{lstlisting}
+main_get_gapp()->channelselector->ConfigureHardwareMapping (
+      position,     // place in the Channel Selector list (0, 1, 2, ...)
+      "Current",    // name shown in the Mode list and used in titles/file names
+      0x0010,       // the signal's bit in the HwI's source mask
+      "Current",    // label of the data (Z) axis
+      "nA",         // unit
+      volt_to_unit);// factor from the HwI's raw value to that unit
+\end{lstlisting}
+
+This is the only place the list of data sources comes from. A HwI with switchable signals relabels an entry
+while running with \cmd{SetModeChannelSignal()}.
+
+\subsection{From scan start to data in the channels}
+
+\begin{enumerate}
+  \item \textbf{Scan start.} \gui{SPM Scan Control} runs its scan as a sequence of idle tasks. It waits until
+    \cmd{RTQuery\_clear\_to\_start\_scan()} says the controller is ready.
+  \item \textbf{Scan lists.} For every data source, in the order of their positions, it looks for a channel that
+    has it as \gui{Mode} with direction \gui{->}, then the same for \gui{<-}. For each match it sets up a new
+    scan in that channel (geometry, data type, unit, file name; the first one becomes the master scan) and adds
+    the source's bit to the mask of that direction.
+  \item \textbf{Geometry.} It passes step size, points, offset and rotation to the HwI (\cmd{SetDxDy},
+    \cmd{SetNxNy}, \cmd{SetOffset}, \cmd{SetAlpha}) and calls \cmd{StartScan2D()}.
+  \item \textbf{Setup calls.} \cmd{ScanLineM(-2, xdir, mask, Mem2d[], sub)} once per direction (1 forward,
+    $-1$ backward, 2 and $-2$ for second passes): the HwI gets the source mask and the array of data fields to
+    fill, ordered by source position, plus the sub-scan window.
+  \item \textbf{Lines.} Then \cmd{ScanLineM(line, \ldots)} for each line: the first call starts the scan, later
+    calls check progress; the HwI returns \cmd{FALSE} when the line is complete. A real HwI receives the data in
+    its own thread and writes each value directly into the scan's data (\cmd{Mem2d::PutDataPkt}); backward data
+    is mirrored. The scan control redraws the windows every 50\,ms, following \cmd{RTQuery()}.
+  \item \textbf{AutoSave} saves and updates the channels with \gui{AS} set, by percent, lines or time.
+  \item \textbf{End.} After the last line \cmd{EndScan2D()}; the scans are finished, the parameters released.
+    In movie mode the frame is appended in time and the next one starts.
+\end{enumerate}
+
+\subsection{Events and probe data}
+
+Spectra and other probe data are \emph{events}: the HwI creates a \cmd{ScanEvent} at the position where it was
+taken, fills it with a \cmd{ProbeEntry} (the data columns with labels and units) and attaches it to the master
+scan. Events are saved with the scan in the NetCDF file, shown in the image, and can be analysed by math
+plug-ins (for example \gui{Math}\then\gui{Probe}\then\gui{Image Extract}). Parameter changes during a scan (bias, setpoint) are recorded
+as user events in the same way.
+
+\section{Writing a new hardware interface}
+\label{sec:arch:newhwi}
+
+\begin{enumerate}
+  \item Start from \file{plug-ins/hard/spm\_simulator\_hwi} (the smallest complete one) or
+    \file{spm\_template\_hwi} (a full example with control window, vector probe, events and an emulator; not
+    built by default). Copy the files and rename the plug-in and all \cmd{spm\_template} / \cmd{spm-template}
+    strings.
+  \item Give it a unique hardware name as category (\cmd{MYHW:SPM}).
+  \item Derive your class from \cmd{XSM\_Hardware}; implement at least \cmd{hwi\_init\_overrides()} with the
+    data sources, the geometry functions, \cmd{ScanLineM}, \cmd{RTQuery} and the readiness checks.
+  \item Build the control window with \cmd{AppBase} and \cmd{BuildParam}; give every entry and button a remote
+    id.
+  \item Add the plug-in to \file{plug-ins/hard/meson.build}, its schemas (PCS values, adjustments, own settings),
+    and a window geometry key in \file{core-source/org.gnome.gxsm4.window-geometry.gschema.xml}.
+  \item Install, choose it in \gui{Hardware/Card}, restart.
+\end{enumerate}
+
+\begin{note}[The template]
+  The template does not declare data sources yet (no \cmd{ConfigureHardwareMapping()} call), so the Channel
+  Selector would offer none with it; take that part from the simulator or RPSPMC.
+\end{note}

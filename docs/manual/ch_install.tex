@@ -1,34 +1,275 @@
-\chapter{Building and installing}
+% KEEP UP TO DATE: the dependency list exists in four places -- README.md, debian/control (+ control_ubuntu*),
+% meson.build (+ plug-ins/*/meson.build) and this chapter. Change them together. Last checked 2026-12-24 against
+% Debian testing (forky) and the Launchpad PPA ppa:totto/gxsm (gxsm4 4.5.0 resolute, 4.3.0 noble, 4.0.0 jammy).
+\chapter{Installing GXSM4}
 \label{ch:install}
 
-GXSM4 is built with Meson and Ninja and must be installed to run: plug-ins and GSettings schemas are loaded from the install location.
+There are two ways to get GXSM4:
 
-\section{Dependencies}
+\begin{itemize}
+  \item \textbf{Packages} for Ubuntu, built and maintained by Thorsten Wagner. This is the easy way for an
+    analysis workstation or an instrument that should simply run a released version.
+  \item \textbf{The developer version} from git, built with Meson and Ninja. This is the way to get the newest
+    features and fixes (RPSPMC moves fast), and the only way on Debian.
+\end{itemize}
 
-\begin{planned}
-  Debian 12/13/testing packages; optional dependencies per plug-in (e.g. gsl, libsoup-3, websocketpp for RPSPMC PAC-PLL).
-\end{planned}
+\begin{caution}[Use one or the other]
+  Do not mix a package installation and a source installation. The package installs into \file{/usr}, a source
+  build installs into \file{/usr/local}. Both can be present at the same time, and then it is hard to tell which
+  \cmd{gxsm4}, which plug-ins and which settings schemas are in use. Remove the package
+  (\cmd{sudo apt purge gxsm4}) before you install from source, and uninstall the source build before you go back
+  to the package.
+\end{caution}
 
-\section{Build}
+\section{Packages for Ubuntu}
+\label{sec:install:packages}
 
-\begin{planned}
-  \cmd{meson setup builddir}, \cmd{ninja -C builddir}; the schema test (\cmd{meson test}).
-\end{planned}
+Thorsten's packages live in the Launchpad PPA \file{ppa:totto/gxsm}
+(\url{https://launchpad.net/~totto/+archive/ubuntu/gxsm}). In December 2026 it serves:
 
-\section{Install}
+\begin{center}
+\begin{tabular}{lll}
+  \toprule
+  Ubuntu release & code name & gxsm4 version \\
+  \midrule
+  26.04 LTS & resolute & 4.5.0 \\
+  24.04 LTS & noble    & 4.3.0 \\
+  22.04 LTS & jammy    & 4.0.0 \\
+  \bottomrule
+\end{tabular}
+\end{center}
 
-\begin{planned}
-  \cmd{sudo ninja -C builddir install}; why the installed binary is the one to run; never install while an instance runs.
-\end{planned}
+\begin{lstlisting}
+sudo add-apt-repository ppa:totto/gxsm
+sudo apt update
+sudo apt install gxsm4 gxsm-nc-thumbnailer gxsm-wm
+\end{lstlisting}
 
-\section{Command line}
+\begin{itemize}
+  \item \file{gxsm4} is the program with all plug-ins.
+  \item \file{gxsm-nc-thumbnailer} shows previews of \file{.nc} scan files in the file manager (\cmd{nctopng}).
+  \item \file{gxsm-wm} is the GNOME Shell extension that restores the window layout on Wayland
+    (chapter~\ref{ch:windows}). After installing it, log out and in again, then enable it
+    (\cmd{gnome-extensions enable gxsm-wm@gxsm4.gnome.org}).
+  \item For the Signal Ranger DSP boards add \file{sranger-modules-mk23-dkms} (MK2/MK3) or
+    \file{sranger-modules-std-dkms} (the original Signal Ranger). RPSPMC needs no kernel module: it is reached
+    over the network.
+\end{itemize}
 
-\begin{planned}
-  Options such as \cmd{-D} (core debug level), \cmd{-P} (plug-in debug level), \cmd{-s} (new instance); running two instances; storing, restoring and deleting settings (Gxsm3 quick start and tips).
-\end{planned}
+The packages are built from the git version at the time of the release, so they may lag behind the developer
+version. The package README says it plainly: if you need the newest features, compile from source.
+
+\section{The developer version from git}
+\label{sec:install:source}
+
+GXSM4 is developed on Debian testing (also Debian 12 and 13) and builds on current Ubuntu. It uses Meson and
+Ninja.
+
+\subsection{Build dependencies}
+\label{sec:install:deps}
+
+On Debian testing, as of December 2026, this installs everything the full build needs:
+
+\begin{lstlisting}
+sudo apt install build-essential git meson ninja-build cmake \
+     pkgconf gettext \
+     libgtk-4-dev libglib2.0-dev libjson-glib-dev libpopt-dev \
+     libsoup-3.0-dev gsettings-desktop-schemas-dev \
+     libglm-dev libfftw3-dev libgsl-dev \
+     libnetcdf-c++4-dev libicu-dev libxml2-dev libpng-dev zlib1g-dev \
+     python3-dev python3-numpy libgtksourceview-5-dev \
+     libwebsocketpp-dev libboost-dev libepoxy-dev \
+     libopencv-dev libquicktime-dev desktop-file-utils
+\end{lstlisting}
+
+Some of these are needed only for parts of GXSM4. If one is missing, Meson leaves the part out (with a warning)
+or stops:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{>{\raggedright\arraybackslash}p{0.30\linewidth}L>{\raggedright\arraybackslash}p{0.22\linewidth}}
+  \toprule
+  Package(s) & What needs it & If missing \\
+  \midrule
+  \file{libwebsocketpp-dev}\newline \file{libboost-dev}\newline \file{cmake} & RPSPMC hardware interface
+    (\file{rpspmc\_pacpll}); websocketpp is found through CMake and uses Boost.Asio & configure stops \\
+  \addlinespace
+  \file{libsoup-3.0-dev}\newline \file{libgsl-dev} & core; RPSPMC; external JSON scan data & configure stops \\
+  \addlinespace
+  \file{python3-dev}\newline \file{python3-numpy}\newline \file{libgtksourceview-5-dev} & PyRemote, the Python
+    console and scripting & numpy: configure stops; others: no PyRemote \\
+  \addlinespace
+  \file{libepoxy-dev}\newline (+ \file{libgl-dev}) & the OpenGL 3D view & built without 3D view \\
+  \addlinespace
+  \file{libopencv-dev} & OpenCV match and recenter (math, statistics) & plug-ins left out \\
+  \addlinespace
+  \file{libquicktime-dev} & QuickTime movie import/export & plug-in left out \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{note}[Useful extras]
+  \file{dconf-editor} to look at and edit the settings, \file{python3-psutil} for the external Python tools in
+  \file{pyremote-tools}, \file{gwyddion} as a second analysis program for \file{.nc} files.
+\end{note}
+
+\begin{caution}[Python virtual environments]
+  Meson asks \cmd{python3} for the numpy headers. If a virtual environment is active (its \cmd{python3} first
+  in \key{PATH}), Meson may pick a Python without numpy, or a different numpy than the one GXSM4 later runs with.
+  Build from a shell without an active venv, and do not mix numpy versions: a mismatch can crash the embedded
+  Python console.
+\end{caution}
+
+\subsection{Get the source}
+
+\begin{lstlisting}
+git clone https://github.com/pyzahl/Gxsm4 gxsm4-git
+cd gxsm4-git
+\end{lstlisting}
+
+\subsection{Build and install}
+
+\begin{lstlisting}
+meson setup builddir             # once: configure, checks all dependencies
+ninja -C builddir                # build
+meson test -C builddir           # validates the settings schema files
+sudo ninja -C builddir install   # install into /usr/local
+\end{lstlisting}
+
+Read the end of the \cmd{meson setup} output: it lists which optional parts were found. A line such as
+\emph{linked without GL-3DView} means a package is missing.
+
+\begin{caution}[Run the installed program]
+  Always run the installed \cmd{gxsm4}. Plug-ins are loaded from
+  \file{<prefix>/lib/<arch>/gxsm4-plugins/<category>/} and the settings schemas must be installed and
+  compiled, so a binary that is only built in \file{builddir} does not see new plug-ins or settings.
+\end{caution}
+
+\begin{caution}[Never install under a running instrument]
+  Quit GXSM4 before \cmd{sudo ninja -C builddir install}. Installing replaces the plug-in libraries while the
+  running program uses them, which can crash it in the middle of a measurement.
+\end{caution}
+
+The install step also compiles the settings schemas and updates the icon cache and the desktop database. If
+\cmd{gxsm4} cannot find its libraries after the first install, add the library folder of \file{/usr/local}
+(on x86\_64 \file{/usr/local/lib/x86\_64-linux-gnu}, on 64-bit ARM \file{/usr/local/lib/aarch64-linux-gnu}) to
+\file{/etc/ld.so.conf.d/local.conf} and run \cmd{sudo ldconfig}.
+
+\subsection{Update and uninstall}
+
+\begin{lstlisting}
+cd gxsm4-git
+git pull
+ninja -C builddir                # meson reconfigures by itself when needed
+# quit gxsm4, then:
+sudo ninja -C builddir install
+\end{lstlisting}
+
+\cmd{sudo ninja -C builddir uninstall} removes what the last install put in place.
+
+\subsection{When the build fails}
+
+As the old manuals put it: errors are unlikely to be in the source itself, but rather in the development
+environment. Look for the \emph{first} error. Almost always it is a missing header, which means a missing
+\file{-dev} package; \cmd{apt-file search <header.h>} tells which one.
+
+\subsection{Packages from your own build}
+
+The \file{debian/} folder holds Thorsten's packaging, with \file{debian/control\_ubuntu<release>} variants for
+the Ubuntu releases. To build a package, copy the matching variant to \file{debian/control} and run
+\cmd{debuild -b -I -uc -us} (packages \file{devscripts}, \file{debhelper}).
+
+\section{Desktop integration}
+
+\begin{itemize}
+  \item The launcher offers \gui{New}, \gui{NoHardware} (\cmd{gxsm4 -h no}), the manual and the project pages.
+  \item GXSM4 registers itself for \file{.nc} files (\file{application/x-netcdf}), so a double click opens a
+    scan, and with the thumbnailer the file manager shows previews.
+  \item On Wayland the window layout needs the \file{gxsm-wm} GNOME Shell extension or Hyprland
+    (chapter~\ref{ch:windows}). A source build installs the extension with the rest
+    (Meson option \cmd{-Dextension-target=system}). Enable it once and log in again.
+\end{itemize}
+
+\section{Starting GXSM4}
+\label{sec:install:cmdline}
+
+\cmd{gxsm4 [options] [files]}. Files given on the command line are loaded into free channels; all formats GXSM4
+can import are detected automatically. The options (\cmd{gxsm4 --help}):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Option & Meaning \\
+  \midrule
+  \cmd{-h no}, \cmd{--hardware-card=no} & start without hardware interface: data analysis on an instrument
+    computer, or a second instance next to the running instrument \\
+  \cmd{-h <HwI>} & choose the hardware interface (depends on the HwI plug-ins installed) \\
+  \cmd{-s}, \cmd{--new-instance} & start a new instance even if one is running. It does not connect the
+    shared memory used by external Python tools, to avoid conflicts \\
+  \cmd{-m}, \cmd{--load-files-as-movie} & load the files given into one channel as a movie (time frames) \\
+  \cmd{-u}, \cmd{--User-Unit} & XYZ unit: \cmd{AA}, \cmd{nm}, \cmd{um}, \cmd{mm}, \cmd{BZ}, \cmd{sec},
+    \cmd{V}, \cmd{1} \\
+  \cmd{-L}, \cmd{--logging-level} & logging: 0 none, 1 minimal, 2 default, 3 verbose \\
+  \cmd{-D}, \cmd{--debug-level} & core debug output on the console, 0--5 \\
+  \cmd{-P}, \cmd{--pi-debug-level} & plug-in debug output, 0--5 \\
+  \cmd{--disable-plugins} & do not load plug-ins at start \\
+  \cmd{-g}, \cmd{--disable-geometry-management} & do not restore window positions and sizes \\
+  \cmd{--force-rebuild-configuration-defaults} & reset all values to the built-in defaults at start \\
+  \cmd{-d}, \cmd{--Hardware-DSPDev} & device path of a Signal Ranger DSP, e.g.\ \file{/dev/sranger\_mk23\_0} \\
+  \cmd{-V}, \cmd{--version} & show the version \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Developer options: \cmd{--write-gxsm-preferences-gschema}, \cmd{--write-gxsm-pcs-gschema},
+\cmd{--write-gxsm-pcs-adj-gschema} (write settings schema files from the built-in defaults, see
+chapter~\ref{ch:settings}) and \cmd{-T} (build a self-test PyRemote script).
+
+\begin{tip}[Two instances]
+  Run the instrument instance as usual and open a second one for analysis with \cmd{gxsm4 -s -h no}. The
+  second instance uses the same settings, so do not change preferences there while the instrument runs.
+\end{tip}
+
+\subsection{Settings: back up, restore, reset}
+
+All settings are kept in GSettings (dconf) under \file{/org/gnome/gxsm4/}. Quit GXSM4 first, then:
+
+\begin{lstlisting}
+dconf dump /org/gnome/gxsm4/ > gxsm4-settings.dconf     # back up
+dconf load /org/gnome/gxsm4/ < gxsm4-settings.dconf     # restore
+dconf reset -f /org/gnome/gxsm4/                         # back to defaults
+\end{lstlisting}
+
+The trailing \file{/} matters. A backup is also the way to give a second computer or user the same instrument
+setup.
+
+\subsection{Environment variables}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Variable & Effect \\
+  \midrule
+  \key{GDK\_DISABLE=gles-api} & set by GXSM4 itself when the NVIDIA driver is loaded: the 3D view needs a desktop
+    OpenGL 4 context that NVIDIA will not share with GLES \\
+  \key{GXSM\_GL\_ALLOW\_GLES=1} & do not apply the NVIDIA setting above \\
+  \key{GDK\_DEBUG=opengl} & GTK prints how it creates its OpenGL contexts (3D view problems) \\
+  \key{GXSM\_GL\_DEBUG=1} & OpenGL debug output of the 3D view \\
+  \key{GDK\_BACKEND=x11} & run under XWayland: windows can be placed and sized freely (see chapter~\ref{ch:windows}) \\
+  \bottomrule
+\end{tabularx}
+\end{center}
 
 \section{Platforms}
+\label{sec:platforms}
 
-\begin{planned}
-  Debian on x86\_64 (NVIDIA, AMD, Mesa); ARM / Raspberry Pi (GLES, 3D view optional).
-\end{planned}
+\begin{itemize}
+  \item \textbf{Debian testing, 12 and 13} (x86\_64): the development platform, source build.
+  \item \textbf{Ubuntu 22.04, 24.04, 26.04}: packages from the PPA, or source build.
+  \item \textbf{Graphics}: NVIDIA (proprietary driver), AMD and Intel (Mesa) all work, also under Wayland. The 3D
+    view needs OpenGL 4.
+  \item \textbf{ARM / Raspberry Pi}: the source build works on 64-bit ARM. The Pi offers GLES and desktop OpenGL
+    only up to 3.1, so the 3D view is not available there; everything else is.
+\end{itemize}

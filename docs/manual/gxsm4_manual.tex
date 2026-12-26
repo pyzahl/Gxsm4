@@ -63,6 +63,7 @@
 \setlist[itemize]{label=\textcolor{accent}{\textbullet}}
 \usepackage{graphicx}
 \usepackage{wrapfig}
+\usepackage{pdflscape}
 \graphicspath{{figures/}}
 \usepackage{caption}
 \captionsetup{font={small,sf},labelfont={bf,color=accent},justification=raggedright,singlelinecheck=false}
@@ -85,7 +86,7 @@
 \lstset{basicstyle=\ttfamily\small,columns=fullflexible,keepspaces=true,backgroundcolor=\color{guibg},
   frame=single,framerule=0pt,framesep=6pt,xleftmargin=6pt,xrightmargin=6pt,aboveskip=8pt,belowskip=8pt,
   breaklines=true,upquote=true,showstringspaces=false,commentstyle=\color{accent},
-  literate={≤}{{$\le$}}1 {≥}{{$\ge$}}1 {σ}{{$\sigma$}}1 {°}{{$^\circ$}}1 {—}{{---}}1}
+  literate={≤}{{$\le$}}1 {≥}{{$\ge$}}1 {σ}{{$\sigma$}}1 {°}{{$^\circ$}}1 {Å}{{\AA}}1 {—}{{---}}1}
 
 % ---------------------------------------------------------------- inline markup
 % \gui{Run pick}: a label as the program shows it; \tab{Pick}: a tab; \cmd{...}: something to type;
@@ -131,7 +132,7 @@
     {\large Instrument control, multi-dimensional data acquisition and visualization,\\
       and data analysis for scanning probe microscopy (STM, AFM, SPA-LEED, \ldots)\par}
     \vfill
-    {\sffamily\small Skeleton -- draft of \today\par}
+    {\sffamily\small Draft of \today\par}
     \vspace{2mm}
     {\sffamily\small \href{https://github.com/pyzahl/Gxsm4}{github.com/pyzahl/Gxsm4}, \file{docs/manual}\par}
     \vspace{2mm}
@@ -141,11 +142,11 @@
 
 \chapter*{About this manual}
 
-This manual is being started. At this stage it is a skeleton: every chapter lists what it will cover in a
-\emph{To be written} box. It describes GXSM4 as it runs at the instrument, with the labels exactly as the program
-shows them. The Local Microscope Copilot has its own manual in
-\file{pyremote-tools/local\_microscope\_copilot/docs/manual}.
-
+This manual is being written. The chapters on installing, getting started (channels and data sources), data
+processing, the design of hardware interfaces and plug-ins, and the hardware interfaces (RPSPMC) are written;
+the others still list what they will cover in a \emph{To be written} box. It describes GXSM4 as it runs at the
+instrument, with the labels exactly as the program shows them. The Local Microscope Copilot has its own manual
+in \file{pyremote-tools/local\_microscope\_copilot/docs/manual}.
 \begin{planned}[Sources]
   The core ideas are carried over from the earlier manuals and brought up to date for GXSM4: the Gxsm-2 manual
   (with the DSP chapters), the Gxsm-3.0 manual (373 pages: program start, main window, channels, visualization,
@@ -154,6 +155,7 @@ shows them. The Local Microscope Copilot has its own manual in
   the plug-in sources, as those manuals did.
 \end{planned}
 
+\input{ch_preface}
 \tableofcontents
 
 \mainmatter
@@ -169,6 +171,7 @@ shows them. The Local Microscope Copilot has its own manual in
 \input{ch_files}
 \input{ch_pyremote}
 \part{Instrument and setup}
+\input{ch_architecture}
 \input{ch_hardware}
 \input{ch_settings}
 \input{ch_windows}

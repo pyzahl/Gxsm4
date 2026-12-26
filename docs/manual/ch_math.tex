@@ -1,16 +1,94 @@
 \chapter{Data processing}
 \label{ch:math}
 
-The math plug-ins: background removal, filters, transforms, statistics and more.
+The \gui{Math} menu holds about a hundred plug-ins for background removal, filters, transformations,
+statistics and more. They all work the same way, built on the channel concept (section~\ref{sec:channels}).
 
-\section{Working with math plug-ins}
+\section{How math operations work}
+\label{sec:math:how}
 
-\begin{planned}
-  Source and destination channels, the active channel.
-\end{planned}
+\begin{description}
+  \item[Source] The \gui{Active} channel is the data source.
+  \item[Second source] Operations that combine two scans (subtract, divide, correlate, merge, \ldots) take the
+    channel in mode \gui{X} as the second source. Most of them need both scans to have the same size in pixels.
+  \item[Destination] The result goes into the channel in mode \gui{Math}. If there is none, GXSM takes the first
+    free channel and sets it to \gui{Math}; if no channel is free, the operation is refused.
+\end{description}
 
-\section{Plug-in categories}
+The source is never changed. A chain of operations is therefore also a record of what was done: keep the steps
+in separate channels, or let the \gui{Math} channel be overwritten if you only want the last result.
 
-\begin{planned}
-  Background, filter 1D/2D, transformations, statistics, arithmetic, probe, misc; details in appendix~\ref{ch:plugins}.
-\end{planned}
+\begin{tip}[A typical chain]
+  Load a scan (it becomes \gui{Active}), set a free channel to \gui{Math}, run \gui{Background}\then\gui{Plane
+  Regression}. Make the result \gui{Active}, set another channel to \gui{Math}, run a filter. Save the channels
+  you want to keep.
+\end{tip}
+
+\subsection{Selections and parameters}
+
+Many operations use objects drawn in the source image as parameters: a rectangle limits a fit or a statistic to
+an area, a line defines a profile, points define a plane. Draw them in the active channel's window before you
+run the operation. Operations that need numbers ask for them in a small dialog.
+
+\subsection{Layers and time frames}
+
+Operations on multi-dimensional data either work on the slice shown, or run over all layers and time frames
+(with a progress bar, asking once whether to do so). Some operations work explicitly on these dimensions:
+\gui{Movie Concat} joins scans in time, \gui{Multi Dim Transpose} swaps time and layers, \gui{FT 2D} produces
+three layers (power spectrum, real and imaginary part).
+
+\subsection{Errors}
+
+If an operation fails -- wrong selection, different sizes, division by zero -- GXSM shows the reason and sets
+the destination channel back to \gui{Off}.
+
+\section{The categories}
+\label{sec:math:categories}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Menu & Examples \\
+  \midrule
+  \gui{Background} & plane from three points, plane and line regression, parabola regression, remove line
+    shifts, subtract/multiply constant, Z drift, water level, stop band \\
+  \gui{Arithmetic} & add, subtract, multiply, divide scans; abs, invert, log, max; Z rescaling and limiter \\
+  \gui{Convert} & data type conversion: to byte, short, long, float, double, complex \\
+  \gui{Filter 1D} & line by line: despike, derivative, Koehler, 1D Fourier transform and filters \\
+  \gui{Filter 2D} & smoothing, small convolutions, edge, curvature, despike, 2D Fourier transform and inverse,
+    local height, normal Z \\
+  \gui{Transformations} & rotate, mirror, shear, scale, affine, shift area, merge, auto-align and drift fix,
+    movie concat, multi-dimensional transpose, volume transform \\
+  \gui{Statistics} & histogram, autocorrelation and cross correlation, average profile, angular and polar
+    analysis, slope, step count, nearest neighbour distribution, SPA-LEED simulation; with OpenCV: pattern match
+    and recenter \\
+  \gui{Probe} & images from probe data (spectra) attached to a scan, e.g.\ \gui{Image Extract} for
+    grid spectroscopy \\
+  \gui{Misc} & spectro cut, layer smooth, make volume, PSD add, work function extraction, shape \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Each plug-in is described in appendix~\ref{ch:plugins} with its sources, destination and parameters.
+
+\section{Writing a math plug-in}
+\label{sec:math:writing}
+
+A math plug-in is a small shared library (section~\ref{sec:arch:plugins}). The easiest start is a copy of a
+similar plug-in, for example \file{plug-ins/math/background/subconst.cpp} (one source) or
+\file{plug-ins/math/arithmetic/sub\_scan.cpp} (two sources):
+
+\begin{enumerate}
+  \item Choose the type with one define at the top: \cmd{GXSM\_ONE\_SRC\_PLUGIN\_\_DEF} (active channel to math
+    channel), two sources (active and X channel), one source for all layers and time frames, no source but a
+    destination, or a source without destination (statistics shown in a window).
+  \item Fill in the \cmd{GxsmPlugin} structure: name, description, \cmd{menupath} = the menu section (e.g.\
+    \cmd{math-background-section}), \cmd{menuentry} = the label; category \cmd{NULL} (always loaded).
+  \item Write the run function. It receives the scans, for example
+    \cmd{static gboolean my\_run (Scan *Src, Scan *Dest)}; read with \cmd{Src->mem2d->GetDataPkt(x, y)},
+    resize the destination if needed, write with \cmd{Dest->mem2d->PutDataPkt(v, x, y)}, and return
+    \cmd{MATH\_OK} or an error code (\cmd{MATH\_SIZEERR}, \cmd{MATH\_SELECTIONERR}, \ldots).
+  \item Add a documentation block (\cmd{\% BeginPlugInDocuSection} \ldots) for the manual, and an entry to the
+    \cmd{plugin\_list} in the folder's \file{meson.build}; build, install, restart GXSM4.
+\end{enumerate}
