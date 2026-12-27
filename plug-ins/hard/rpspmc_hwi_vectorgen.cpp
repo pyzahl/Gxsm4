@@ -731,6 +731,7 @@ void RPSPMC_Control::write_spm_vector_program (int start, pv_mode pvm){
 		// setup vector program
 		{
 			double vpd[N_GVP_VECTORS];
+			bool gvp_fs_points_changed = false;
 			int k=0;
 			for (k=0; k<N_GVP_VECTORS-1; ++k){ // last must be NULL Vector
 				vpd[k] = vp_duration;
@@ -743,6 +744,28 @@ void RPSPMC_Control::write_spm_vector_program (int start, pv_mode pvm){
 				if (GVP_vpcjr[k] < -vector_index || GVP_vpcjr[k] > 0) // origin of VP, no forward jump
 					GVP_vpcjr[k] = -vector_index; // defaults to start
                                 
+                                // FS vector (option bit 5): override points for gap-free full speed data. Each point carries the
+                                // last 16 samples (16 x 8 ns = 128 ns), so the ideal point spacing is 16 clocks. 20261226
+                                if ((GVP_opt[k] & (1<<5)) && GVP_ts[k] > 0.){
+                                        const double fs_point_time = 16./125e6; // s
+                                        double nfs = round (GVP_ts[k] / fs_point_time);
+                                        if (nfs > (1<<16)-1){ // stream index limit: 65535 points = 8.39 ms
+                                                g_warning ("GVP[%d] FS: %g s needs %.0f points, limited to %d (%g s). Split into several FS vectors for longer windows.",
+                                                           k, GVP_ts[k], nfs, (1<<16)-1, ((1<<16)-1)*fs_point_time);
+                                                nfs = (1<<16)-1;
+                                                GVP_ts[k] = nfs*fs_point_time;
+                                        }
+                                        if (nfs < 2){
+                                                nfs = 2;
+                                                GVP_ts[k] = nfs*fs_point_time;
+                                        }
+                                        if ((int)nfs != GVP_points[k]){
+                                                g_message ("GVP[%d] FS: auto points %d -> %d for %g s (%g ns per point)", k, GVP_points[k], (int)nfs, GVP_ts[k], 1e9*fs_point_time);
+                                                GVP_points[k] = (int)nfs;
+                                                gvp_fs_points_changed = true;
+                                        }
+                                }
+
                                 int viset = 0;
                                 if (k==0){
                                         for (int jj=0; jj<8; ++jj){
@@ -755,9 +778,11 @@ void RPSPMC_Control::write_spm_vector_program (int start, pv_mode pvm){
                                                                     GVP_points[k], GVP_vnrep[k], GVP_vpcjr[k], GVP_ts[k],
                                                                     vis_Source, GVP_opt[k]^1 | (viset<<16),     // invert FB flag in bit0, FPGA GVP FB=1 => FB-hold
                                                                     GVPX_opcd[k], GVPX_cmpv[k], GVPX_rchi[k], GVPX_jmpr[k]);
-				if (GVP_vnrep[k]-1 > 0)	
+				if (GVP_vnrep[k]-1 > 0)
 					vp_duration +=	(GVP_vnrep[k]-1)*(vp_duration - vpd[k+GVP_vpcjr[k]]);
 			}
+			if (gvp_fs_points_changed)
+				update_GUI (); // show the FS auto points (and a limited time) in the GVP table
 		}
 
 		append_null_vector (vector_index, options);
