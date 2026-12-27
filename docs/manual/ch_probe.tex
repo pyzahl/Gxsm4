@@ -76,7 +76,8 @@ Loops are made with two numbers on the vector that closes the loop: \gui{PCJR} (
 relative'') is a negative offset, \gui{Nrep} the number of repetitions. After the vector, the VPC jumps back
 \gui{PCJR} vectors, until the loop counter is used up; then it goes on with the next vector. \gui{PCJR}~$=-2$
 repeats the previous two vectors -- exactly what a raster needs: forward line, return line, step to the next
-line and jump back. \gui{Nrep} counts all passes, including the first. Each vector has its own counter, so loops can be nested.
+line and jump back. \gui{Nrep} counts all passes, including the first. Each vector has its own counter, so loops can be nested: a loop inside a loop
+measures a volume, for example a spectrum at every point of a grid (section~\ref{sec:gvp:ex:nested}).
 A positive \gui{PCJR} or one that points before vector~0 is set to the program start.
 
 \begin{tip}[Duration]
@@ -408,7 +409,7 @@ changes \texttt{du}, \texttt{dx}, \texttt{dy}, \texttt{dz}, \texttt{da}, \texttt
 a signal with a value and jump.
 
 \begin{itemize}
-  \item up to 32 vectors, the last one being the end vector;
+  \item up to 32 vectors in the FPGA; the \tab{GVP} table has 25 rows, and the last one must stay empty as the end vector;
   \item up to 65535 points per vector (limited by the 16-bit stream index), \gui{Nrep} up to 65536,
     \gui{PCJR} down to $-16$;
   \item time stamps with 8\,ns resolution (48-bit counter at 125\,MHz);
@@ -418,7 +419,7 @@ a signal with a value and jump.
 
 \subsection{The GVP tab}
 
-The table of the \tab{GVP} tab (rows \gui{00} to \gui{31}, column \gui{VPC}): \gui{VP-dU} (bias),
+The table of the \tab{GVP} tab (rows \gui{00} to \gui{24}, column \gui{VPC}): \gui{VP-dU} (bias),
 \gui{VP-dX}, \gui{VP-dY} (in scan coordinates: rotated, plus offset), \gui{VP-dZ} (added to the Z servo
 output), \gui{time}, \gui{points}, \gui{FB}, \gui{Shift}. Configure mode adds \gui{VP-dA}, \gui{VP-dB},
 \gui{VP-dAM}, \gui{VP-dFM}, \gui{VSet}, the option bits, \gui{Nrep} and \gui{PCJR}:
@@ -429,10 +430,11 @@ output), \gui{time}, \gui{points}, \gui{FB}, \gui{Shift}. Configure mode adds \g
   \toprule
   Option & Meaning \\
   \midrule
-  \gui{A}, \gui{B} & pulse on the digital outputs A, B during the vector \\
+  \gui{A}, \gui{B} & start pulse 1 (A), pulse 2 (B) of the pulse former at the beginning of the vector; the pulse former must
+    be set to the trigger \gui{GVP} (section~\ref{sec:gvp:fss}) \\
   \gui{R} & reset the digital lock-in at the start of the vector \\
-  \gui{FS} & full speed sampling \\
-  \gui{RF} & maximum rate sampling of the RF inputs IN1, IN2 \\
+  \gui{FS} & full speed sampling at 125\,MS/s (section~\ref{sec:gvp:fss}) \\
+  \gui{RF} & with \gui{FS}: record IN1 instead of IN2 \\
   \gui{VX} & enable the vector extension (conditional jump) \\
   \gui{VSet} & (row 00) treat the marked components as absolute set values: the FPGA computes the change from
     the actual value. Used to go to a defined start bias, whatever the bias was. Does not apply to X, Y, Z in the
@@ -447,9 +449,9 @@ traces -- and \gui{Toggle VP Flow Chart} (on row 00) shows the flow with its loo
 you execute anything new.
 
 \begin{note}[The FB column]
-  The tooltip of the \gui{FB} header still says ``CHECKED=FB-OFF''. That is a leftover from the early Signal
-  Ranger GUI, where the column was inverted. Today checked means the Z servo is enabled during the vector, on
-  both implementations; GXSM inverts the bit to the hardware's ``feedback hold'' when it writes the vectors.
+  Checked means the Z servo is enabled during the vector, on both implementations. GXSM inverts the bit to the
+  hardware's ``feedback hold'' when it writes the vectors. In the early Signal Ranger GUI the column was inverted,
+  and older GXSM4 versions still show the tooltip ``CHECKED=FB-OFF''.
 \end{note}
 
 \subsection{STS: a generated program}
@@ -541,13 +543,8 @@ program. \gui{OP}~5 leaves its vector after five points, whatever \gui{points} s
 The signal need not be checked as a \gui{Source}, but record it anyway to see what happened. The current keeps its sign:
 for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
 
-\begin{caution}[Three traps]
+\begin{caution}[Two traps]
   \begin{itemize}
-    \item \textbf{Put a reset row before the test.} The FPGA keeps the result of the last comparison, even from the
-      program before. Without a reset row, a program that stopped at its limit once stops after only five points
-      in the next run. The reset row changes nothing, has 10 points and FB as in the next row, and the same \gui{OP}
-      and \gui{CI}, but a limit that is never reached: \gui{VAL}~5 for \gui{OP}~1, $-5$ for \gui{OP}~2. Its
-      \gui{JR} is 1.
     \item \textbf{Do not put the test on the row with Nrep.} The loop has priority: the vector is cut short, but the
       program still jumps back until \gui{Nrep} is used up. To leave a loop, test on another row inside
       it, and jump behind the row with \gui{Nrep}. Do not enter the same loop again in this program, because its counter
@@ -557,9 +554,106 @@ for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
   \end{itemize}
 \end{caution}
 
+\begin{note}[Older FPGA builds]
+  FPGA builds from before 26 December 2026 keep the result of the last comparison, even from the program before. After one stop at a
+  limit, the next test stops after only five points. With such a build, put a reset row before the test: no change,
+  10 points, FB as in the next row, the same \gui{OP} and \gui{CI}, \gui{JR}~1, and a limit that is never
+  reached (\gui{VAL}~5 for \gui{OP}~1, $-5$ for \gui{OP}~2).
+\end{note}
+
 The preview, the duration and the warning about $\Delta U$ and $\Delta Z$ ignore the conditions; they show the program as if no jump
 happened. The event log lists each condition in readable form when the program is written. An endless loop (\gui{OP}~5
 with a negative \gui{JR}) runs until \gui{ABORT}.
+
+\subsection{Full speed sampling and fast pulses}
+\label{sec:gvp:fss}
+
+\begin{note}[Versions]
+  This mode needs the FPGA code, the server and GXSM4 from 26 December 2026 or later. It was tested on an FPGA development system
+  with test signals of 8 and 16\,MHz. With older versions the traces are wrong.
+\end{note}
+
+Normally a GVP data point is a filtered or averaged value, and one point per microsecond is already fast. For pulsed experiments this
+is too slow. With the option \gui{FS} the FPGA keeps the last 16 samples of a fast input and of four digital signals, taken
+at the full clock of 125\,MHz, and sends them with each data point. GXSM puts them together to a time trace with 8\,ns
+resolution.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  Trace & Content & Sources it replaces \\
+  \midrule
+  \gui{HS-Ch-A} & four digital signals as a number from 0 to 15 & \gui{XS-Mon}, \gui{YS-Mon} \\
+  \gui{HS-Ch-B} & fast input IN2, or IN1 with the option \gui{RF}; upper 8 of the 14 bits &
+    \gui{Bias-Mon}, \gui{Current}, \gui{IN2-RF-FIR}, \gui{S15}, \gui{S16} \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{How to set it up.}
+\begin{enumerate}
+  \item On the \tab{Graphs} tab check \gui{HS-Ch-A}, \gui{HS-Ch-B} or both as \gui{Source}. GXSM adds the channels that carry
+    the samples by itself.
+  \item Check \gui{FS} on the row, and \gui{RF} to record IN1 instead of IN2.
+  \item Set \gui{points} to the time divided by 128\,ns: 1000 points for 128\,\textmu s. Each point then brings 16 new samples, and
+    the trace has no gaps.
+  \item To repeat the row without a gap, set \gui{Nrep} on the same row and leave \gui{PCJR} at 0.
+\end{enumerate}
+
+The samples travel in the places of other channels. This gives the limits of the mode:
+
+\begin{itemize}
+  \item \textbf{Channels.} In a vector with \gui{FS}, the sources in the last column carry the fast samples. Their normal values, such as X, Y
+    and the current, are not recorded. The Z feedback is not affected, only the recording.
+  \item \textbf{Speed.} The trace has no gaps only if the points are at most 16 clocks (128\,ns) apart, that is at least 7.8 million points per
+    second. With longer distances you get 16 samples per point and a gap. One vector of 65535 points covers 8.4\,ms at most.
+  \item \textbf{Amount of data.} This is far more than the network can carry continuously. The mode is for short
+    bursts, with as few other sources as possible.
+  \item \textbf{Outputs.} The bias and the piezo outputs are much slower (about 1\,MS/s) and cannot follow. Fast
+    signals come from the pulse former.
+\end{itemize}
+
+\paragraph{Fast digital pulses.} The pulse former (\gui{Pulse Control} on the PAC-PLL panel) can run a short digital
+program on two lines: four time and value pairs, \gui{DPt0v0} to \gui{DPt3v3} (values 0 to 3), and a repeat period \gui{RepPer}. Zero
+means once. Each value is held until its time: \gui{DPv1} is on the lines from \gui{DPt0} to \gui{DPt1}. After \gui{DPt3} they
+return to \gui{DPv0}. With the trigger \gui{GVP} the program starts at the beginning of each vector, exactly in time with the recorded data, and \gui{HS-Ch-A} shows it in
+bits 0 and 1. Bit 2 is the start mark, one short tick at the start of each vector, and bit 3 is on while option \gui{A} is active. The two lines leave
+the RedPitaya as differential pairs on the daisy chain connector.
+
+\paragraph{Example.} Figure~\ref{fig:gvp:fss} shows a measurement with a test signal on IN2. Feedback is off, and nothing moves:
+
+\begin{center}
+\small
+\begin{tabular}{rrrlrr}
+  \toprule
+  Row & time & points & options & Nrep & PCJR \\
+  \midrule
+  00 & 3\,\textmu s & 23 & \gui{FS}, \gui{A}, \gui{B} & 3 & 0 \\
+  01 & 0.2\,\textmu s & 2 & -- & 3 & $-1$ \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+Row 00 repeats itself three times, and row 01 repeats this block three times. The pulse program is \gui{DPt0v0} 0\,\textmu s/0,
+\gui{DPt1v1} 0.1\,\textmu s/1, \gui{DPt2v2} 0.2\,\textmu s/2, \gui{DPt3v3} 0.3\,\textmu s/3 and \gui{RepPer} 1\,\textmu s, with
+\gui{Enable} checked and the trigger \gui{GVP}. It gives two short pulses on bit 0 and one long pulse on bit 1 in every microsecond. Within
+the three passes of row 00 the traces continue without a gap. The two jumps with slanted lines, at about 9 and
+18\,\textmu s, belong to the program: this is row 01 of the outer loop, which has no \gui{FS}, so no fast samples are recorded there.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\linewidth]{live/gvp-fs-self-repeat.png}
+  \caption{Full speed sampling with a row that repeats itself. Top: the program. Middle: \gui{HS-Ch-B}, a test signal on IN2.
+    Bottom: \gui{HS-Ch-A}, shown as single bits (\gui{BI}): bits 0 and 1 are the pulse lines, the thin ticks on bit 2 mark the start of each
+    pass of row 00. The two wider jumps are row 01, without \gui{FS}.}
+  \label{fig:gvp:fss}
+\end{figure}
+
+\paragraph{What it is for.} A differential pair can drive an external RF switch or mixer. The switch turns a microwave signal of up to 40\,GHz from an external
+source on and off, and the bias can be changed together with it. The tunnel current is then detected by a lock-in at the
+switching rate. This is the way to RF-STM and electron spin resonance (ESR) with the STM. The author's name for this family of
+future methods is ``Q-SPM''.
 
 \subsection{Execution and status}
 
@@ -593,7 +687,7 @@ the number of steps.
   Engine & DSP program, in the feedback loop & FPGA block \\
   Clock & 75\,kHz (MK3 up to 150\,kHz) & 125\,MHz, decimated per point \\
   Vector format & increments per cycle, cycles per point & total change, points per second \\
-  Vectors & 45 (GUI) & 32 including end \\
+  Vectors & 45 (GUI) & 32 including end (GUI: 24 + end) \\
   Points per vector & 4000 & 65535 \\
   Loops & repeat \gui{Nrep} $\le 32000$, jump \gui{PCJR} $\ge -50$ & repeat \gui{Nrep} $\le 65536$, jump \gui{PCJR} $\ge -16$ \\
   Outputs & U, X, Y, Z, mapped signal, lock-in phase & U, X, Y, Z, A, B, RF AM, RF FM \\
@@ -612,8 +706,8 @@ outputs, the absolute set vector and a single engine for everything. On RPSPMC, 
 the \tab{Z} or \tab{PL} tab is a stored program in the \tab{GVP} table.
 
 \begin{note}[Raster probe on RPSPMC]
-  RPSPMC has no raster probe mode of its own, but nothing stops a vector program from doing the same: a scan
-  line whose vectors pause every few points and run a probe sequence is just a longer program. A dedicated
+  RPSPMC has no raster probe mode of its own, but nothing stops a vector program from doing the same: a loop
+  over the grid points around a probe sequence does it (section~\ref{sec:gvp:ex:nested}). A dedicated
   generator for such raster programs -- like the one that writes the scan program -- is planned. Until then, a
   raster of spectra is easy to run from Python, not in full real time but with full control: move the tip to each
   point, execute the GVP, wait for it to end, collect the event (section~\ref{sec:gvp:scripts}).
@@ -748,6 +842,47 @@ position. The feedback is on in all rows:
 Row 04 includes the additional line step, so the tip returns to where it started. Add rows inside the loop, for example a bias
 pulse or a pause after each line, and adjust \gui{PCJR}: it always points to the first row of the loop.
 
+\subsection{Nested loops: a spectrum at every grid point}
+\label{sec:gvp:ex:nested}
+
+A loop inside a loop measures more than two dimensions. This program takes an I(V) curve at each point of a
+grid of $20\times20$ points, 5\,\AA\ apart, centred on the present position. The scan bias is $+1$\,V:
+
+\begin{center}
+\small
+\begin{tabular}{rrrlcrr}
+  \toprule
+  Row & time & points & change & FB & Nrep & PCJR \\
+  \midrule
+  00 & 1\,s & 100 & $\Delta X = -50$\,\AA, $\Delta Y = +50$\,\AA & on & & \\
+  01 & 0.1\,s & 10 & -- (settle) & on & & \\
+  02 & 0.2\,s & 100 & $\Delta U = -2$\,V & & & \\
+  03 & 0.2\,s & 100 & $\Delta U = +2$\,V & & & \\
+  04 & 10\,ms & 10 & $\Delta X = +5$\,\AA & on & 20 & $-3$ \\
+  05 & 0.2\,s & 100 & $\Delta X = -100$\,\AA, $\Delta Y = -5$\,\AA & on & 20 & $-4$ \\
+  06 & 1\,s & 100 & $\Delta X = +50$\,\AA, $\Delta Y = +50$\,\AA\ (back) & on & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+Row 04 closes the inner loop, one line of 20 points. Row 05 returns to the start of the line, steps to the next line and
+closes the outer loop. Both jump to row 01. The inner counter starts again for each line. The program takes 210\,s and
+records about 90\,000 points.
+
+For a fourth dimension, close a third loop around these two. Put it on a new row behind row 05, which changes the next parameter, for example the height, and
+also moves Y back by $+100$\,\AA. Its \gui{PCJR} is $-5$. The way back at the end must then undo the sum of all these steps too.
+
+\begin{itemize}
+  \item \textbf{Add up all passes.} A change inside the inner loop is made $20\times20$ times. The warning before \gui{Execute}
+    counts each row only once and does not see this. An error of 0.1\,\AA\ in $\Delta Z$ becomes 40\,\AA.
+  \item \textbf{Splitting the data.} All spectra are in one probe event. Use the column \texttt{Block-Start-Index} in the
+    \file{.vpdata} file to separate them.
+  \item \textbf{Drift.} Row 01 lets the feedback find the surface again before each spectrum. X and Y are not corrected.
+\end{itemize}
+
+Nested loops are part of the design, but have hardly been used so far. This program, and one with a third loop, were checked in a simulation
+of the FPGA logic: 400 and 1200 spectra, and all outputs back at the start. Try it with a small grid first.
+
 \subsection{Conditional stop: approach to a current limit}
 \label{sec:gvp:ex:vx}
 
@@ -761,25 +896,24 @@ Section~\ref{sec:gvp:vx} explains the columns.
   Row & time & points & change & FB & OP & CI & VAL & JR \\
   \midrule
   00 & 0.5\,s & 500 & -- (settle) & on & & & & \\
-  01 & 10\,ms & 10 & -- (reset row) & & 1 & 4 & 5 & 1 \\
-  02 & 5\,s & 5000 & $\Delta Z = -9$\,\AA & & 1 & 4 & 0.5 & 1 \\
-  03 & 0.1\,s & 100 & -- (hold) & & & & & \\
-  04 & 1\,s & 1000 & $\Delta Z = +9$\,\AA & & & & & \\
-  05 & 1\,s & 500 & -- (settle) & on & & & & \\
+  01 & 5\,s & 5000 & $\Delta Z = -9$\,\AA & & 1 & 4 & 0.5 & 1 \\
+  02 & 0.1\,s & 100 & -- (hold) & & & & & \\
+  03 & 1\,s & 1000 & $\Delta Z = +9$\,\AA & & & & & \\
+  04 & 1\,s & 500 & -- (settle) & on & & & & \\
   \bottomrule
 \end{tabular}
 \end{center}
 
-With \gui{JR}~$=1$ the program continues at row 03 in both cases, whether the limit was reached or not. To do something only when it
+With \gui{JR}~$=1$ the program continues at row 02 in both cases, whether the limit was reached or not. To do something only when it
 was reached, jump further, to a row of its own.
 
-If the tip stops after 8\,\AA, row 04 still retracts by 9\,\AA. The tip ends 1\,\AA\ higher, which is safe, and in
-row 05 the feedback brings it back to the surface. The difference of 1\,\AA\ stays in the Z output of the GVP, however, and
+If the tip stops after 8\,\AA, row 03 still retracts by 9\,\AA. The tip ends 1\,\AA\ higher, which is safe, and in
+row 04 the feedback brings it back to the surface. The difference of 1\,\AA\ stays in the Z output of the GVP, however, and
 \textbf{adds up with every run}. The Z field of the monitor row above the table shows it (in red). Remove it from time to time with a
 program of one slow row, with \gui{FB} on and the opposite $\Delta Z$. Try a small value first to see the sign.
 
-\begin{caution}[Experimental]
-  This program was checked in a simulation of the FPGA logic (\file{gvp.v}), not yet on a microscope. Test it with the tip
+\begin{caution}[Test it first]
+  The conditional stop was tested in simulation and on an FPGA development system. Before you use it with a tip, test your program with the tip
   retracted: use a signal you can change by hand, or a limit you can reach without contact. The condition
   is not a crash protection. At 1000 points per second the tip stops about 1 to 2\,ms after the limit is passed, and
   a slow preamplifier adds to this. Choose the speed so that the tip moves only a small part of an \AA\ in that time.

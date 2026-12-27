@@ -1,16 +1,45 @@
 # GVP findings: conditional jumps (VX), loops, PCJR = 0, full speed sampling
 
-Date: 2026-12-26. Notes only: no GXSM4, server or FPGA source was changed.
+Date: 2026-12-26, status updated 2026-12-27.
+
+## Status 2026-12-27
+
+Fixed in GXSM4 `9aadc24` and RPSPMC `5461db3`, and tested on the FPGA development system:
+
+| # | Fix |
+|---|---|
+| 7 | `gvp.v`: `X_GE` / `X_LE` removed, `X_value` is compared directly. Simulated, same program three times: 502, 502, 502 points |
+| 11 | `PulseForm.v`: the programmed pulses are on the outputs. The counter `flip` is now a test mode |
+| 12 | `rpspmc_hwi_dev.cpp`: sample order as in 5.2 |
+| 13 | `axis_stream_srcs.v`: `fss_len <= 2` |
+| 14 | `PulseForm.v`: idle state is DPv0 |
+| 15 | `gvp.v`: new handshake between the GVP and the stream writer. Before, a row with one step per point sent no data points at all (found by simulation) |
+| 5.5 | GXSM switches on the channels that HS-Ch-A and HS-Ch-B need |
+
+The server also allows the full point rate with option FS (bit 5, was bit 6) and sends the decimation minus 1. The tooltip of the FB
+column is corrected.
+
+Hardware result: test signals of 8 and 16 MHz on IN2 are clean, with 16 samples per point and no gaps. HS-Ch-A follows the pulse
+programs. **PCJR = 0 works on hardware:** an FS row that repeats itself (Nrep 3), also inside an outer loop, is seamless from pass to
+pass. The measurement is shown in the manual, section "Full speed sampling and fast pulses".
+
+Still open: 2 to 6, 8 to 10, section 4, the rest of 5.5, and two small points:
+
+- `gvp.v` still has `store_out <= store;` in front of the new handshake block. In simulation this costs one point and some
+  speed with 1 to 3 steps per point at decimation 1. At 128 ns per point (8 steps) there is no difference.
+- The test mode `flip` is switched on by DPv0 + 8, but the GXSM entry is limited to 0..3.
+
+The sections below describe the state **before** these fixes. Line numbers are from 2026-12-26.
 
 Checked: `plug-ins/hard/rpspmc_*`, `plug-ins/hard/sranger_mk2_*`, the MK2/MK3 DSP sources, and from the RPSPMC tree
-`rtl/gvp.v` and `rpspmc/src/spmc.cpp`. Line numbers are from this date.
+`rtl/gvp.v` and `rpspmc/src/spmc.cpp`.
 
 How each point was checked:
 
 - **[sim]** run in a simulation: the original `gvp.v` with Icarus Verilog, or GXSM's own functions compiled stand-alone
 - **[read]** only seen by reading the code
 
-Nothing here was tested on a real FPGA, DSP or microscope.
+These checks did not use a real FPGA, DSP or microscope. For hardware tests of the fixes see the status above.
 
 ## 1. Summary
 
@@ -282,7 +311,7 @@ For N > 16 the older samples are not in the buffer. GXSM then repeats values; it
 
 ## 6. Files
 
-In the RPSPMC tree, `rtl/gvp-xflag-fix/`. The original `rtl/gvp.v` is unchanged.
+In the folder `gvp-xflag-fix/` (not in git). The patches are superseded by RPSPMC `5461db3`.
 
 - `HANDOVER.md`: start here
 - `gvp-xflag.patch`: the fix from 3.1; `gvp.v.fixed`: `gvp.v` with it applied

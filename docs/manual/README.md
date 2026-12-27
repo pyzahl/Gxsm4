@@ -40,11 +40,10 @@ Keep up to date:
   - createc_hvc.py, square button: stop is sent with a0=X. Probably stops any axis; not tested for Y and Z.
 - ch_probe.tex sec:gvp:vx (conditional jumps) follows RPSPMC rtl/gvp.v, rpspmc/src/spmc.cpp (VAL = volts, 5 V = full
   scale) and rpspmc_signals.cpp (scales); sec:gvp:ex:scan follows write_spm_scan_vector_program.
-- Open points in the GVP vector extension (2026-12-26, notes only, code not changed):
+- Open points in the GVP vector extension (2026-12-26; fixes of 12-26/27 marked):
   - Full list, with PCJR = 0 checked at all levels: GVP_FINDINGS.md.
-  - gvp.v: `X_GE` / `X_LE` are never cleared, and the test uses the value of the previous step. After one stop at the
-    limit, the next vector with the same OP stops after 5 points, also in the next program. Clearing both in the
-    `load_next_vector` branch would make the reset row in the manual unnecessary.
+  - Fixed and tested on the FPGA development system (GXSM4 9aadc24, RPSPMC 5461db3): full speed sampling (FS), digital
+    pulses, and the stale compare result in gvp.v. The reset row is only needed for older FPGA builds.
   - gvp.v: at the end of a vector the Nrep loop is checked before `xflag`, so a condition on the loop vector does not
     leave the loop. After a jump out of a loop its counter `vec_i` is not reloaded.
   - rpspmc_control.h (`next_section`, `simulate_vector_program`, `check_GVP`): preview, duration and sum check ignore VX.
