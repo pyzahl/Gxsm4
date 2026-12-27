@@ -75,9 +75,13 @@ Window values and ranges persist through GSettings (\GxsmFile{org.gnome.gxsm4.hw
 schemas); every entry carries a remote id for \GxsmTT{gxsm.set/get} from Python.
 
 % OptPlugInNotes
-The high speed channels \GxsmTT{HS-Ch-A} and \GxsmTT{HS-Ch-B} (125\,MSPS) are experimental and need special
-vector programs.
+The high speed channels \GxsmTT{HS-Ch-A-gpio} and \GxsmTT{HS-Ch-B-RFCh} (125\,MSPS) are experimental and need special
+vector programs:
 
+ High Speed Channel A [digital gpio mon] @125MSPS fixed -- special requirements for vector, Experimental
+ 
+ High Speed Channel B [RF CH1|2] @125MSPS fixed -- special requirements for vector, Experimental
+ 
 % EndPlugInDocuSection
  * -------------------------------------------------------------------------------- 
  */

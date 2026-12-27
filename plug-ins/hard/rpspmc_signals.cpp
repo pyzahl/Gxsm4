@@ -101,8 +101,8 @@ SOURCE_SIGNAL_DEF rpspmc_source_signals[] = {
         { 0x00004000, "S15",          " ",  "V",            "V",                                    1.0, PROBEDATA_ARRAY_S15, 15 }, // ich=14
         { 0x00008000, "S16",          " ",  "V",            "V",                                    1.0, PROBEDATA_ARRAY_S16, 16 }, // ich=15
         { 0x00010000, "Time-Mon",     " ", "ms",           "ms",                                    1.0, PROBEDATA_ARRAY_MS_TIME, 17 }, // time in ms [11]
-        { 0x00020000, "HS-Ch-A",      " ", "V",             "V",                                    1.0, PROBEDATA_ARRAY_HS_DATA_A, 18 }, // High Speed Channel A @125MSPS fixed -- **special requirements for vector, Experimental
-        { 0x00040000, "HS-Ch-B",      " ", "V",             "V",                                    1.0, PROBEDATA_ARRAY_HS_DATA_B, 19 }, // High Speed Channel B @125MSPS fixed -- **special requirements for vector, Experimental
+        { 0x00020000, "HS-Ch-A-gpio", " ", "x",             "x",                                    1.0, PROBEDATA_ARRAY_HS_DATA_A, 18 }, // High Speed Channel A [digital gpio mon] @125MSPS fixed -- **special requirements for vector, Experimental
+        { 0x00040000, "HS-Ch-B-RFCh", " ", "V",             "V",                   SPMC_RPIN12_to_volts, PROBEDATA_ARRAY_HS_DATA_B, 19 }, // High Speed Channel B [RF CH1|2] @125MSPS fixed -- **special requirements for vector, Experimental
         { 0x80000000, "BlockI",       " ", "i#",           "i#",                                    1.0, PROBEDATA_ARRAY_BLOCK, -1 }, // MUST BE ALWAYS LAST AND IN HERE!! END MARK.
         { 0x00000000, NULL, NULL, NULL, NULL, 0.0, 0 }, // REGULAR END SIGNAL SOURCES
         { 0x00000001, "PHI",          NULL, "#",            "#",                                    1.0, PROBEDATA_ARRAY_PHI, 0 },      // DEFINE SPECIAL ROBEDATA_ARRAY_xxxx
