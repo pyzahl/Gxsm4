@@ -1823,6 +1823,20 @@ int rpspmc_hwi_dev::GVP_write_program_vector(int i, PROBE_VECTOR_GENERIC *v, PRO
         
         int vector_extension = vx && (v->options & SPMC_GVP_VECTOR_EXTENSTION_BITMASK) ? 1 : 0;
 
+        // FS vectors (option bit 5): HS-Ch-A/B are selected in the graph setup (source bits 17, 18), but their data travels in
+        // stream channels: HS-Ch-A digital in CH0,1; HS-Ch-B IN history in CH14,15,4,5 (4 samples each); CH3 raw IN1/IN2.
+        // Add these channels automatically, so only HS-Ch-A/B need to be ticked. 20261226
+#define SPMC_GVP_FS_OPTION       (1<<5)
+#define SPMC_GVP_SRC_HS_CH_A     0x00020000
+#define SPMC_GVP_SRC_HS_CH_B     0x00040000
+#define SPMC_GVP_FS_CHANNELS_A   0x0003  // CH0,1: digital, 16 x 4 bit
+#define SPMC_GVP_FS_CHANNELS_B   0xC038  // CH3: raw IN1/IN2 (decoder sets IN1, IN2 from it), CH4,5,14,15: IN history, 16 x 8 bit
+        unsigned int vsrcs = v->srcs;
+        if (v->options & SPMC_GVP_FS_OPTION){
+                if (v->srcs & SPMC_GVP_SRC_HS_CH_A) vsrcs |= SPMC_GVP_FS_CHANNELS_A;
+                if (v->srcs & SPMC_GVP_SRC_HS_CH_B) vsrcs |= SPMC_GVP_FS_CHANNELS_B;
+        }
+
         unsigned int srcs_indices_list_A = 0;
         unsigned int srcs_indices_list_B = 0;
         int channel=-1;
@@ -1830,7 +1844,7 @@ int rpspmc_hwi_dev::GVP_write_program_vector(int i, PROBE_VECTOR_GENERIC *v, PRO
         //g_message ("*** TEST DMA 128 CHANNEL INDICES for SRCS in vec #%d code %08x: ", i ,v->srcs);
         for (int k=0; k<16; ++k){
                 for (int q=channel+1; q < 16; q++) // 16 max so far, excluding time now
-                        if (v->srcs & (1<<q)) { channel = q; break; }
+                        if (vsrcs & (1<<q)) { channel = q; break; }
                 if (channel < 0)
                         break;
                 g_print ("%d=>%d, ", k,channel);
@@ -2089,7 +2103,26 @@ int rpspmc_hwi_dev::read_GVP_data_block_to_position_vector (int offset, gboolean
         if (GVP_STREAM_DATA_CH0 + ch_index + offset < GVP_stream_buffer_position){
 
                 // decode/expand FSS data
-                if (fss){
+                if (fss){ // NEW VERSION 20261226
+                        // The FPGA buffer is a shift register: newest sample in the lowest bits, at most 16 samples
+                        const guint64 dig = ((guint64)(guint32)GVP_vp_header_current.chNs[1] << 32) | (guint32)GVP_vp_header_current.chNs[0]; // Y,X
+                        const int rf_ch[4] = { 14, 15, 4, 5 }; // newest ... oldest, 4 x 8 bit each
+                        int fss_len = (fss>>8) & 0xff;
+                        if (fss_len > 16) fss_len = 16; // older samples are not in the buffer
+                        GVP_vp_header_current.fss_len = fss_len;
+                        guint32 IN12 = (guint32)GVP_vp_header_current.chNs[3];
+                        for (int k=0; k<fss_len; k++){ // oldest first
+                                int j = fss_len-1-k;   // age of the sample, 0: newest
+                                GVP_vp_header_current.fss_data[HS_FSS_TIME   ][k] = GVP_vp_header_current.gvp_time_ms + (-fss_len + k)*8e-6;
+                                GVP_vp_header_current.fss_data[HS_FSS_DIGITAL][k] = (dig >> (4*j)) & 15;
+                                GVP_vp_header_current.fss_data[HS_FSS_RFIN2  ][k] = (gint16)((((guint32)GVP_vp_header_current.chNs[rf_ch[j/4]] >> (8*(j%4))) & 0xff) << 8);
+                        }
+                        GVP_vp_header_current.chNs[3] = (gint16)(IN12&0xffff);
+                        GVP_vp_header_current.chNs[4] = (gint16)(IN12>>16);
+                } else
+                        GVP_vp_header_current.fss_len = 0; // no FSS DATA
+#if 0
+                {
                         guint64 fss_data = (((guint64)GVP_vp_header_current.chNs[1]) << 32) | GVP_vp_header_current.chNs[0]; // Y,X
                         int     fss_n    = fss & 0xff;
                         int     fss_len  = (fss>>8) & 0xff;
@@ -2117,7 +2150,7 @@ int rpspmc_hwi_dev::read_GVP_data_block_to_position_vector (int offset, gboolean
                         //g_message ("[%08x] *** FSS DATA: %d %d %d hst %.3f ms GVP %.3f ms", offset, fss_len, fss_n, fss_data, GVP_vp_header_current.fss_data[HS_FSS_TIME   ][0], GVP_vp_header_current.gvp_time_ms );
                 } else
                         GVP_vp_header_current.fss_len = 0; // no FSS DATA
-
+#endif
                 
                 retry=RECOVERY_RETRYS;
                 if (GVP_vp_header_current.srcs == 0xffff){

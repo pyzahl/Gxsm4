@@ -2151,7 +2151,7 @@ void RPSPMC_Control::create_folder (){
 
         bp->set_input_width_chars (3);
         bp->set_label_width_chars (3);
-        bp->grid_add_label ("FB", "Feedback (Option bit 0), CHECKED=FB-OFF (for now)");
+        bp->grid_add_label ("FB", "Feedback (Option bit 0), CHECKED=FB ON");
         bp->grid_add_label ("VSet", "Treat this as a initial set position, vector differential from current position are computed!\nAttention: Does NOT apply to XYZ.");
         bp->set_configure_list_mode_on ();
 
