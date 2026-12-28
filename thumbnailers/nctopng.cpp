@@ -143,6 +143,11 @@ public:
 			sumyq  += a * a;
 			sumiy  += a * (double)i;
 		}
+		if (Xmax-Xmin < 2){ // too few points for a line fit
+			slope = 0.;
+			offset = Xmax > Xmin ? rowdata[y][Xmin] : 0.;
+			return;
+		}
 		n = (double)((Xmax-Xmin)/istep);
 		if ((Xmax-Xmin) % istep != 0) n += 1.0;
 		imean = sumi / n;
@@ -181,7 +186,7 @@ public:
 		min = max = rowdata[0][0];
 		for (int i=0; i<ny; ++i)
 			for (int j=0; j<nx; ++j){
-				double v = rowdata[j][i];
+				double v = rowdata[i][j];
 				if (min > v) min = v;
 				if (max < v) max = v;
 			}
@@ -326,6 +331,7 @@ public:
                 }
 
                 range = max-min;
+                if (!(range > 0.)) range = 1.; // constant image
                 for (int i=0; i<ny; ++i)
                         for (int j=0, k=0; j<nx; ++j){
                                 int idx = (int)((rowdata[i][j]-min)/range*(PALETTE_ENTRIES+1)+0.5);
@@ -337,7 +343,7 @@ public:
                                         rgb[i][k++] = idx;
                                         continue;
                                 }
-                                if (idx > PALETTE_ENTRIES){ // red: upper limit
+                                if (idx >= PALETTE_ENTRIES){ // red: upper limit
                                         idx -= PALETTE_ENTRIES;
                                         idx /= 8; if (idx > limit) idx = limit; idx = limit-idx;
                                         rgb[i][k++] = 255;
@@ -391,7 +397,9 @@ public:
                         ony = dims[2].getSize(); // Y Dimenson
                         onx = dims[3].getSize(); // X Dimenson
 			
-                        if (width>0){
+                        if (onx < 1 || ony < 1){ // no data
+                                x0=0; y0=0; w0=1; nx=ny=THUMB_X;
+                        } else if (width>0){
                                 w0=width;
                                 nx=new_x;
                                 ny=new_x;
@@ -416,8 +424,11 @@ public:
                                 }
                         }
 
-                        if (x0+nx >= onx) x0=0; // fallback
-                        if (y0+ny >= ony) y0=0; // fallback
+                        nx = max (nx, 1); // very narrow or flat scans
+                        ny = max (ny, 1);
+
+                        if (x0 < 0 || x0+w0 > onx) x0=0; // fallback
+                        if (y0 < 0 || y0+w0*ny/nx > ony) y0=0; // fallback
                 } else {
                         x0=0; y0=0; nx=ny=THUMB_X;
                 }
@@ -443,14 +454,16 @@ public:
 
 	void convert_from_nc(netCDF::NcVar img, int v=0){ // v=0: use layer 0 by default
 		double scale = (double)nx/(double)w0;
+                // map thumb pixel center to source index, always limit to valid source range (up-scaling of small scans!)
+                auto src_index = [scale](int i, int off, int n) { return max (0, min (off+(int)(((double)i+0.5)/scale), n-1)); };
 		//NC_VAR_TYP *row = new NC_VAR_TYP[onx];
                 
                 //std::cout << "CONVERTING. ** scale=" << scale << std::endl;
 
                 
 		for (int y=0; y<ny; y++){
-                        std::vector<size_t> startp = { 0,v, y0+(int)((double)y/scale+.5), 0 };
-                        std::vector<size_t> countp = { 1,1, 1,onx };
+                        std::vector<size_t> startp = { 0,(size_t)v, (size_t)src_index (y, y0, ony), 0 };
+                        std::vector<size_t> countp = { 1,1, 1,(size_t)onx };
                         //std::cout << "            ** y=" << y << " start: [0," << v << "," << startp[2] << ",0] count: 1,1,1," << onx << std::endl;
                         std::vector<NC_VAR_TYP> row (onx);
 
@@ -458,7 +471,8 @@ public:
 			for (int i=0; i<nx; ++i){
                                 //int k = x0+(int)((double)i/scale+.5);
                                 //std::cout << "            *** x=" << i << " from row: " << k << std::endl;
-				rowdata[y][i] = (double)row[x0+(int)((double)i/scale+.5)];
+				double d = (double)row[src_index (i, x0, onx)];
+				rowdata[y][i] = std::isfinite (d) ? d : 0.; // NaN/Inf would break the auto scaling
                         }
 		}
 	};
