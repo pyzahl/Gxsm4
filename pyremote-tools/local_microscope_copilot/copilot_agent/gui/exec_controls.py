@@ -30,7 +30,8 @@ def build_agent_exec_controls(gr, backend, ui=None):
     with gr.Accordion("Execute (approve each step)", open=True):
         gr.Markdown("Uses the GUI control level and gates. **Level-1** steps (stop/start scan, frame, geometry, tip move) "
                     "can run on auto-confirm. **Level-2** steps (AFM mode, Z approach, slow scan) always need a click. "
-                    "**Abort -> STM** retracts like Shift-F3 at any time.")
+                    "**Abort -> STM** retracts like Shift-F3 at any time. If you start or stop a scan or change "
+                    "bias, setpoint or the frame in GXSM, the agent pauses by itself until you hand back.")
         with gr.Row():
             ex_play = gr.Button("Start / continue plan", variant="primary", scale=3)
             ex_pause = gr.Button("Pause plan", scale=1)
@@ -47,6 +48,10 @@ def build_agent_exec_controls(gr, backend, ui=None):
             ex_hj_steps = gr.Slider(1, 10, value=2, step=1, label="Hyperjump: coarse steps (direction -2 = -Y, fixed)")
             ex_dip_auto = gr.Checkbox(value=False, label="Auto-approve fine-tune dips (<= 7 A, 0 V)",
                                       info="agent-chosen site, marked in the watch picture; needs Arm + auto-confirm")
+        with gr.Row():
+            ex_end = gr.Textbox(value="", label="Session end (HH:MM, empty = none)", max_lines=1,
+                                info="then the agent stops its own scan, returns to STM and pauses; your own scans are "
+                                     "left alone. Press Enter to set; cleared by a restart")
         with gr.Row():
             ex_zoom = gr.Button("Plan: zoom & scan target")
             ex_afm = gr.Button("Plan: AFM prep on target")
@@ -67,7 +72,8 @@ def build_agent_exec_controls(gr, backend, ui=None):
         ex_plan = gr.Markdown()
     ex_zoom.click(lambda s: backend.agent_plan("zoom", s), ex_step, [ex_msg, ex_plan])
     ex_afm.click(lambda s: backend.agent_plan("afm", s), ex_step, [ex_msg, ex_plan])
-    ex_next.click(backend.agent_exec_next, [ex_arm, ex_auto], [ex_msg, ex_plan])
+    ex_next.click(backend.agent_exec_click, [ex_arm, ex_auto], [ex_msg, ex_plan])
+    ex_end.submit(backend.agent_set_session_end, ex_end, ex_msg)
     ex_dip_auto.input(backend.agent_set_dip_auto, ex_dip_auto, ex_msg)
     ex_hj_steps.change(lambda v: backend.agent_set_flag("_ag_hj_steps", str(int(v))), ex_hj_steps, None)
     ex_allow_xy.input(lambda v: (backend.agent_set_flag("_ag_allow_xy", v),

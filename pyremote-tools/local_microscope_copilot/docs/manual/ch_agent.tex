@@ -127,6 +127,21 @@ runs it; \gui{Pause plan} stops before the next one; \gui{Abort -> STM} leaves A
 The buttons \gui{Plan: zoom \& scan target}, \gui{Plan: AFM prep on target} and \gui{Plan: hyperjump} make a plan
 by hand.
 
+\begin{note}[You take over]
+  Start or stop a scan in GXSM4, or change the bias, the setpoint or the scan frame that the agent had set, and the
+  agent pauses: it sends nothing and leaves your scan alone. The status line gives the reason.
+  \gui{Start / continue plan} or \gui{Execute next step} hands back; a sequence needs \cmd{seq resume}. The next frame
+  of a scan with \gui{Repeat} on does not count as your action.
+\end{note}
+
+\begin{note}[Before a dip or pulse]
+  The agent reads the tip position once more. It dips only within 5\,\AA\ of the planned site, at least 300\,\AA\ from
+  candidates and 50\,\AA\ from earlier dips. A tip move that did not arrive stops the plan.
+\end{note}
+
+\gui{Session end} takes a clock time (HH:MM, then Enter). At that time the agent stops its own scan, returns to STM and
+pauses; there is no dip in the last 5 minutes. Scans of yours are left alone. A restart clears the time.
+
 \subsection*{The AFM plan: three windows in one frame}
 The AFM plan works like an operator with a rectangle and SLS (sub line scan). If the current STM frame holds the
 target with a border and is at most 256\,\AA, the plan stays in that frame. Otherwise it first scans a new STM frame

@@ -1716,6 +1716,8 @@ class TipPlannerGuiMixin:
                 self._read_tip_planner_tip_position()
             except Exception:
                 pass
+            if rec.status not in ("ok", "dry-run"):
+                raise RuntimeError("tip did not arrive at the candidate ({}); no dip here".format(rec.status))
             result = {
                 "candidate_index": idx + 1,
                 "candidate": candidate,
@@ -2632,6 +2634,8 @@ class TipPlannerGuiMixin:
                     candidate["scan_x_A"],
                     candidate["scan_y_A"],
                 )
+                if move.status not in ("ok", "dry-run"):     # never dip where the tip happens to be (2026-12-27)
+                    raise RuntimeError("tip did not arrive at the clean candidate ({}); no tip action".format(move.status))
                 self.finish_tip_planner_activity(
                     step,
                     status="completed",

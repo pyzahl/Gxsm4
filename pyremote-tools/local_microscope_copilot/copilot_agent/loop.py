@@ -135,8 +135,9 @@ class AgentLoopMixin:
         """Execute the next plan step(s) through the control-level, arm and operation-lock gates.
 
         Runs the next step; with auto-confirm it continues through the following auto-capable steps and stops at
-        the first one that needs a click, at a blocked / cancelled gate or at a step whose result dict has "error",
-        "blocked" or "stop". Every step result goes to the plan log and the goal ledger; waits are recorded.
+        the first one that needs a click, at a blocked / cancelled gate, when the operator has acted (handover.py), at
+        the session end, or at a step whose result dict has "error", "blocked", "stop" or the status "unverified" /
+        "error". Every step result goes to the plan log and the goal ledger; waits are recorded.
 
         Args:
             arm (bool): "Arm agent actions" checkbox.
@@ -152,6 +153,16 @@ class AgentLoopMixin:
         msgs = []
         while pl["next"] < len(pl["steps"]):
             st = pl["steps"][pl["next"]]
+            why = self._ag_check_takeover(settings=not self._ag_live_state().get("scanning"))
+            if why:                                  # the operator acted: hands off until they hand back
+                msgs.append(self._ag_takeover_md(why))
+                self._ag_record_wait("operator has control: " + why, st)
+                break
+            why = self._ag_session_block(st)
+            if why:
+                msgs.append(f"**WAITING:** {why}.")
+                self._ag_record_wait(why, st)
+                break
             blocked = self.require_control_level(st["level"], st["title"])
             if blocked:
                 msgs.append(f"BLOCKED: needs control level {st['level']} (current {self.control_level}).")
@@ -169,7 +180,8 @@ class AgentLoopMixin:
                     res = self.run_microscope_operation("agent: " + st["title"][:40], st["fn"])
             except Exception as e:
                 res = {"error": str(e)}
-            ok = not (isinstance(res, dict) and (res.get("error") or res.get("blocked") or res.get("stop")))
+            ok = not (isinstance(res, dict) and (res.get("error") or res.get("blocked") or res.get("stop")
+                                                 or res.get("status") in ("unverified", "error")))
             line = f"{time.strftime('%H:%M:%S')} step {pl['next']+1} {'OK' if ok else 'STOPPED'}: {st['title'][:60]} -> " \
                    f"{json.dumps(res, default=str)[:220]}"
             pl["log"].append(line)
@@ -239,6 +251,7 @@ class AgentLoopMixin:
         self._ag_armed = self._ag_auto = self._ag_dip_auto = self._ag_watch_on = True
         self._ag_sgoal = goal
         self._ag_live_state().pop("user_stopped", None)
+        self._ag_handback()
         flags = (True, True, True, True, True)
         if not _goal_ok(goal):
             return (*flags, "**Start plan:** choose a goal first (Goal accordion).", self._ag_plan_md())
@@ -756,6 +769,9 @@ class AgentLoopMixin:
             age = time.monotonic() - owner.get("started_monotonic", time.monotonic())
             head = f"RUNNING: {owner.get('name')} ({age:.0f} s)"
             need = None
+        elif getattr(self, "_ag_takeover", None):
+            head = f"PAUSED: {self._ag_takeover['why']}"
+            need = "you have control; press **Start / continue plan** to hand back (a sequence: `seq resume`)"
         elif nxt and "STOPPED" in last[0]:
             head = f"STOPPED at step {pl['next'] + 1}/{len(pl['steps'])}: {nxt['title']}"
             need = "read the reason below, fix it, then *Execute next step* (or plan again / Abort -> STM)"
@@ -1036,6 +1052,9 @@ class AgentLoopMixin:
         if cm:
             res["msg"] = cm
         if not self.runner.dry_run and not getattr(self, "microscope_operation_owner", None):
+            tk = self._ag_takeover_tick(bool((arm and auto) or self._ag_seq_active()))   # event log only (no PySHM)
+            if tk:
+                res["msg"] = tk
             try:
                 busy = bool(self.scan_is_busy_report().get("busy"))
                 y = self.current_scan_line_index(0)

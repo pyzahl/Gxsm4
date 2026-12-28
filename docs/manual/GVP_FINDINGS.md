@@ -14,19 +14,20 @@ Fixed in GXSM4 `9aadc24` and RPSPMC `5461db3`, and tested on the FPGA developmen
 | 13 | `axis_stream_srcs.v`: `fss_len <= 2` |
 | 14 | `PulseForm.v`: idle state is DPv0 |
 | 15 | `gvp.v`: new handshake between the GVP and the stream writer. Before, a row with one step per point sent no data points at all (found by simulation) |
-| 5.5 | GXSM switches on the channels that HS-Ch-A and HS-Ch-B need |
+| 5.5 | GXSM switches on the channels that HS-Ch-A-gpio and HS-Ch-B-RFCh need |
 
 The server also allows the full point rate with option FS (bit 5, was bit 6) and sends the decimation minus 1. The tooltip of the FB
 column is corrected.
 
-Hardware result: test signals of 8 and 16 MHz on IN2 are clean, with 16 samples per point and no gaps. HS-Ch-A follows the pulse
+Hardware result: test signals of 8 and 16 MHz on IN2 are clean, with 16 samples per point and no gaps. HS-Ch-A-gpio follows the pulse
 programs. **PCJR = 0 works on hardware:** an FS row that repeats itself (Nrep 3), also inside an outer loop, is seamless from pass to
 pass. The measurement is shown in the manual, section "Full speed sampling and fast pulses".
 
-Still open: 2 to 6, 8 to 10, section 4, the rest of 5.5, and two small points:
+Keep `store_out <= store;` in front of the handshake block in `gvp.v`. It is there on purpose: its timing matters for the stream
+sync and the data fetch.
 
-- `gvp.v` still has `store_out <= store;` in front of the new handshake block. In simulation this costs one point and some
-  speed with 1 to 3 steps per point at decimation 1. At 128 ns per point (8 steps) there is no difference.
+Still open: 2 to 6, 8 to 10, section 4, the rest of 5.5, and one small point:
+
 - The test mode `flip` is switched on by DPv0 + 8, but the GXSM entry is limited to 0..3.
 
 The sections below describe the state **before** these fixes. Line numbers are from 2026-12-26.
@@ -56,8 +57,8 @@ These checks did not use a real FPGA, DSP or microscope. For hardware tests of t
 | 9 | Jump out of a loop does not reload its counter | only matters if the same program enters the loop again | C++ port of gvp.v |
 | 10 | Preview, duration and section numbers do not know VX | wrong after any jump that is taken and is not +1 | read |
 | 11 | Digital pulse outputs carry a test counter (`flip`), not the programmed pulses | RF switch lines toggle all the time | read |
-| 12 | Full speed sampling: GXSM decodes the digital bits in the wrong order | HS-Ch-A is scrambled | sim |
-| 13 | Full speed sampling: `fss_len` is one too small | one of N samples is lost per point, HS-Ch-B is shifted | sim, fix tried |
+| 12 | Full speed sampling: GXSM decodes the digital bits in the wrong order | HS-Ch-A-gpio is scrambled | sim |
+| 13 | Full speed sampling: `fss_len` is one too small | one of N samples is lost per point, HS-Ch-B-RFCh is shifted | sim, fix tried |
 | 14 | Pulse former idle state is taken from a time, not from a value | state of the RF switch after the program depends on DPt0 | read |
 
 Most relevant for the tip: 3, 4 and 6. Section 5 has 11 to 14.
@@ -263,7 +264,7 @@ line, with `dpulse_val_set`, is commented out below it. In the project files `rc
 bits 0 and 1 also go to the differential outputs (`daisy_p_o`, `daisy_n_o`). So with this code the RF switch lines toggle at 62.5 and
 31.25 MHz all the time. Not checked: which bitstream is loaded on the instrument.
 
-As a test pattern it is useful: a correct HS-Ch-A shows a clean ramp 0..15.
+As a test pattern it is useful: a correct HS-Ch-A-gpio shows a clean ramp 0..15.
 
 ### 5.2 Sample order in GXSM [sim]
 
@@ -304,7 +305,7 @@ For N > 16 the older samples are not in the buffer. GXSM then repeats values; it
 - The A/B parameter set of the pulse former is chosen by option bit 0 (`gvp.v`, `dlck_ab`). This is also the feedback bit: feedback held
   means set B. "Write A" alone therefore has no effect in rows with FB off.
 - Tooltip of the RF option: describes an older layout. In the FPGA, bit 6 selects IN1 instead of IN2.
-- HS-Ch-A and HS-Ch-B do not switch on the sources they need (XS-Mon, YS-Mon; Current, IN2-RF-FIR, S15, S16). If they are missing,
+- HS-Ch-A-gpio and HS-Ch-B-RFCh do not switch on the sources they need (XS-Mon, YS-Mon; Current, IN2-RF-FIR, S15, S16). If they are missing,
   the trace is made from old values.
 - With FS the server no longer limits the point rate to what the DMA can carry.
 - `rpspmc_pacpll.cpp:638`: RepPer has the same id as DPt3 (`PULSE-FORM-DPT3`), so they share the remote id and the stored settings.

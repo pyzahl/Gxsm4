@@ -80,6 +80,9 @@ line and jump back. \gui{Nrep} counts all passes, including the first. Each vect
 measures a volume, for example a spectrum at every point of a grid (section~\ref{sec:gvp:ex:nested}).
 A positive \gui{PCJR} or one that points before vector~0 is set to the program start.
 
+On RPSPMC a vector can also decide where the program goes: an extended operation code compares a signal with a limit while the vector
+runs, and jumps (section~\ref{sec:gvp:vx}).
+
 \begin{tip}[Duration]
   The GUI computes the total duration of the program, loops included, and shows it in the status
   (\texttt{T=\ldots ms}). Check it before you start a long program.
@@ -167,7 +170,8 @@ its own (plus the inputs for trigger, limiter and tracker); RPSPMC records from 
 the scan.
 
 The plots are profile windows (section~\ref{sec:profile}) with all their tools; the \gui{BI} box colors the
-sections of the program. RPSPMC adds \gui{Join all graphs for same X} and \gui{Use single window}.
+sections of the program. RPSPMC adds \gui{Join all graphs for same X} and \gui{Use single window}. Figure~\ref{fig:gvp:hs:graphs} shows the
+RPSPMC version of the tab.
 
 \subsection{Results: events and files}
 \label{sec:gvp:results}
@@ -405,8 +409,8 @@ Unlike the DSP, the FPGA takes the \emph{total} changes (in volts, after the uni
 (\texttt{slew}, points per second); it computes the steps itself at the 125\,MHz clock. Per vector:
 \texttt{n}, \texttt{slew}, the source mask, the options, \texttt{repetitions} and \texttt{ptr\_next}, and the
 changes \texttt{du}, \texttt{dx}, \texttt{dy}, \texttt{dz}, \texttt{da}, \texttt{db} (outputs A and B),
-\texttt{dam}, \texttt{dfm} (RF amplitude and frequency modulation). A vector extension adds a condition: compare
-a signal with a value and jump.
+\texttt{dam}, \texttt{dfm} (RF amplitude and frequency modulation). The vector
+extension adds four values for the extended operation codes: code, signal, limit and jump (section~\ref{sec:gvp:vx}).
 
 \begin{itemize}
   \item up to 32 vectors in the FPGA; the \tab{GVP} table has 25 rows, and the last one must stay empty as the end vector;
@@ -426,17 +430,19 @@ output), \gui{time}, \gui{points}, \gui{FB}, \gui{Shift}. Configure mode adds \g
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{lL}
+\begin{tabularx}{\linewidth}{llL}
   \toprule
-  Option & Meaning \\
+  Option & Bit & Meaning \\
   \midrule
-  \gui{A}, \gui{B} & start pulse 1 (A), pulse 2 (B) of the pulse former at the beginning of the vector; the pulse former must
-    be set to the trigger \gui{GVP} (section~\ref{sec:gvp:fss}) \\
-  \gui{R} & reset the digital lock-in at the start of the vector \\
-  \gui{FS} & full speed sampling at 125\,MS/s (section~\ref{sec:gvp:fss}) \\
-  \gui{RF} & with \gui{FS}: record IN1 instead of IN2 \\
-  \gui{VX} & enable the vector extension (conditional jump) \\
-  \gui{VSet} & (row 00) treat the marked components as absolute set values: the FPGA computes the change from
+  \gui{FB} & 0 & Z feedback during the vector (sent inverted, as ``hold'') \\
+  \gui{A}, \gui{B} & 1, 2 & start the pulse former at the beginning of the vector; it must be enabled and set to the trigger
+    \gui{GVP} (section~\ref{sec:gvp:fss}) \\
+  \gui{R} & 3 & reset the digital lock-in at the start of the vector \\
+  \gui{4} & 4 & not used \\
+  \gui{FS} & 5 & high speed mode, 125\,MS/s (section~\ref{sec:gvp:fss}) \\
+  \gui{RF} & 6 & with \gui{FS}: fast input for \gui{HS-Ch-B-RFCh}, off: IN2, on: IN1 \\
+  \gui{VX} & 7 & use the extended operation code of this row (section~\ref{sec:gvp:vx}) \\
+  \gui{VSet} & & (row 00) treat the marked components as absolute set values: the FPGA computes the change from
     the actual value. Used to go to a defined start bias, whatever the bias was. Does not apply to X, Y, Z in the
     GUI. \\
   \bottomrule
@@ -485,36 +491,104 @@ start, v1 is the forward line with \texttt{nx} points and the forward sources, v
 backward sources, v3 steps to the next line with \gui{Nrep}~$=$~\texttt{ny} and \gui{PCJR}~$=-2$, then the end
 vector. The scan speed is the \gui{time} of v1. Section~\ref{sec:gvp:ex:scan} goes through the code and the loop.
 
-\subsection{Conditional jumps: the vector extension}
+\subsection{Extended operation codes (X-OPC): conditional jumps}
 \label{sec:gvp:vx}
 
 A vector can watch a signal while it runs. When the signal passes a limit, the vector stops at once, and the program
-continues at another row. The FPGA decides this without the PC. Typical uses are ``lower the tip until the current
+continues at another row. The FPGA decides this by itself, without the PC, so the reaction is fast and always the same. With this a vector program can
+branch, wait for a signal, or leave a loop. Typical uses are ``lower the tip until the current
 reaches a limit'' or ``leave the loop when the frequency shift is too large''. RPSPMC goes further here than the limiter of the
-Signal Ranger, but the function is still experimental and has been used little.
+Signal Ranger. The function was tested on an FPGA development system, but has been used little so far.
 
 Check \gui{VX} on the row (configure mode). Four more columns appear (add the row number to the remote id, as in \texttt{dsp-gvp-xopcd02}):
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{llL}
+\begin{tabularx}{\linewidth}{lllL}
   \toprule
-  Column & Remote id & Meaning \\
+  Column & Name & Remote id & Meaning \\
   \midrule
-  \gui{OP} & \texttt{dsp-gvp-xopcd} & 0: no test, 1: jump if signal $>$ \gui{VAL}, 2: jump if signal $<$ \gui{VAL},
-    5: always jump \\
-  \gui{CI} & \texttt{dsp-gvp-xrchi} & number of the signal to watch, 0 to 13 (next table) \\
-  \gui{VAL} & \texttt{dsp-gvp-xcmpv} & limit, in volts at the FPGA, at most $\pm 5$ \\
-  \gui{JR} & \texttt{dsp-gvp-xjmpr} & where to go, relative to this row: 1 is the next row, 2 skips one row, $-1$ is
-    the row before \\
+  \gui{OP} & \texttt{X-OPCD} & \texttt{dsp-gvp-xopcd} & operation code (next table) \\
+  \gui{CI} & \texttt{X-RCHI} & \texttt{dsp-gvp-xrchi} & number of the signal to watch, 0 to 13 \\
+  \gui{VAL} & \texttt{X-CMPV} & \texttt{dsp-gvp-xcmpv} & limit, in volts at the FPGA, at most $\pm 5$ \\
+  \gui{JR} & \texttt{X-JMPR} & \texttt{dsp-gvp-xjmpr} & where to go, relative to this row \\
   \bottomrule
 \end{tabularx}
 \end{center}
 
-\paragraph{What happens.} The test starts after the first three points of the vector and then runs at least once per
-point. When it is true, all outputs stop where they are, one or two more points are recorded, and the program jumps by \gui{JR}. If it never
-becomes true, the vector runs to its end and the next row follows as usual. A jump to the first empty row ends the
-program. \gui{OP}~5 leaves its vector after five points, whatever \gui{points} says.
+\paragraph{The codes.}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{llL}
+  \toprule
+  OP & In the event log & Action \\
+  \midrule
+  0 & \texttt{NOP} & no test, a normal vector \\
+  1 & \texttt{XGE}, \texttt{>} & stop and jump by \gui{JR} as soon as the signal is \emph{greater} than \gui{VAL} \\
+  2 & \texttt{XLE}, \texttt{<} & stop and jump by \gui{JR} as soon as the signal is \emph{less} than \gui{VAL} \\
+  3, 4 & -- & not assigned, no action \\
+  5 & \texttt{JMP} & always jump by \gui{JR}, without a test \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Despite the names \texttt{XGE} and \texttt{XLE}, a signal exactly at the limit does not trigger the jump.
+
+\paragraph{The jump.} \gui{JR} counts from the row itself:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  JR & Effect when the condition is met \\
+  \midrule
+  1 & stop here and go on with the next row. The program is the same in both cases, only this vector is cut short. \\
+  2, 3, \ldots & skip rows: a branch, or the way out of a loop \\
+  to the first empty row & end of the program \\
+  $-1$, $-2$, \ldots & go back: repeat a block as long as the condition is met \\
+  0 & start the same row again. This is the default, and almost never what you want (see below). \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+GXSM does not check the target. A jump must end on a row of the program or on the first empty row.
+
+\paragraph{What happens.} Figure~\ref{fig:gvp:xopc} shows the order of the decisions. The test starts after the first three points of the vector
+and then runs at least once per point. When it is true, all outputs stop where they are, one or two more points are recorded, and the program
+jumps. If it never becomes true, the vector runs to its end and the next row follows as usual. \gui{OP}~5 leaves its vector after five points,
+whatever \gui{points} says, so give such a row at least five points.
+
+\begin{figure}[htbp]
+  \centering
+  \begin{tikzpicture}[font=\small,>={Stealth[length=2mm]},
+      box/.style={draw=accent,rounded corners=2pt,fill=accentlight,align=center,inner sep=5pt,minimum width=3.6cm},
+      dec/.style={draw=amber,fill=amberlight,diamond,aspect=2.6,align=center,inner sep=1pt}]
+    \node[box] (load) {load row, record header};
+    \node[box,below=5mm of load] (step) {step: move outputs,\\record points};
+    \node[dec,below=6mm of step] (x) {condition\\met?};
+    \node[box,right=16mm of x] (cut) {outputs stop,\\last points};
+    \node[dec,below=8mm of x] (end) {all points\\done?};
+    \node[dec,below=8mm of end] (rep) {\gui{Nrep} passes\\left?};
+    \node[dec,below=8mm of rep] (hit) {condition\\was met?};
+    \node[box,below=7mm of hit] (next) {next row ($+1$)};
+    \node[box,right=16mm of rep] (pcjr) {jump by \gui{PCJR}};
+    \node[box,right=16mm of hit] (jr) {jump by \gui{JR}};
+    \draw[->] (load) -- (step);
+    \draw[->] (step) -- (x);
+    \draw[->] (x) -- node[right] {no} (end);
+    \draw[->] (x) -- node[above] {yes} (cut);
+    \draw[->] (cut.south) |- ($(rep.north)+(0,3.5mm)$) -- (rep.north);
+    \draw[->] (end.west) -- node[above] {no} ++(-12mm,0) |- (step.west);
+    \draw[->] (end) -- node[right,pos=0.25] {yes} (rep);
+    \draw[->] (rep) -- node[above] {yes} (pcjr);
+    \draw[->] (rep) -- node[right] {no} (hit);
+    \draw[->] (hit) -- node[above] {yes} (jr);
+    \draw[->] (hit) -- node[right] {no} (next);
+  \end{tikzpicture}
+  \caption{How the FPGA runs one row. The loop (\gui{Nrep}, \gui{PCJR}) is checked before the conditional jump (\gui{JR}).}
+  \label{fig:gvp:xopc}
+\end{figure}
 
 \paragraph{The limit.} \gui{VAL} is not in the units of the plot. Convert it:
 
@@ -543,11 +617,31 @@ program. \gui{OP}~5 leaves its vector after five points, whatever \gui{points} s
 The signal need not be checked as a \gui{Source}, but record it anyway to see what happened. The current keeps its sign:
 for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
 
-\begin{caution}[Two traps]
+\paragraph{Building blocks.} The rows are examples; \gui{CI} and \gui{VAL} depend on your signal.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Purpose & How \\
+  \midrule
+  Stop at a limit & test on the ramp, \gui{JR}~1 (section~\ref{sec:gvp:ex:vx}) \\
+  Wait for a signal & a row without changes, with the longest waiting time as \gui{time}, \gui{JR}~1. It ends when the signal comes, or after
+    that time. \\
+  If / else & test with \gui{JR}~$\ge 2$, and an \gui{OP}~5 row that skips the other branch (section~\ref{sec:gvp:ex:branch}) \\
+  Leave a loop & test on a row inside the loop, \gui{JR} to the row behind the one with \gui{Nrep} \\
+  End the program & \gui{JR} to the first empty row. Do this only if bias, Z and feedback are already as they should be at the end. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{caution}[Three traps]
   \begin{itemize}
+    \item \textbf{Set JR.} With \gui{JR}~0 the row starts again. If the condition is still met, it runs five points, starts again, and so on without end. A
+      Z ramp then creeps on past the limit until \gui{ABORT}.
     \item \textbf{Do not put the test on the row with Nrep.} The loop has priority: the vector is cut short, but the
       program still jumps back until \gui{Nrep} is used up. To leave a loop, test on another row inside
-      it, and jump behind the row with \gui{Nrep}. Do not enter the same loop again in this program, because its counter
+      it. Do not enter the same loop again in this program, because its counter
       continues from where it was.
     \item \textbf{The way back is no longer right.} A vector that was stopped has made only part of its change. If the next
       row undoes the full change, the outputs do not return to the start. See the example in section~\ref{sec:gvp:ex:vx}.
@@ -562,44 +656,87 @@ for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
 \end{note}
 
 The preview, the duration and the warning about $\Delta U$ and $\Delta Z$ ignore the conditions; they show the program as if no jump
-happened. The event log lists each condition in readable form when the program is written. An endless loop (\gui{OP}~5
-with a negative \gui{JR}) runs until \gui{ABORT}.
+happened. After a jump other than $+1$, the section numbers in the data are not right either; use the time or \texttt{Block-Start-Index}.
+The event log lists each condition in readable form when the program is written, with the target row (\texttt{goto PC}). Check it there before you
+run a new program. An endless loop (\gui{OP}~5 with a negative \gui{JR}) runs until \gui{ABORT}.
 
-\subsection{Full speed sampling and fast pulses}
+\subsection{High speed mode (HS): 125\,MS/s sampling and fast pulses}
 \label{sec:gvp:fss}
+
+Normally a GVP data point is a filtered or averaged value, and one point per microsecond is already fast. For pulsed experiments this
+is too slow. In the high speed mode, option \gui{FS} (full speed), the FPGA keeps the last 16 samples of a fast input and of four digital
+signals, taken at the full clock of 125\,MHz, and sends them with each data point. GXSM puts them together to a time trace with 8\,ns
+resolution.
 
 \begin{note}[Versions]
   This mode needs the FPGA code, the server and GXSM4 from 26 December 2026 or later. It was tested on an FPGA development system
-  with test signals of 8 and 16\,MHz. With older versions the traces are wrong.
+  with test signals of 8 and 16\,MHz. With older versions the traces are wrong. The sources were called \gui{HS-Ch-A} and \gui{HS-Ch-B} at first.
 \end{note}
-
-Normally a GVP data point is a filtered or averaged value, and one point per microsecond is already fast. For pulsed experiments this
-is too slow. With the option \gui{FS} the FPGA keeps the last 16 samples of a fast input and of four digital signals, taken
-at the full clock of 125\,MHz, and sends them with each data point. GXSM puts them together to a time trace with 8\,ns
-resolution.
 
 \begin{center}
 \small
 \begin{tabularx}{\linewidth}{lLL}
   \toprule
-  Trace & Content & Sources it replaces \\
+  Source & Content & Sources it replaces \\
   \midrule
-  \gui{HS-Ch-A} & four digital signals as a number from 0 to 15 & \gui{XS-Mon}, \gui{YS-Mon} \\
-  \gui{HS-Ch-B} & fast input IN2, or IN1 with the option \gui{RF}; upper 8 of the 14 bits &
-    \gui{Bias-Mon}, \gui{Current}, \gui{IN2-RF-FIR}, \gui{S15}, \gui{S16} \\
+  \gui{HS-Ch-A-gpio} & four digital signals (bits), as a number from 0 to 15 & \gui{XS-Mon}, \gui{YS-Mon} \\
+  \gui{HS-Ch-B-RFCh} & one fast RF input: IN2, or IN1 with the option \gui{RF}. Upper 8 of the 14 bits: $\pm32768$ is $\pm1$\,V, in steps of 256 (8\,mV) & \gui{Bias-Mon},
+    \gui{Current}, \gui{IN2-RF-FIR}, \gui{S15}, \gui{S16} \\
   \bottomrule
 \end{tabularx}
 \end{center}
 
+Both can be recorded together, each at the full 125\,MS/s. IN1 and IN2 cannot be recorded together in one vector, but each row has its own \gui{RF} bit.
+
+The bits of \gui{HS-Ch-A-gpio}:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Bit (value) & Signal \\
+  \midrule
+  0 (1), 1 (2) & the two lines of the digital pulse program \\
+  2 (4) & start mark: one short tick at the start of each vector \\
+  3 (8) & on while the option \gui{A} is set \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+In the plot, check \gui{BI} to see the bits as separate lines (figure~\ref{fig:gvp:hs:plot}).
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.8\linewidth]{live/gvp-hs-example-plot.png}
+  \caption{The two high speed sources over 6\,\textmu s. Top: \gui{HS-Ch-B-RFCh}, a sine of 2\,MHz on the RF input. Bottom:
+    \gui{HS-Ch-A-gpio} with \gui{BI}: the two pulse lines (bits 0 and 1), the start mark (bit 2) and option \gui{A} (bit 3, always on here). The start
+    mark near 2.95\,\textmu s is where the vector repeats itself. The sine goes on without a gap, and the pulse program starts again.}
+  \label{fig:gvp:hs:plot}
+\end{figure}
+
+\begin{caution}[Raw numbers, and saving]
+  At present the axis of \gui{HS-Ch-B-RFCh} says V but shows raw numbers: divide by 32768 to get volts. The \file{.vpdata} file and the probe
+  event do not hold the full high speed trace, only as many samples as there are data points, and not the high speed time. Save the trace from its
+  plot window instead: \gui{File}\then\gui{Save} (section~\ref{sec:profile}).
+\end{caution}
+
 \paragraph{How to set it up.}
 \begin{enumerate}
-  \item On the \tab{Graphs} tab check \gui{HS-Ch-A}, \gui{HS-Ch-B} or both as \gui{Source}. GXSM adds the channels that carry
-    the samples by itself.
+  \item On the \tab{Graphs} tab (figure~\ref{fig:gvp:hs:graphs}) check \gui{Source} and \gui{Y} for \gui{HS-Ch-A-gpio}, \gui{HS-Ch-B-RFCh}
+    or both. Their X axis is always the high speed time in ns, marked \gui{T}. Check \gui{Time-Mon} as \gui{Source} and \gui{X}. Leave the other
+    sources off for a start. GXSM adds the channels that carry the samples by itself.
   \item Check \gui{FS} on the row, and \gui{RF} to record IN1 instead of IN2.
   \item Set \gui{points} to the time divided by 128\,ns: 1000 points for 128\,\textmu s. Each point then brings 16 new samples, and
     the trace has no gaps.
   \item To repeat the row without a gap, set \gui{Nrep} on the same row and leave \gui{PCJR} at 0.
 \end{enumerate}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.85\linewidth]{live/rpspmc-graphs-hs-setup.png}
+  \caption{The \tab{Graphs} tab set up for the high speed mode: only \gui{Time-Mon} and the two high speed sources are recorded.}
+  \label{fig:gvp:hs:graphs}
+\end{figure}
 
 The samples travel in the places of other channels. This gives the limits of the mode:
 
@@ -614,11 +751,15 @@ The samples travel in the places of other channels. This gives the limits of the
     signals come from the pulse former.
 \end{itemize}
 
+\paragraph{Together with a condition.} \gui{FS} and \gui{VX} are separate option bits, so a row can use both. The condition reads the live signal, not
+the recorded one: it can watch \gui{Current} even though \gui{HS-Ch-B-RFCh} takes its place in the data. A program can, for example, wait for a signal in a normal
+row and then record a burst with \gui{FS} in the next. Conditions cannot watch the high speed sources themselves. The combination in one row has not been tested yet.
+
 \paragraph{Fast digital pulses.} The pulse former (\gui{Pulse Control} on the PAC-PLL panel) can run a short digital
 program on two lines: four time and value pairs, \gui{DPt0v0} to \gui{DPt3v3} (values 0 to 3), and a repeat period \gui{RepPer}. Zero
 means once. Each value is held until its time: \gui{DPv1} is on the lines from \gui{DPt0} to \gui{DPt1}. After \gui{DPt3} they
-return to \gui{DPv0}. With the trigger \gui{GVP} the program starts at the beginning of each vector, exactly in time with the recorded data, and \gui{HS-Ch-A} shows it in
-bits 0 and 1. Bit 2 is the start mark, one short tick at the start of each vector, and bit 3 is on while option \gui{A} is active. The two lines leave
+return to \gui{DPv0}. With the trigger \gui{GVP} the program starts at the beginning of each vector, exactly in time with the recorded data, and
+\gui{HS-Ch-A-gpio} shows it in bits 0 and 1. The two lines leave
 the RedPitaya as differential pairs on the daisy chain connector.
 
 \paragraph{Example.} Figure~\ref{fig:gvp:fss} shows a measurement with a test signal on IN2. Feedback is off, and nothing moves:
@@ -644,9 +785,10 @@ the three passes of row 00 the traces continue without a gap. The two jumps with
 \begin{figure}[htbp]
   \centering
   \includegraphics[width=\linewidth]{live/gvp-fs-self-repeat.png}
-  \caption{Full speed sampling with a row that repeats itself. Top: the program. Middle: \gui{HS-Ch-B}, a test signal on IN2.
-    Bottom: \gui{HS-Ch-A}, shown as single bits (\gui{BI}): bits 0 and 1 are the pulse lines, the thin ticks on bit 2 mark the start of each
-    pass of row 00. The two wider jumps are row 01, without \gui{FS}.}
+  \caption{High speed mode with a row that repeats itself. Top: the program. Middle: \gui{HS-Ch-B-RFCh}, a test signal on IN2.
+    Bottom: \gui{HS-Ch-A-gpio}, shown as single bits (\gui{BI}): bits 0 and 1 are the pulse lines, the thin ticks on bit 2 mark the start of each
+    pass of row 00. The two wider jumps are row 01, without \gui{FS}. The windows still show the first
+    names of the sources, and raw numbers instead of volts.}
   \label{fig:gvp:fss}
 \end{figure}
 
@@ -666,7 +808,8 @@ or program, resets the GVP, writes all vectors and starts. While the GVP runs, t
 The sources of a probe are the rows checked as \gui{Source} on the \tab{Graphs} tab: the fixed signals
 \gui{XS-Mon}, \gui{YS-Mon}, \gui{ZS-Topo}, \gui{Bias-Mon}, \gui{Current}, \gui{IN2-RF-FIR},
 \gui{IN3-AD463-24-CHA}, \gui{IN4-AD463-24-CHB}, the six swappable signals chosen in the GVP MUX (frequency
-shift, excitation, phase, amplitude, lock-in, Kelvin, \ldots), and \gui{Time-Mon}. The GVP itself adds the
+shift, excitation, phase, amplitude, lock-in, Kelvin, \ldots), \gui{Time-Mon}, and the high speed sources \gui{HS-Ch-A-gpio} and
+\gui{HS-Ch-B-RFCh} (only in rows with \gui{FS}, section~\ref{sec:gvp:fss}). The GVP itself adds the
 index, time, section and the programmed X, Y, Z, bias, A, B, AM, FM.
 
 \subsection{Coarse motion}
@@ -692,7 +835,9 @@ the number of steps.
   Loops & repeat \gui{Nrep} $\le 32000$, jump \gui{PCJR} $\ge -50$ & repeat \gui{Nrep} $\le 65536$, jump \gui{PCJR} $\ge -16$ \\
   Outputs & U, X, Y, Z, mapped signal, lock-in phase & U, X, Y, Z, A, B, RF AM, RF FM \\
   Options & feedback, integrate, tracking, limiter, GPIO, triggers & feedback, pulses A/B, lock-in reset,
-    sampling modes, conditional jump, absolute set \\
+    high speed mode, absolute set \\
+  Conditions & limiter, trigger inputs & jump if greater, if less, or always (X-OPC) \\
+  Fastest recording & one point per DSP cycle & 125\,MS/s in bursts (8 bit input, 4 digital bits) \\
   Scan & separate DSP scan engine & a vector program \\
   Raster probe & yes, in the DSP & not built in: a GVP program (generator planned) or a Python script \\
   Predefined modes & STS, Z, PL, LP, SP, TS, TK, AX, GVP & STS, GVP \\
@@ -702,7 +847,7 @@ the number of steps.
 \end{center}
 
 The Signal Ranger offers more ready-made modes and the raster probe; RPSPMC offers far higher rates, more
-outputs, the absolute set vector and a single engine for everything. On RPSPMC, what the Signal Ranger does in
+outputs, conditional jumps, the high speed mode, the absolute set vector and a single engine for everything. On RPSPMC, what the Signal Ranger does in
 the \tab{Z} or \tab{PL} tab is a stored program in the \tab{GVP} table.
 
 \begin{note}[Raster probe on RPSPMC]
@@ -918,3 +1063,36 @@ program of one slow row, with \gui{FB} on and the opposite $\Delta Z$. Try a sma
   is not a crash protection. At 1000 points per second the tip stops about 1 to 2\,ms after the limit is passed, and
   a slow preamplifier adds to this. Choose the speed so that the tip moves only a small part of an \AA\ in that time.
 \end{caution}
+
+\subsection{Branch: if the limit is reached, else}
+\label{sec:gvp:ex:branch}
+
+The program lowers the tip as before, but does something different in the two cases: a bias pulse if the current reached 0.5\,nA, and only a
+wait if it did not.
+
+\begin{center}
+\small
+\begin{tabular}{rrrlccrrr}
+  \toprule
+  Row & time & points & change & FB & OP & CI & VAL & JR \\
+  \midrule
+  00 & 0.5\,s & 500 & -- (settle) & on & & & & \\
+  01 & 5\,s & 5000 & $\Delta Z = -9$\,\AA & & 1 & 4 & 0.5 & 3 \\
+  02 & 0.1\,s & 100 & -- (else: wait) & & & & & \\
+  03 & 10\,ms & 10 & -- (skip the other branch) & & 5 & & & 3 \\
+  04 & 20\,ms & 100 & $\Delta U = +1$\,V (then: pulse) & & & & & \\
+  05 & 20\,ms & 100 & $\Delta U = -1$\,V & & & & & \\
+  06 & 1\,s & 1000 & $\Delta Z = +9$\,\AA & & & & & \\
+  07 & 1\,s & 500 & -- (settle) & on & & & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+  \item Limit reached: row 01 stops and jumps by 3 to row 04. The order is 00, 01, 04, 05, 06, 07.
+  \item Limit not reached: the program goes on with rows 02 and 03, and row 03 jumps by 3 to row 06. The order is 00, 01, 02, 03, 06, 07.
+\end{itemize}
+
+Both branches meet again in row 06. Each branch must leave the bias as it found it, because the preview and the sum check do not know which one
+will run. The remarks on the Z offset and the safety of the example before apply here too. The jumps of this kind of program were checked in a
+simulation of the present FPGA logic, on both ways, but not yet with a tip.

@@ -44,6 +44,14 @@ Keep up to date:
   - Full list, with PCJR = 0 checked at all levels: GVP_FINDINGS.md.
   - Fixed and tested on the FPGA development system (GXSM4 9aadc24, RPSPMC 5461db3): full speed sampling (FS), digital
     pulses, and the stale compare result in gvp.v. The reset row is only needed for older FPGA builds.
+  - Sources renamed to HS-Ch-A-gpio and HS-Ch-B-RFCh (50a36f5). Figure gvp-fs-self-repeat.png still shows the old
+    names. HS-Ch-B-RFCh is plotted as raw numbers with the unit V (+-32768 = +-1 V): `vp_scale_lookup` returns 1
+    for it, so the scale in rpspmc_signals.cpp is not used. The factor would be SPMC_RPIN12_REFV / 32768.
+  - rpspmc_hwi_eventhandling.cpp, .vpdata and probe events: the HS arrays hold up to 16 samples per point, but the
+    writers go only to `current_probe_data_index`. So only the first 1/16 of an HS trace is saved, next to the
+    normal times, and the HS time is not saved (seen in the code, not tested). The manual has a caution for this.
+  - gvp.v: the VX test runs only between data points, so it needs at least 2 internal steps per point. The server
+    gives at least 2 or 3 in normal use. With 1 step the condition is never tested (simulated).
   - gvp.v: at the end of a vector the Nrep loop is checked before `xflag`, so a condition on the loop vector does not
     leave the loop. After a jump out of a loop its counter `vec_i` is not reloaded.
   - rpspmc_control.h (`next_section`, `simulate_vector_program`, `check_GVP`): preview, duration and sum check ignore VX.

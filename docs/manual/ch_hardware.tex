@@ -194,8 +194,8 @@ repeat or jump back. The columns of the \tab{GVP} tab:
   \gui{points} & number of data points recorded (at most 65535) \\
   \gui{FB} & Z feedback on during this vector \\
   \gui{Nrep}, \gui{PCJR} & repeat: jump back \gui{PCJR} vectors (e.g.\ $-2$) and do this \gui{Nrep} times \\
-  options, \gui{VSet} & sampling options, digital lock-in reset, pulses A/B, absolute set vector
-    (configure mode) \\
+  options, \gui{VSet} & high speed mode (section~\ref{sec:gvp:fss}), conditional jumps (section~\ref{sec:gvp:vx}), digital lock-in
+    reset, pulses A/B, absolute set vector (configure mode) \\
   \bottomrule
 \end{tabularx}
 \end{center}
@@ -242,6 +242,8 @@ The signals RPSPMC offers to the Channel Selector (the concept is explained in s
   \gui{IN2-RF-FIR}, \gui{IN3-\ldots}, \gui{IN4-\ldots} & the analog inputs (V) \\
   six swappable signals & as chosen in the GVP MUX selectors (below) \\
   \gui{Time-Mon} & time since the start of the vector program (ms) \\
+  \gui{HS-Ch-A-gpio}, \gui{HS-Ch-B-RFCh} & digital bits and one RF input at 125\,MS/s; only for vector programs with the option \gui{FS}
+    (section~\ref{sec:gvp:fss}), not for scans \\
   \bottomrule
 \end{tabularx}
 \end{center}

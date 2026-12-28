@@ -241,8 +241,8 @@ class CoPickTaskMixin:
                 dict: the _ag_step_exec_dip result ({"executed": True, "analysis": ...}, {"error": str} or a guard
                 stop).
             """
-            out = self._ag_step_exec_dip(r)
-            if not out.get("error"):
+            out = self._ag_step_exec_dip(r, w, g)
+            if out.get("executed"):
                 G.ledger_add(g, dict(rec, xy=w, rule=rule["text"], after_scans=done))
                 G.discussion_add(g, "system", f"(agent) CO pick: {done} scans without pickup -> apex reconfigure, "
                                               f"{what} at ({w[0]:.0f}, {w[1]:.0f}) A (rule '{rule['text']}')")

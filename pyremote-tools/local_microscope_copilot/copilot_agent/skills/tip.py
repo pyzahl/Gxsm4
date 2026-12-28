@@ -9,6 +9,26 @@ import time
 class TipSkillMixin:
     """Tip skills: tip positioning, dips, re-measure of the tip quality."""
 
+    @staticmethod
+    def _ag_move_result(rec, x_A, y_A):
+        """Step result of a verified tip move: anything but a confirmed arrival stops the plan.
+
+        Args:
+            rec (ActionRecord): record of runner.move_to_scan_xy_fields_verified().
+            x_A (float): requested local X in A.
+            y_A (float): requested local Y in A.
+
+        Returns:
+            dict: {"moved_to_local": [x_A, y_A], "status": str}; without a confirmed arrival {"requested_local":
+            [x_A, y_A], "status": str, "stop": str}.
+        """
+        want, status = [round(float(x_A), 1), round(float(y_A), 1)], str(getattr(rec, "status", "?"))
+        if status in ("ok", "dry-run"):
+            return {"moved_to_local": want, "status": status}
+        return {"requested_local": want, "status": status,
+                "stop": f"tip did not arrive at local ({want[0]}, {want[1]}) A ({status}) -- nothing further is done; "
+                        "check GXSM, then Execute next step repeats the move"}
+
     def _ag_step_tip_to_world(self, wxy):
         """Stop the scan and move the tip to a world point inside the current frame (dip site).
 
@@ -43,10 +63,9 @@ class TipSkillMixin:
             if self.scan_is_busy_report().get("busy"):
                 return {"stop": "scan/GVP still busy"}
         rec = self.runner.move_to_scan_xy_fields_verified(float(loc.x_A), float(loc.y_A))
-        return {"moved_to_local": [round(loc.x_A, 1), round(loc.y_A, 1)],
-                "status": getattr(rec, "status", rec if isinstance(rec, dict) else "?")}
+        return self._ag_move_result(rec, loc.x_A, loc.y_A)
 
-    def _ag_step_exec_dip(self, ramp_s):
+    def _ag_step_exec_dip(self, ramp_s, site_xy=None, goal=None):
         """Execute the loaded Z-dip GVP (tip conditioning) and record it for the tip-tune site.
 
         Instrument: switches AFM -> STM if needed (forced STM guard), then executes the loaded GVP vector program: the
@@ -54,17 +73,24 @@ class TipSkillMixin:
         discussion note for the goal when a dip site is set (self._ag_dip_site).
 
         Args:
+            site_xy (Sequence[float] | None): planned site (world x, y) in A; the tip must really be there, else no
+                dip (None also refuses). Defaults to None.
+            goal (str | None, optional): goal whose candidates and dips are kept clear. Defaults to None.
             ramp_s (float): GVP ramp time in s; the completion wait is clamp(2 * ramp_s + 60 s) between the
                 gvp_defaults.execute_wait_min_s and execute_wait_max_s config values (180 / 300 s by default).
 
         Returns:
             dict: {"executed": True, "analysis": dict | None} (GVP trace analysis); {"error": str} when the GVP was not
-            executed (blocked / cancelled / error); or the STM guard's {"stop": ...}.
+            executed (blocked / cancelled / error); or the {"stop": ...} of the STM guard or of the position check.
         """
         import spm_goals as G
         guard = None if self.runner.dry_run else self._ag_stm_guard("Z-dip (GVP)", force=True)
         if guard and guard.get("stop"):
             return guard
+        if not self.runner.dry_run:                  # last look, after the guard: is the tip at the planned site?
+            pos = self._ag_dip_position_check(site_xy, goal)
+            if pos.get("stop"):
+                return pos
         wait = min(float(self.controller_default("gvp_defaults.execute_wait_max_s", 300.0)),
                    max(float(self.controller_default("gvp_defaults.execute_wait_min_s", 180.0)), 2.0 * ramp_s + 60.0))
         fig, rep = self.execute_loaded_gvp_with_plot(self.safety_limits()["gvp_execute_extra_confirmation"], wait,
@@ -124,7 +150,7 @@ class TipSkillMixin:
             if busy.get("busy"):
                 return {"stop": "scan/GVP still busy: " + busy.get("reason", "")}
         rec = self.runner.move_to_scan_xy_fields_verified(0.0, 0.0)
-        return {"moved_to_local": [0.0, 0.0], "status": getattr(rec, "status", rec if isinstance(rec, dict) else "?")}
+        return self._ag_move_result(rec, 0.0, 0.0)
 
     def _ag_step_tip_to_target(self, center):
         """Stop the scan and move the tip onto the target molecule (local scan coordinates of the world point).
@@ -155,5 +181,4 @@ class TipSkillMixin:
         if guard and guard.get("stop"):
             return guard
         rec = self.runner.move_to_scan_xy_fields_verified(round(loc.x_A, 1), round(loc.y_A, 1))
-        return {**(guard or {}), "moved_to_local": [round(loc.x_A, 1), round(loc.y_A, 1)],
-                "status": getattr(rec, "status", rec if isinstance(rec, dict) else "?")}
+        return {**(guard or {}), **self._ag_move_result(rec, loc.x_A, loc.y_A)}

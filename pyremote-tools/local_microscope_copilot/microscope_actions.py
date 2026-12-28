@@ -22,6 +22,7 @@ import numpy as np
 
 import gxsm4process as gxsm4
 from microscope_coordinates import ScanGeometry
+from own_actions import OwnActions
 
 
 @dataclass
@@ -194,7 +195,8 @@ class MicroscopeActionRunner:
         Returns:
             None.
         """
-        self.gxsm = gxsm
+        self.own_actions = OwnActions()      # own scan starts / stops / settings (operator takeover, handover.py)
+        self.gxsm = gxsm if gxsm is None else self.own_actions.attach(gxsm)
         self.verbose = verbose
         self.dry_run = dry_run
         self.default_channel = default_channel
@@ -309,7 +311,7 @@ class MicroscopeActionRunner:
             gxsm4process.gxsm_process | None: the live handle, or None in dry-run mode without a preset handle.
         """
         if self.gxsm is None and not self.dry_run:
-            self.gxsm = gxsm4.gxsm_process(verbose=self.verbose)
+            self.gxsm = self.own_actions.attach(gxsm4.gxsm_process(verbose=self.verbose))
         return self.gxsm
 
     # ------------------------------------------------------------------ channel role map (2026-12-22)
@@ -745,14 +747,25 @@ class MicroscopeActionRunner:
 
         Returns:
             ActionRecord: trace record of the move call.
+
+        Raises:
+            RuntimeError: when GXSM refuses the move (returns -1, e.g. while scanning) or reports an error (None). The
+                tip is then still at the old place: nothing that relies on the new position may follow.
         """
-        return self.call_gxsm(
+        rec = self.call_gxsm(
             "moveto_scan_xy",
             x,
             y,
             name="move_to_scan_xy",
             wait_after_s=wait_after_s,
+            collect_as="last_moveto_return",
         )
+        ret = None if self.dry_run else self.data.get("last_moveto_return")
+        if not self.dry_run and ret != 0:
+            rec.status = "error"
+            rec.error = "GXSM refused the tip move (returned {})".format(ret)
+            raise RuntimeError("{} to ScanXY ({}, {}) A".format(rec.error, x, y))
+        return rec
 
     def call_gxsm(
         self,

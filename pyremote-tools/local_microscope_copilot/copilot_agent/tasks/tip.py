@@ -64,7 +64,7 @@ class TipTaskMixin:
              {"title": f"EXECUTE Z-dip {d:.0f} A at 0 V" + ("" if site["auto_ok"] else "  (deeper than the auto limit: "
                                                                                          "your click)"),
               "level": 1, "auto": "dip" if site["auto_ok"] else False, "own_lock": True,
-              "fn": lambda r=ramp: self._ag_step_exec_dip(r)},
+              "fn": lambda r=ramp, w=xy: self._ag_step_exec_dip(r, w, goal)},
              {"title": "Re-measure: 250 A frame on the dip site, 0.7 A/px, reference gap; start scan", "level": 1,
               "auto": True, "fn": lambda w=xy: self._ag_step_remeasure(w)}]
         self._agent_plan = {"kind": "tip_tune", "steps": P, "next": 0, "log": [], "target": xy, "range_A": 250.0,

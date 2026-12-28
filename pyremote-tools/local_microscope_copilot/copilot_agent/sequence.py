@@ -196,6 +196,7 @@ class SequenceMixin:
             if not sq:
                 return "No sequence to resume.", True
             sq["blocked"], sq["idle_since"], sq["waiting"] = None, None, None
+            self._ag_handback()
             self._ag_live_state()["user_stopped"] = None
             return "**Sequence resumed.** " + self._ag_seq_status_md(), True
         items, args, unknown = parse_sequence(text)
@@ -211,6 +212,7 @@ class SequenceMixin:
                         "idle_since": None,
                         "t": time.time(), "t_tick": 0.0, "n_plans": 0, "item_t": time.time()}
         self._ag_live_state()["user_stopped"] = None           # the operator's instruction = hand back to the agent
+        self._ag_handback()
         self._ag_ledger({"kind": "seq_start", "items": items, "text": text}, goal=goal)
         need = []
         if not getattr(self, "_ag_watch_on", False):
@@ -377,6 +379,9 @@ class SequenceMixin:
         sq["t_tick"] = time.time()
         if sq.get("blocked"):
             return None
+        tk = getattr(self, "_ag_takeover", None)
+        if tk:                                         # also covers the commands that do not go through the executor
+            return self._ag_seq_block(f"you have control ({tk['why']}) -- `seq resume` hands back")
         sq["waiting"] = None
         if not (getattr(self, "_ag_armed", False) and getattr(self, "_ag_auto", False)):
             return self._ag_seq_block("tick 'Arm agent actions' and auto-confirm", soft=True)

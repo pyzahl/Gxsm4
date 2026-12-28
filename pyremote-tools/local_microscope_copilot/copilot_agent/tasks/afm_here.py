@@ -81,6 +81,7 @@ class AfmHereTaskMixin:
         self._agent_plan = {"kind": "afm_here", "steps": P, "next": 0, "log": [], "target": wc or [ox, oy],
                             "range_A": rng, "goal": goal if _goal_ok(goal) else None}
         self._ag_live_state().pop("user_stopped", None)
+        self._ag_handback()
         self._ag_ledger({"kind": "agent_plan", "plan": "afm_here", "steps": [x["title"] for x in P],
                          "mode": s, "frame": [ox, oy, rng], "sls": win}, goal=goal)
         nf = "" if feats else (" No goal candidate / target lies inside this frame -- give one with 'afm x y [len]' "
