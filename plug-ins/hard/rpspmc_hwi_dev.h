@@ -204,28 +204,35 @@ public:
 
         // system history buffer FIFO
         // written by stream thread (push_history_vector), read by main thread -- access only with history_mutex locked
-        GSList *rpspmc_history;
-        guint  history_len;
+        // CHANGE 2026-12-28 (PZ/Claude): ring buffer instead of a GSList. The list removed its oldest entry with
+        // g_slist_last + g_slist_delete_link, two walks over 32769 nodes per push (20 pushes per readings message).
+        // Once the history was full the stream thread ran at 100% CPU, the websocket backed up (MBs unread) and the
+        // RP stream server held back GVP data: slow or "hanging" GVP runs. Now O(1) per push, same capacity and order.
+        double *rpspmc_history;   // ring: hist_cap blocks of history_block_size doubles
+        guint  history_len;       // valid blocks, <= hist_cap
         int    history_block_size;
+        guint  hist_cap  = 2*16384+1;
+        guint  hist_head = 0;     // next block to write
         GMutex history_mutex;
+        // pointer to the i-th newest block (0: newest), i < history_len; history_mutex must be locked
+        double* history_block (guint i){
+                return &rpspmc_history[(size_t)((hist_head + hist_cap - 1 - i) % hist_cap) * history_block_size];
+        };
         void push_history_vector (void *shm_mirror_block, int min_size){
-                guint max_hist = 2*16384+1;
-
-                double *block = new double [min_size];
-                memcpy (block, shm_mirror_block, min_size * sizeof(double));
-
                 g_mutex_lock (&history_mutex);
-                history_block_size = min_size;
-                rpspmc_history = g_slist_prepend (rpspmc_history, block);
-                ++history_len;
-                if (history_len > max_hist){
-                        GSList *last = g_slist_last (rpspmc_history);
-                        delete[] (double*) last->data;
-                        rpspmc_history = g_slist_delete_link (rpspmc_history, last);
-                        --history_len;
+                if (!rpspmc_history || min_size != history_block_size){ // first use or new block size: (re)allocate, start empty
+                        delete[] rpspmc_history;
+                        rpspmc_history = new double [(size_t)hist_cap * min_size];
+                        history_block_size = min_size;
+                        hist_head = 0;
+                        history_len = 0;
                 }
+                memcpy (&rpspmc_history[(size_t)hist_head * history_block_size], shm_mirror_block, min_size * sizeof(double));
+                hist_head = (hist_head + 1) % hist_cap;
+                if (history_len < hist_cap)
+                        ++history_len;
                 g_mutex_unlock (&history_mutex);
-                
+
                 // RPSPMC HISTORY BLOCK:
                 // [0..9]:    RPSPMC  Meter Monitors: XYZ MAX MIN (3x3), gint64: NOW TIME as of g_get_real_time ()   X012, Y345, Z678, T9   ** time in number of microseconds since January 1, 1970 UTC.
                 // [10,..31]: RPSPMC  Monitors: Bias, reg, set,   GPVU,A,B,AM,FM, MUX, Signal (Current), AD463x[2], XYZ, XYZ0, XYZS
@@ -240,19 +247,16 @@ public:
                 return len;
         };
         
-        void get_history_vector (int pos, double *histarr, int n){
+        void get_history_vector (int pos, double *histarr, int n){ // newest first, up to min(n, history_len) values
                 double *arr = histarr;
-                GSList *iterator;
-                int i=0;
                 g_mutex_lock (&history_mutex);
                 if (pos >= 0 && pos < history_block_size && rpspmc_history)
-                        for (iterator = rpspmc_history; iterator && i++<n; iterator = iterator->next)
-                                *arr++ = ((double*)iterator->data)[pos];
+                        for (guint i=0; i<history_len && (int)i<n; ++i)
+                                *arr++ = history_block (i)[pos];
                 g_mutex_unlock (&history_mutex);
         };
         void get_history_vector_f (int pos, gfloat *histarr, int n){
                 gfloat *arr = histarr;
-                GSList *iterator;
                 int i=0;
                 static int k=0;
                 g_mutex_lock (&history_mutex);
@@ -260,9 +264,9 @@ public:
                         g_mutex_unlock (&history_mutex);
                         return;
                 }
-                if (rpspmc_history){
-                        for (iterator = rpspmc_history; iterator && i++<n; iterator = iterator->next)
-                                *arr++ = (gfloat) ((double*)iterator->data)[pos];
+                if (rpspmc_history && history_len > 0){
+                        for (guint j=0; j<history_len && (int)j<n; ++j)
+                                *arr++ = (gfloat) history_block (j)[pos];
                         g_mutex_unlock (&history_mutex);
                 } else{
                         g_mutex_unlock (&history_mutex);
@@ -273,11 +277,11 @@ public:
         };
         void free_history (){
                 g_mutex_lock (&history_mutex);
-                for (GSList *l = rpspmc_history; l; l = l->next)
-                        delete[] (double*) l->data;
-                g_slist_free (rpspmc_history);
+                delete[] rpspmc_history;
                 rpspmc_history = NULL;
                 history_len = 0;
+                hist_head = 0;
+                history_block_size = 0;
                 g_mutex_unlock (&history_mutex);
         };
         
