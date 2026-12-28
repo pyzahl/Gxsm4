@@ -9,6 +9,9 @@
   \endhead
   \file{microscope\_gradio\_gui.py} & the browser GUI; start it through \file{copilot\_services.sh} \\
   \file{copilot\_agent/} & the \tab{SPM Agent}: \file{loop.py} (the agentic loop: watch, think, decide, execute, record), \file{tasks/} (plan builders), \file{skills/} (step implementations), \file{live\_view.py} (live picture and analysis), \file{gui/} (tabs); \file{microscope\_gradio\_agent.py} remains as a compatibility import \\
+  \file{copilot\_agent/handover.py}, \file{own\_actions.py} & tell your actions from the agent's own, pause when you take over; the session end \\
+  \file{copilot\_agent/sequence.py} & command sequences and their guards \\
+  \file{microscope\_gradio\_approach.py} & the \tab{Auto Approach} tab \\
   \file{recognition/} & image and feature recognition looked up by task name in \file{tasks.json}; \file{tasks.local.json} swaps a detector or model without code changes \\
   \file{microscope\_actions.py} & the controller: scans, navigation, tip analysis, GVP programs \\
   \file{microscope\_coordinates.py} & conversions between scan pixels, local \AA, world offsets and monitor volts \\
@@ -34,6 +37,9 @@ zoom x y [len] | afm x y                 world coordinates in Angstrom
 co on | co off | co reset                CO tip seen / lost / count again
 advisor good | advisor bad               rate the last advice
 new site [scan#]                         coarse move done
+afm here                                 stay in your AFM mode at this frame
+stop; tune; hyperjump; continue          a sequence, in any order
+seq help | seq | seq resume | seq cancel list, status, go on, drop
 anything else                            advice for the planner
 \end{lstlisting}
 
@@ -55,6 +61,17 @@ anything else                            advice for the planner
   SLS windows & Z adjust: 60\,\% of the object (at least 30\,\AA), 20\,\AA/s; test: object + border,
     20\,\AA/s; final: same window, 15\,\AA/s \\
   current safety level & starts at 100\,pA; 0.25\,nA on request, only at $|$bias$|$ $\le$ 5\,mV \\
+  Auto Z & steps 30\,pm down to 10\,pm; at most 1.9\,\AA\ down; current level up to 0.3\,nA \\
+  AFM hold & 1\,pm steps, up to 3 per check, every 5 lines; stops after $\pm$50\,pm \\
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Tip dips and hand-over}}} \\
+  tip position before a dip & within 5\,\AA\ of the site; $\ge$ 300\,\AA\ from candidates, $\ge$ 50\,\AA\ from old dips \\
+  \gui{Session end} & no dip in the last 5\,min \\
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Sequences}}} \\
+  \cmd{bias}, \cmd{current} & $|$bias$|$ $\ge$ 20\,mV, current $\ge$ 1\,pA, current/bias at most 10 times higher per command \\
+  \cmd{tune} & asks after 8 rounds \\
+  \cmd{level} & corrects at most 0.005\,\AA/\AA; second look after 20\,s \\
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Curiosity}}} \\
+  detours & 3 in 24\,h, 45\,min each; 30\,\AA\ away from tall objects \\
   \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Shadow advisor}}} \\
   model calls & at most one per 10\,min, 300\,s timeout \\
   GPU memory & in use + model (9.5\,GB) $\le$ 15\,GB \\

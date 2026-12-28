@@ -752,6 +752,7 @@ Notes: the reasoning behind each step.
       \par\vspace{6pt}
       \begin{block}{Operator, any time}
         \tiny
+        \textbf{Start, stop or change a scan in GXSM4}: the agent pauses by itself $\cdot$
         \textbf{PAUSE} (agent runs nothing; the watch goes on) $\cdot$ \textbf{Steer}: ``\#3 zoom'', ``\#2 avoid'',
         ``P75 afm'', ``co on'', ``new site'', or plain advice $\cdot$ \textbf{Answer} the plan's question $\cdot$
         \textbf{Edit} any .md
@@ -973,6 +974,7 @@ Notes: the reasoning behind each step.
         \setlength{\itemsep}{1pt}
         \item 5\,\AA{} at 0\,V; +2\,\AA{} per dip of this episode that did not help; $\leq$7\,\AA{} may run without a
           click, deeper ones need the operator, max 20\,\AA. Bias pulses $\leq\pm$4\,V (auto $\leq\pm$2\,V).
+        \item Right before the dip the tip position is read again: within 5\,\AA{} of the site, or no dip.
         \item Re-measure: a 250\,\AA{} frame on the site at the reference gap; recovered when base $\Delta f$ is back
           (target or better than $-4$\,Hz), else the next dip.
       \end{itemize}
@@ -1101,6 +1103,225 @@ after 8 scans: ask_operator
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{When the operator acts, the agent lets go}
+\scriptsize\begin{columns}[T,onlytextwidth]
+\column{0.48\textwidth}
+\begin{block}{The operator takes over}\begin{itemize}\setlength{\itemsep}{3pt}
+  \item A scan started or stopped in GXSM4, or a changed bias, setpoint or frame: the agent pauses and sends nothing.
+  \item Your scan is left alone; the status line gives the reason.
+  \item \textbf{Start / continue plan} hands back to the agent.
+  \item \textbf{Session end (HH:MM)}: the agent stops its own scan, returns to STM and pauses. No dip in the last 5 minutes.
+\end{itemize}
+\end{block}
+\column{0.48\textwidth}
+\begin{block}{A tip move must arrive}\begin{itemize}\setlength{\itemsep}{3pt}
+  \item GXSM refuses a move outside the scan range. A refused or unverified move now stops the plan.
+  \item Before every dip the position is read again: within 5\,\AA{} of the site, $\geq$300\,\AA{} from candidates, $\geq$50\,\AA{} from old dips.
+  \item Only dips that really ran are recorded.
+\end{itemize}
+\end{block}
+\end{columns}\par\vspace{6pt}\textbf{Status:} 26 offline tests pass; the supervised test on the instrument is still open. Both rules come from mistakes in the HR-AFM test case that follows.
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    These rules are from 27 December. In that session a refused tip move put a dip next to the molecule, and a script stopped a scan the operator had just started. Say clearly that the new code is tested offline only.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{New commands and helpers since mid-December}
+  \scriptsize\renewcommand{\arraystretch}{1.35}
+  \begin{tabular}{@{}p{3.2cm}p{10.6cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{Feature}} & \textcolor{white}{\textbf{What it does}} \\
+    Command sequences & Type \texttt{stop; tune; hyperjump; continue}. Each command finishes before the next; steps that need a click still wait for it. \\
+    \rowcolor{gxsmhighlightbody}Auto Z by image & Judges about 70 AFM lines as far, close or good, and moves Z by 30\,pm or less until the image is good. \\
+    AFM hold & Keeps the height in long scans: 1\,pm steps against the background $\Delta f$, stops after 50\,pm. \\
+    \rowcolor{gxsmhighlightbody}Level check & Measures and corrects the slope of the running STM scan; turns the scan for the other axis. \\
+    Curiosity & A short look at an interesting structure off the plan: 3 per day, 45\,min each. Off by default. \\
+    \rowcolor{gxsmhighlightbody}AFM here & Keeps the operator's AFM settings and works at this frame only. \\
+  \end{tabular}
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    One sentence per row. The common idea: small, bounded helpers that the operator switches on. The manual describes each of them.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Test case: HR-AFM of a chevron double row, 27 December 2026}
+\scriptsize\begin{columns}[T,onlytextwidth]
+\column{0.4\textwidth}
+\textbf{The task} (operator, 12:47)\begin{itemize}\setlength{\itemsep}{3pt}
+  \item Bond-resolved AFM of the aligned double row in the middle of the frame, on Au(111).
+  \item Tip dips only in the upper left corner.
+  \item About 6 hours of cryogen left; operator away for 3--4 hours.
+\end{itemize}
+
+\column{0.57\textwidth}
+\textbf{Who did what}\begin{itemize}\setlength{\itemsep}{3pt}
+  \item \textbf{Claude} (Claude Code) wrote and ran the scripts through the GXSM4 Python remote: dips, CO hunt, approach, first images.
+  \item \textbf{Operator}: goal and limits, advice, the settings of the best image.
+  \item \textbf{The local agent did not run this.} The session shows what it has to learn.
+\end{itemize}
+
+\end{columns}\par\vspace{4pt}\centering\includegraphics[width=0.97\textwidth]{figures/hrafm/timeline.png}
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    Be clear about the roles: this was a cloud model working through scripts, not the local copilot. Walk along the timeline: three hours of tip work and CO hunting, twenty minutes for approach and height, then the images. Triangles are tip dips.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 1: overview and target}
+\begin{columns}[T,onlytextwidth]
+\column{0.66\textwidth}
+\includegraphics[width=\linewidth]{figures/hrafm/overview.png}
+\column{0.32\textwidth}
+\scriptsize\begin{itemize}\setlength{\itemsep}{3pt}
+  \item Overview: 400\,\AA{} frame, 1\,\AA/pixel. The first one ran at 12:49; this one (\#2245) came after four tip dips.
+  \item Target: two chevron ribbons lying side by side, unit against unit.
+  \item Base $\Delta f$ at the start $-4.6$ to $-5$\,Hz: a usable tip, not a sharp one.
+  \item No CO on the tip yet.
+\end{itemize}
+
+\end{columns}
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    Start from the map: where is the target, where is clean gold for tip work, where are CO molecules to pick up. All later steps stay in this frame or next to it.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 2: tip dips, and one in the wrong place}
+\begin{columns}[T,onlytextwidth]
+\column{0.4\textwidth}
+\centering\includegraphics[width=0.92\linewidth]{figures/hrafm/mound.png}
+\column{0.57\textwidth}
+\scriptsize\begin{itemize}\setlength{\itemsep}{3pt}
+  \item Seven dips of 5--8\,\AA{} at 0\,V, 74\,s each.
+  \item The base $\Delta f$ moved between $-4.4$ and $-6.5$\,Hz: a dip can improve the tip or spoil it.
+  \item Two dips at 14:32 and 14:34 removed a contamination from the apex.
+\end{itemize}
+\vspace{4pt}\begin{alertblock}{14:46: the mistake}
+ The dip site lay outside the scan range. GXSM refused the move and returned $-1$; the script ignored it and dipped where
+ the tip was, right beside the double row. The mound is about 7\,\AA{} high. The target survived.
+ \end{alertblock}
+ \textbf{Now in the agent:} a refused move stops the plan.
+\end{columns}
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    Tell this one openly, it is the most useful lesson of the day. The target was not hit by luck. The fix is small: check the return value, read the position again, and refuse the dip if it is wrong.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 3: is there a CO on the tip?}
+\centering\includegraphics[width=\textwidth]{figures/hrafm/looks.png}\par\vspace{6pt}\scriptsize
+  \renewcommand{\arraystretch}{1.3}\begin{tabular}{@{}p{2.8cm}p{5.6cm}p{5.0cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{Tip}} & \textcolor{white}{\textbf{CO on the surface looks like}} & \textcolor{white}{\textbf{AFM test}} \\
+    contaminated & weak bright centre (+70\,pm) in a dark ring & no rings down to $-2.2$\,\AA \\
+    \rowcolor{gxsmhighlightbody}clean metal & plain dark dot & no rings down to $-2.1$\,\AA \\
+    CO & sharp bright dot (+167\,pm), thin dark ring & rings at $-1.6$ to $-1.8$\,\AA \\
+  \end{tabular}\par\vspace{6pt}
+  A check takes 26\,s. The contaminated tip is the trap: it looks a little like a CO tip.
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    The same kind of molecule, three tips. The numbers are centre heights in the STM image. They are measurable, so code can do this check. One session only: more examples are needed before setting thresholds.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 4: the CO pickup came on fresh ground}
+\begin{columns}[T,onlytextwidth]
+\column{0.62\textwidth}
+\includegraphics[width=\linewidth]{figures/hrafm/pickup.png}
+\column{0.36\textwidth}
+\scriptsize\textbf{What did not work}\begin{itemize}\setlength{\itemsep}{3pt}
+  \item About 60 passes over the same CO molecules, 15--45\,pA and 25--75\,mV.
+  \item Passes at constant height, down to $-2.1$\,\AA.
+\end{itemize}
+\vspace{3pt}\textbf{What worked}\begin{itemize}\setlength{\itemsep}{3pt}
+  \item 15:50: a new 400\,\AA{} frame, 90\,mV / 15\,pA, 380\,\AA/s, 1\,\AA/pixel.
+  \item About 3 minutes later the tip changed; from then on CO molecules were sharp bright dots.
+\end{itemize}
+
+\end{columns}\par\vspace{4pt}\scriptsize One case is not a rate. The rule to test: with a sharp tip, at most three passes per area, then fresh ground.
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    Point at the bright streak on the left: that is the tip change. Below it, the circled CO molecules are bright. The scan was stopped after 153 lines because the pickup was visible.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 5: from STM to AFM, 0.1 \AA{} at a time}
+\begin{columns}[T,onlytextwidth]
+\column{0.56\textwidth}
+\includegraphics[width=\linewidth]{figures/hrafm/approach.png}
+\column{0.42\textwidth}
+\scriptsize\begin{itemize}\setlength{\itemsep}{3pt}
+  \item Tip on the ribbon, feedback off, bias 1\,mV. Zero is the STM height at 75\,mV / 15\,pA.
+  \item Current level raised from 0.1 to 0.3\,nA. A guard lifts the tip by 0.3\,\AA{} above 290\,pA.
+  \item \textbf{Clean metal}: $\Delta f$ keeps falling.
+  \item \textbf{CO tip}: levels off from $-1.1$\,\AA.
+  \item \textbf{Contaminated}: also levels off, from about $-1.5$\,\AA.
+\end{itemize}
+\vspace{4pt}\begin{block}{So}Levelling off speaks against a clean metal tip. Only rings prove the CO.\end{block}
+\end{columns}
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    Each point is the median frequency shift at one height. One curve per tip, so this is a hint and not a calibration. The grey band is where rings showed later with the CO tip.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 6: choose the height on a small patch}
+\centering\includegraphics[width=\textwidth]{figures/hrafm/ladder.png}\par\vspace{6pt}\raggedright\scriptsize\begin{itemize}\setlength{\itemsep}{3pt}
+  \item Patch of 16$\times$9\,\AA{} inside the ribbon, 14\,\AA/s, about 75\,s per height.
+  \item $-1.3$\,\AA: too high. $-1.6$ and $-1.8$\,\AA: rings. $-1.9$ and $-2.0$\,\AA: line breaks, and at $-2.0$\,\AA{} the current guard stopped the scan.
+  \item Choice for the final image: $-1.7$\,\AA. The whole test took 7 minutes and saved a 40-minute image at the wrong height.
+\end{itemize}
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    This is the operator's way of working, made systematic. More contrast is not always better: the closest heights have the strongest signal but the CO on the tip starts to jump.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 7: the first full image, \#2352}
+\centering\includegraphics[width=0.86\textwidth]{figures/hrafm/final-2352.png}\par\vspace{3pt}\raggedright\scriptsize56$\times$38\,\AA, 0.1\,\AA/pixel, 10\,\AA/s, 1\,mV, height $-1.7$\,\AA, 41 minutes (16:18--16:59). Rings on both ribbons. At 16:52 the current guard lifted the tip by 0.3\,\AA{} and left a band; the last lines ran at $-1.6$\,\AA.
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    Bond-resolved rings on both ribbons. The band near the end is the guard: it did its job, but a lift of 0.3 angstrom is too coarse. Next time 0.1 angstrom steps.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Step 8: the best image, with the operator's settings, \#2356}
+\centering\includegraphics[width=0.71\textwidth]{figures/hrafm/final-2356.png}\par\vspace{2pt}\raggedright\scriptsize60$\times$60\,\AA, 600$\times$600 pixels, 8\,\AA/s, 1\,mV, 100 minutes (17:19--18:59). The operator changed the PLL filter from 17 to 18: pixel noise of $\Delta f$ fell from 72 to 35\,mHz. The CO was still on the tip at the end.
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    The operator came back and set up this scan. The filter was the largest single gain. Claude's end-of-scan script had stopped the operator's first attempt at 17:17; that is why the agent now pauses when the operator acts.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{What the local agent has to learn from this}
+  \scriptsize\renewcommand{\arraystretch}{1.3}
+  \begin{tabular}{@{}p{5.3cm}p{6.3cm}p{2.2cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{Seen in the session}} & \textcolor{white}{\textbf{Work package}} & \textcolor{white}{\textbf{State}} \\
+    Refused move, dip beside the target; operator's scan stopped & P1: safe moves and hand-over & coded, tested offline \\
+    \rowcolor{gxsmhighlightbody}CO contrast tells three tips apart & P2: CO check by numbers, with ``unclear'' as an answer & open \\
+    60 passes without pickup & P3: CO hunt, fresh ground after three passes, no dip with a sharp tip & open \\
+    \rowcolor{gxsmhighlightbody}$\Delta f(z)$ and the small patch & P4: approach in 0.1\,\AA{} steps, then a height test & open \\
+    Guard lift left a band; filter 18 & P5: final image with finer lifts and the right filter & open \\
+    \rowcolor{gxsmhighlightbody}Many judgement calls & P6: a larger model plans from measured facts; limits stay in code & open \\
+  \end{tabular}\par\vspace{6pt}
+  Every package is tested on the recorded data first, then in a dry run, then on the instrument with the operator present.
+  \note{\footnotesize
+    \textbf{Talk track}\par
+    This is the bridge to the project: each row is a task with recorded data to test against. P2 and P4 are good first projects, because they can be developed entirely offline.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
 \begin{frame}{Status and next steps}
   \scriptsize
   \begin{columns}[T,onlytextwidth]
@@ -1114,6 +1335,8 @@ after 8 scans: ask_operator
           \item Tip tune by plan: dip sites chosen on clean Au, small dips approved automatically.
           \item Checkpoints with verdicts; pause and steering by object numbers; new-site memory after coarse moves.
           \item CO pickup driven by co\_tip.md; constant-height AFM watch on Z, current and $\Delta f$.
+          \item Command sequences, Auto Z by image, AFM hold, level check.
+          \item Safe tip moves and hand-over to the operator: tested offline, instrument test open.
           \item History view: what the agent did, why, and why it waits.
         \end{itemize}
       \end{block}
@@ -1127,7 +1350,7 @@ after 8 scans: ask_operator
           \item Tip quality is a judgement from indirect hints (image, $\Delta f$): soft thresholds with a marginal
             band, the operator's flag wins.
           \item A coarse move changes the map, not the tip.
-          \item Advanced AFM practice (patches around 3D parts of a molecule) goes into the knowledge files.
+          \item A failed tip move must stop the plan (HR-AFM test case).
         \end{itemize}
       \end{block}
     \column{0.32\textwidth}
@@ -1135,7 +1358,8 @@ after 8 scans: ask_operator
         \tiny
         \begin{itemize}
           \setlength{\itemsep}{1pt}
-          \item Detect CO tips and streaky AFM rows from the images.
+          \item HR-AFM by the agent itself: CO check by numbers, CO hunt on fresh ground, $\Delta f(z)$ approach, height
+            patch, live guard.
           \item Use the experience dataset (dip outcomes) to choose dip depth and site.
           \item More goal types: statistics, spectroscopy, mixtures.
           \item Longer supervised night runs with clear stop conditions.

@@ -87,6 +87,45 @@ after 8 scans: ask_operator
   CO tip can be faint in STM. When it stays unclear for a while and the tip is good, the AFM test settles it.
 \end{tip}
 
+\section{Is it a CO tip?}
+\label{sec:cotip}
+You decide this; the agent waits for \cmd{co on}. The examples below come from one session on Au(111), 2026-12-27. The
+numbers hold for that tip and gap, so use them as a guide.
+
+\begin{figure}[htbp]\centering
+  \includegraphics[width=\linewidth]{looks}
+  \caption{CO molecules in STM with three different tips.}\label{fig:looks}
+\end{figure}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Tip} & \textbf{What a CO on the surface looks like} \\
+  \midrule
+  metal & a dark dot \\
+  contaminated & a dark ring with a weak bright center, about 70\,pm. Easily taken for a CO tip. \\
+  CO & a sharp bright dot, about 170\,pm, with a thin dark ring \\
+  \bottomrule
+\end{tabularx}
+
+The approach at constant height gives a second hint. Over a ribbon, dF of the clean metal tip kept falling. The CO tip
+levelled off after 1.1\,\AA, but the contaminated tip levelled off too, after about 1.5\,\AA\ (figure~\ref{fig:approach}).
+\textbf{Only rings in the AFM image prove a CO tip.}
+
+\begin{figure}[htbp]\centering
+  \includegraphics[width=0.68\linewidth]{approach}
+  \caption{dF while the tip is lowered at 1\,mV, measured from the STM height at 75\,mV and 15\,pA.}\label{fig:approach}
+\end{figure}
+
+\begin{weadvise}[No pickup after a few passes: take fresh ground]
+  In that session about 60 passes over the same COs gave nothing; the first frame on fresh ground did. It is one case, but
+  a fresh frame costs less than another dip with a sharp tip.
+\end{weadvise}
+
+\begin{tip}[First rule out the outside]
+  Building vibration or a storm can look like an unstable tip. Check the noise before you condition the tip: a dip cannot
+  repair it and may make a good tip worse. The copilot does not check this for you yet.
+\end{tip}
+
 \section{Your judgement as data}
 Everything you tell the agent is kept with the goal: steer commands and advice in the discussion, verdicts and
 tip states in the ledger, ratings of the advisor in its log. Together they are the record from which new rules are

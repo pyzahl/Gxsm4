@@ -65,6 +65,8 @@ its persistent id.
   \bottomrule
 \end{tabularx}
 
+Commands can also be chained in one line; section~\ref{sec:sequence} shows how.
+
 \textbf{Draw it in GXSM4.} Draw a rectangle on a scan channel around what you want to see closer, and optionally
 a marker inside it on the exact AFM spot (for example the gap). Set \gui{Rect. channel} to the GXSM4 channel you
 drew on (1 = first channel, as in the channel window title; for example the dF channel of an AFM scan), then press
@@ -73,6 +75,59 @@ the marker is kept as its AFM spot. In AFM mode, type \cmd{O\# afm} (for example
 agent}: it adds an AFM window of exactly the drawn rectangle (same Z, no move, your click) and takes the target off the
 STM zoom queue. Pixels are converted with the current scan geometry, so draw on a channel of
 the current scan, not on a reloaded older one at another offset.
+
+\section{Several commands in one line}
+\label{sec:sequence}
+\gui{Steer the agent} also takes a list of commands, separated by a semicolon, a comma, \cmd{then} or \cmd{->}. The agent
+works through them in order, and each one finishes before the next starts:
+\begin{lstlisting}
+stop; tune; hyperjump; continue
+zoom #3; afm
+bias 80 mV; current 10 pA; start
+\end{lstlisting}
+
+A sequence needs \gui{Watch scan}, \gui{Arm agent actions} and \gui{Auto-confirm Level-1 steps}. All other gates stay as
+they are: a step that needs your click waits for \gui{Execute next step}, and the sequence goes on by itself after it.
+
+\begin{longtable}{@{}p{0.20\linewidth} p{0.76\linewidth}@{}}
+  \toprule
+  \textbf{Command} & \textbf{What it does, and when it is done} \\
+  \midrule
+  \endhead
+  \cmd{stop} & stops the running scan and drops the pending plan \\
+  \cmd{start} & starts a scan with the current settings; done as soon as the scan runs \\
+  \cmd{zoom} & \cmd{zoom \#3}, \cmd{zoom P12}, \cmd{zoom O4} or \cmd{zoom x y [size]}: frames the target and scans it to
+    the end \\
+  \cmd{survey} & scans the next unexplored frame of the goal's map \\
+  \cmd{tune} & dips at 0\,V on a clean flat spot, with a new measurement after each, until the tip is good again. It
+    asks you after 8 rounds. Without \gui{Auto-approve fine-tune dips} every dip waits for your click. \\
+  \cmd{tipcheck} & one scan on bare Au at the reference gap: base dF, the new reference for the tip \\
+  \cmd{copick} & one CO pickup round (section~\ref{sec:corules}) \\
+  \cmd{level} & checks and corrects the leveling of the running scan (section~\ref{sec:level}); \cmd{level y} does the
+    other axis \\
+  \cmd{afm} & from STM to constant-height AFM, then the Z approach. Both steps wait for your click. The tip must
+    be on the molecule, for example after \cmd{zoom}. \\
+  \cmd{stm} & back to STM with the safe retract, as Shift-F3 \\
+  \cmd{autoz} & Auto Z by image (section~\ref{sec:autoz}); done when Auto Z has stopped \\
+  \cmd{bias}, \cmd{current} & set the STM gap, with a unit: \cmd{bias 80 mV}, \cmd{current 10 pA}. Refused in AFM. \\
+  \cmd{hyperjump} & retract, coarse move to a fresh site, approach. Waits for \gui{Allow XY coarse motion
+    (hyperjump)}. \\
+  \cmd{newsite} & you moved by hand: clears the map memory \\
+  \cmd{afmhere} & AFM windows over the features of the current frame; you must be in AFM already \\
+  \cmd{continue} & hands back to the goal's plan and ends the sequence \\
+  \bottomrule
+\end{longtable}
+
+\cmd{seq help} prints this list with all other names a command answers to, \cmd{seq} shows where the sequence stands,
+\cmd{seq resume} goes on after a stop, and \cmd{seq cancel} or \gui{PAUSE -- I take over} drops it. A step that stops
+also stops the sequence.
+
+\begin{note}[Guards on bias and current]
+  \cmd{bias} and \cmd{current} refuse a bias below 20\,mV and a setpoint below 1\,pA. One command may raise the ratio of
+  current to bias by a factor of 10 at most, about 1\,\AA\ closer to the surface. Moving away is always allowed. The
+  table in \file{agent/knowledge/sequence\_commands.md} holds the names and these values; you can edit both there, but
+  no edit can switch a guard off.
+\end{note}
 
 \section{The scan watch}
 \gui{Scan watch and plan continuation} shows the running scan live, every few seconds as the lines come in, with
@@ -207,6 +262,50 @@ After a constant-height pass three follow-ups are offered; they need control lev
     too early. Raises it to 0.25\,nA, only at a bias of about 1\,mV (refused above 5\,mV). \\
   \bottomrule
 \end{tabularx}
+
+\subsection*{Auto Z by image, and AFM hold}
+\label{sec:autoz}
+Two checkboxes let the agent adjust the AFM height while the scan runs. Both need AFM mode, control level 2 and
+\gui{Arm agent actions}, and only one can be on at a time.
+
+\gui{Auto Z by image (far/close/good)} finds the height. Start it while the Z-adjust window is scanning. It looks at the
+lines since the last Z change, about 70 at 0.125\,\AA/pixel, and decides:
+\begin{itemize}
+  \item \emph{far}: 30\,pm closer;
+  \item \emph{close}: back up by half a step; each change of direction halves the step;
+  \item \emph{good}, or a step below 10\,pm: done.
+\end{itemize}
+It never goes more than 1.9\,\AA\ below the height where you switched it on. If the image is \emph{far} but the current
+limit already lifts the tip, it leaves Z alone and raises the current level by 0.1\,nA, up to 0.3\,nA and only at about
+1\,mV.
+
+\gui{AFM hold: compensate Z drift / creep (1 pm steps)} keeps the height during a long scan. It takes the background dF of
+the next 10 lines as its reference, then checks every 5 lines and corrects by up to 3 steps of 1\,pm. When the current limit
+starts to lift the tip, it moves up. After 50\,pm in total it stops and warns you: check the drift and the tip.
+
+\begin{tip}[Use them one after the other]
+  Auto Z in the Z-adjust window first. When the height is right, switch it off, start the final image and switch on AFM
+  hold.
+\end{tip}
+
+\section{Level check}
+\label{sec:level}
+A new site drifts for a while, and a tilted scan spoils constant-height AFM. \cmd{level} measures the slope along the
+fast axis of the running STM scan, leaves out steps and molecules, and corrects it by at most 0.005\,\AA\ per \AA. After
+20\,s it measures again. If the slope got worse, the old value comes back.
+
+\cmd{level y} (or \cmd{level slow}, \cmd{level other}) does the other axis: it turns the running scan by $-90^\circ$, waits
+for 32 lines, levels, and turns the scan back. The surface must be mostly flat. If it is not, the agent says so and you
+level by hand in the \tab{Scan Leveling} tab.
+
+\section{Curiosity: short detours}
+With \gui{Curiosity: short detours to interesting non-target structures} the agent may leave the plan for a short look at
+something else. It is \gui{off} at the start. \gui{look} makes one zoom at 0.7\,\AA/pixel; \gui{look+afm} adds AFM, which
+waits for your click. Afterwards the plan goes on at the step it left.
+
+What counts as interesting is written in the goal's \file{plan.md}, under \key{curiosity:}. The agent only visits
+structures it recognised, such as two ribbons with a measured spacing, and nothing within 30\,\AA\ of a tall object. Two fields limit
+it: \gui{Curiosity: max detours / 24 h} (3) and \gui{Curiosity: max minutes per detour} (45).
 
 \section{Goals, discussion and verdicts}
 \gui{Job planning} holds the goal and everything around it, in tabs:
