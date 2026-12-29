@@ -145,6 +145,9 @@ Below the GVP table, \gui{STO} and \gui{RCL} store and recall complete programs 
 \gui{VPJ} (and \gui{V0}), each with a free text note. The programs are stored in the settings and survive a
 restart. Keep your standard programs -- a Z dip, a bias pulse, a dF(z) curve -- in fixed slots.
 
+On RPSPMC the slots do not store the columns \gui{OP}, \gui{CI}, \gui{VAL} and \gui{JR} (section~\ref{sec:gvp:vx}). After \gui{RCL} these columns still
+show the values of the program before. Set them again, or use a script, before you run a program with \gui{VX}.
+
 \subsection{Graphs: sources and plots}
 \label{sec:gvp:graphs}
 
@@ -402,6 +405,7 @@ The descriptions of the Signal Ranger plug-in (appendix) cover the individual ta
 In RPSPMC the GVP is a block of the FPGA (section~\ref{sec:rpspmc:gvp}). It is the only motion engine: the image
 scan, all probes and the coarse mover waveforms are vector programs. GXSM sends the vectors as JSON messages
 over the control WebSocket (port 9002); the data comes back through the stream (port 9003).
+Appendix~\ref{ch:gvpproof} describes what the engine guarantees, the rules for a valid program and the proof.
 
 \subsection{The FPGA vector}
 
@@ -552,7 +556,8 @@ Despite the names \texttt{XGE} and \texttt{XLE}, a signal exactly at the limit d
 \end{tabularx}
 \end{center}
 
-GXSM does not check the target. A jump must end on a row of the program or on the first empty row.
+GXSM does not check the target. A jump must end on a row of the program or on the first empty row. Rows behind an end row can serve
+as a subroutine (section~\ref{sec:gvpproof:sub}).
 
 \paragraph{What happens.} Figure~\ref{fig:gvp:xopc} shows the order of the decisions. The test starts after the first three points of the vector
 and then runs at least once per point. When it is true, all outputs stop where they are, one or two more points are recorded, and the program

@@ -1,0 +1,48 @@
+\chapter{Auto approach}
+\label{ch:approach}
+
+The \tab{Auto Approach} tab brings the tip back to the surface after a coarse retract. It drives the coarse Z motor, so
+it needs control level 3 and its own checkbox, \gui{Arm auto approach}.
+
+\section{What it does}
+\gui{Start approach} repeats four moves until the surface is in range:
+\begin{enumerate}
+  \item \textbf{Check}: set the current setpoint and let the feedback extend the tip. If it stays below $+100$\,V for the
+    whole check time, the surface is in range and the approach is done.
+  \item \textbf{Retract}: if the tip reaches $+100$\,V, it is fully extended and found nothing. The setpoint goes to 0 and
+    the tip retracts to $-100$\,V.
+  \item \textbf{Step}: a few coarse steps down. This is sent only with the tip fully retracted, the setpoint at 0, dF below
+    its limit, and no scan or GVP running.
+  \item \textbf{Repeat} from the check.
+\end{enumerate}
+
+It refuses to start while a scan or GVP runs, or when the tip is already in range. The plot shows VZ and dF of the last two
+minutes.
+
+\section{Settings}
+\begin{tabularx}{\linewidth}{@{}l l L@{}}
+  \toprule
+  \textbf{Field} & \textbf{Default} & \textbf{Meaning} \\
+  \midrule
+  \gui{Current setpoint (nA)} & 0.013 & setpoint during the check \\
+  \gui{Coarse steps / cycle} & 3 & steps down per round, 1--10 \\
+  \gui{Step voltage (V)} & 50 & coarse motor voltage, 10--100 \\
+  \gui{Step period (us)} & 1000 & coarse motor step period \\
+  \gui{Check time / cycle (s)} & 30 & how long the tip must hold in range \\
+  \gui{|dF| stop limit (Hz)} & 5 & stops the run when dF reaches it \\
+  \gui{Max coarse steps (run)} & 3000 & stops the run after this many steps \\
+  \bottomrule
+\end{tabularx}
+
+\begin{caution}[Stay with it]
+  Watch the first rounds. \gui{STOP} ends the run and stops the motor, but leaves the current setpoint as it is. Setting
+  \key{script-control} to 0 in GXSM4 ends it as well.
+\end{caution}
+
+\begin{note}[A blunt tip and the dF limit]
+  A blunt tip has a base dF of $-8$ to $-10$\,Hz near the surface, beyond the default limit of 5\,Hz, so the run can stop
+  before the surface is found. Check why it stopped before you raise the limit.
+\end{note}
+
+Every run is written to \file{logs/auto\_approach.jsonl} and to the GXSM4 event log. The steps count in the coarse step sum
+like any other coarse move.

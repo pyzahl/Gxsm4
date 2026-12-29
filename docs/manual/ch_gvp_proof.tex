@@ -1,0 +1,371 @@
+\chapter{RPSPMC: the GVP engine, proven}
+\label{ch:gvpproof}
+
+This appendix belongs to the RPSPMC part of chapter~\ref{ch:probe} (section~\ref{sec:gvp:rpspmc}). It says what the vector engine
+in the FPGA guarantees, which rules a program must follow for that, and why it is true. Four example programs show the rules
+at work: a loop, a nested loop, a conditional stop with a jump, and a subroutine.
+
+The full proof, with line numbers of the FPGA code, is the file \file{rtl/GVP\_PROOF.md} in the RPSPMC source. It refers to
+\file{gvp.v} of 29~December~2026 (commit \texttt{e1d9e3f}). Older FPGA builds have known faults and are not covered.
+
+\section{What you can rely on}
+\label{sec:gvpproof:what}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLl}
+  \toprule
+  & For every valid program & Theorem \\
+  \midrule
+  It ends & with any combination of loops, also nested ones & 1 \\
+  It is exact & each row makes exactly its programmed change and records exactly its number of points & 2 \\
+  The order is right & rows and loops run in the order of the table, each loop \gui{Nrep} times & 3 \\
+  No data is lost & each point is sent once, in order, with the right index. If the stream is busy, the program waits & 4 \\
+  Conditions are safe & a jump forward cannot make a program endless & 5 \\
+  Waiting is safe & a row that waits for a signal does not move the tip, if its changes are zero & 6 \\
+  \gui{ABORT} works & from every state, within 12 clocks (0.1\,\textmu s) after the command reaches the engine. The next program starts clean & 7 \\
+  Speed changes are safe & changing the scan speed during a scan does not change the geometry & 8 \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+``Exact'' refers to the numbers in the FPGA. The server rounds each step to the 32-bit resolution of the outputs, and the
+DAC, the amplifiers and the piezo have their own limits. The proof also does not know your sample: it is no
+protection against a crash.
+
+\section{Rules for a valid program}
+\label{sec:gvpproof:rules}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  & Rule & Who checks it \\
+  \midrule
+  1 & At least 2 points per row, at most 65535. A row with 0 points ends the program & the GUI and the server \\
+  2 & \leavevmode\gui{PCJR} goes back to a row of the program, or is 0 (repeat this row) & GXSM \\
+  3 & The outputs stay in their range, with all passes of all loops added up & \textbf{you} \\
+  4 & \leavevmode\gui{JR} ends on a row of the program or on its end row & \textbf{you} \\
+  5 & \leavevmode\gui{JR} $\ge 1$. If it is 0 or negative, you build a loop without a counter: see rule 6 & \textbf{you} \\
+  6 & In a waiting loop, all rows have zero changes. Otherwise the tip creeps on with every pass & \textbf{you} \\
+  7 & A row with a condition has at least 5 points & \textbf{you} \\
+  8 & No condition on a row that has \gui{Nrep} $> 1$: the loop has priority & \textbf{you} \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\section{Examples}
+\label{sec:gvpproof:examples}
+
+All four programs were run in a simulation of the real FPGA code, with the points, loops and jumps of the tables but shorter times. The
+line \emph{Order} shows the rows as they ran, with the recorded points in brackets. They have not been run
+at the microscope in this form, so test them with the tip retracted first. Changes are zero and \gui{FB} is off
+where nothing is listed. The scan bias is $+1$\,V.
+
+\subsection{A simple loop: five bias sweeps}
+\label{sec:gvpproof:loop}
+
+\begin{center}
+\small
+\begin{tabular}{rrrlcrr}
+  \toprule
+  Row & time & points & change & FB & Nrep & PCJR \\
+  \midrule
+  00 & 0.1\,s & 100 & -- (settle) & on & & \\
+  01 & 0.2\,s & 200 & $\Delta U = -1$\,V & & & \\
+  02 & 0.2\,s & 200 & $\Delta U = +1$\,V & & 5 & $-1$ \\
+  03 & 0.5\,s & 100 & -- (settle) & on & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\emph{Order:} 00 (100), then 5 times 01 (200) and 02 (200), then 03 (100). That is 12 sections, 2200 points and 2.6\,s. The bias
+is back at the start.
+
+\gui{Nrep}~$=5$ means five passes in total, not five more. The loop closes on row 02, and \gui{PCJR}~$=-1$ names its first row,
+counted from the row itself. The changes inside the loop add up to zero, so the number of passes does not matter for the end value.
+
+\subsection{A nested loop: the same sweeps at three heights}
+\label{sec:gvpproof:nested}
+
+\begin{center}
+\small
+\begin{tabular}{rrrlcrr}
+  \toprule
+  Row & time & points & change & FB & Nrep & PCJR \\
+  \midrule
+  00 & 0.1\,s & 100 & -- (settle) & on & & \\
+  01 & 0.2\,s & 200 & $\Delta U = -1$\,V & & & \\
+  02 & 0.2\,s & 200 & $\Delta U = +1$\,V & & 5 & $-1$ \\
+  03 & 0.1\,s & 50 & $\Delta Z = +0.5$\,\AA\ (away) & & 3 & $-2$ \\
+  04 & 0.1\,s & 50 & $\Delta Z = -1.5$\,\AA\ (undo) & & & \\
+  05 & 0.5\,s & 100 & -- (settle) & on & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\emph{Order:} 00, then 3 times (5 times 01 and 02, then 03), then 04 and 05. That is 36 sections, 6400 points and 7.0\,s. Bias and Z are
+back at the start.
+
+\begin{itemize}
+  \item \textbf{The inner counter starts again by itself.} When row 02 has used up its passes, its counter is reloaded, ready for the
+    next pass of the outer loop. This is why loops can be nested without any extra row.
+  \item \textbf{Row 03 also runs three times}, the last time after the last sweep. Row 04 must therefore undo $3\times0.5$\,\AA.
+  \item \textbf{GXSM warns before it starts:} it adds up each row only once and finds $\Delta Z = -1.0$\,\AA. Here the program is right
+    and the warning is not. Do your own sum with all passes.
+\end{itemize}
+
+Section~\ref{sec:gvp:ex:nested} has a larger example, a spectrum at each point of a grid.
+
+\subsection{Stop at a limit and continue at another row}
+\label{sec:gvpproof:cond}
+
+The tip goes down by at most 3\,\AA. If the current reaches 0.5\,nA on the way (preamplifier $10^9$\,V/A), it stops at once
+and stays there for half a second to record. If not, it goes straight back.
+
+\begin{center}
+\small
+\begin{tabular}{rrrlccrrr}
+  \toprule
+  Row & time & points & change & FB & OP & CI & VAL & JR \\
+  \midrule
+  00 & 0.5\,s & 100 & -- (settle) & on & & & & \\
+  01 & 3\,s & 3000 & $\Delta Z = -3$\,\AA & & 1 & 4 & 0.5 & 3 \\
+  02 & 1\,s & 1000 & $\Delta Z = +3$\,\AA\ (not reached) & & & & & \\
+  03 & 10\,ms & 10 & -- (skip the other section) & & 5 & & & 3 \\
+  04 & 0.5\,s & 500 & -- (reached: record) & & & & & \\
+  05 & 1\,s & 1000 & $\Delta Z = +3$\,\AA & & & & & \\
+  06 & 0.5\,s & 100 & -- (settle) & on & & & & \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+Check \gui{VX} on rows 01 and 03.
+
+\begin{itemize}
+  \item \emph{Order, limit not reached:} 00 (100), 01 (3000), 02 (1000), 03 (5), 06 (100).
+  \item \emph{Order, limit reached after 2\,\AA:} 00 (100), 01 (2002), 04 (500), 05 (1000), 06 (100).
+\end{itemize}
+
+Row 01 was cut short after 2002 of its 3000 points: about one point until the condition is seen, and one more to close the section. Row 03 always jumps, after
+5 of its 10 points. In the second case the tip went down only 2\,\AA\ but back up by 3\,\AA. It ends 1\,\AA\ too high, and
+this offset stays in the Z output of the GVP (section~\ref{sec:gvp:ex:vx} explains how to remove it).
+
+\subsection{A subroutine behind the end row}
+\label{sec:gvpproof:sub}
+
+The engine stops when it \emph{arrives} at an end row, not at the last row of the table. Rows behind an end row
+are never reached in the normal flow, only by a jump. Such a block is a kind of subroutine: a jump forward calls it, and a jump
+back at its end returns to the main program.
+
+Here the main program is the approach from before. Only if the current reaches the limit, it calls a bias sweep in rows 05 to 07:
+
+\begin{center}
+\small
+\begin{tabular}{rrrlccrrr}
+  \toprule
+  Row & time & points & change & FB & OP & CI & VAL & JR \\
+  \midrule
+  00 & 0.5\,s & 100 & -- (settle) & on & & & & \\
+  01 & 3\,s & 3000 & $\Delta Z = -3$\,\AA & & 1 & 4 & 0.5 & 4 \\
+  02 & 1\,s & 1000 & $\Delta Z = +3$\,\AA & & & & & \\
+  03 & 0.5\,s & 100 & -- (settle) & on & & & & \\
+  04 & 1\,ms & \textbf{0} & \textbf{end of the main program} & & & & & \\
+  \midrule
+  05 & 0.2\,s & 200 & $\Delta U = -1$\,V (subroutine) & & & & & \\
+  06 & 0.2\,s & 200 & $\Delta U = +1$\,V & & & & & \\
+  07 & 10\,ms & 10 & -- (return to row 02) & & 5 & & & $-5$ \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\begin{center}
+\begin{tikzpicture}[font=\small,node distance=7mm,
+    v/.style={draw=accent,rounded corners=2pt,fill=accentlight,minimum height=9mm,minimum width=17mm,inner xsep=4pt,align=center},
+    s/.style={draw=amber,rounded corners=2pt,fill=amberlight,minimum height=9mm,minimum width=17mm,inner xsep=4pt,align=center},
+    >={Stealth[length=2mm]}]
+  \node[v] (a) {00\\\scriptsize settle};
+  \node[v,right=of a] (b) {01\\\scriptsize approach};
+  \node[v,right=of b] (c) {02\\\scriptsize retract};
+  \node[v,right=of c] (d) {03\\\scriptsize settle};
+  \node[v,right=of d] (e) {04\\\scriptsize end};
+  \node[s,below=16mm of b] (f) {05\\\scriptsize sweep down};
+  \node[s,right=of f] (g) {06\\\scriptsize sweep up};
+  \node[s,right=of g] (h) {07\\\scriptsize return};
+  \draw[->] (a)--(b); \draw[->] (b)-- node[above,font=\scriptsize] {no} (c); \draw[->] (c)--(d); \draw[->] (d)--(e);
+  \draw[->,amber,thick] (b) -- node[left,font=\scriptsize] {limit reached: JR $=4$} (f);
+  \draw[->] (f)--(g); \draw[->] (g)--(h);
+  \draw[->,amber,thick] (h.north) -- ++(0,6mm) -| node[pos=0.25,above,font=\scriptsize] {JR $=-5$} (c.south);
+\end{tikzpicture}
+\end{center}
+
+\begin{itemize}
+  \item \emph{Order, limit not reached:} 00 (100), 01 (3000), 02 (1000), 03 (100), end.
+  \item \emph{Order, limit reached after 2\,\AA:} 00 (100), 01 (2002), 05 (200), 06 (200), 07 (5), 02 (1000), 03 (100), end.
+\end{itemize}
+
+Both ways use the same rows 02 and 03 to finish, so no row is needed to skip a section.
+
+\paragraph{Why it always ends.} Row 07 jumps back, which rule 5 normally forbids. Here it is safe: from row 02 the way leads only forward
+to the end row, and nothing on it calls the subroutine again. Row 07 therefore runs at most once.
+
+\paragraph{How to build one.}
+\begin{enumerate}
+  \item \textbf{End the main program with a row of 0 points, but give it a time}, for example 1\,ms. For the FPGA, 0 points is the end.
+    GXSM stops sending the table at the first row where points \emph{and} time are both zero. Without the time, the subroutine is never sent, and the
+    jump lands on whatever an earlier program left there.
+  \item \textbf{Return with} \gui{OP}~5 and a negative \gui{JR} on a row without changes and with at least 5 points.
+  \item \textbf{Return to a row behind the calling row.} If you return to the calling row or before it, you build a loop
+    that repeats as long as the condition is met.
+  \item \textbf{One caller per subroutine.} The return address is fixed in the table; the engine does not remember where it came from. Several rows
+    may call the same block only if all of them can continue at the same row.
+  \item \textbf{Leave the outputs as you found them.} The main program does not know whether the subroutine ran.
+\end{enumerate}
+
+\begin{caution}[Not yet tried on hardware]
+  The engine was simulated with this program, and the way from the table to the FPGA was checked by reading the code. It has not
+  been run from the \tab{GVP} table yet. Test it with the tip retracted, with a limit you can reach by hand. Also note:
+  \begin{itemize}
+    \item The preview and the check of $\Delta U$ and $\Delta Z$ stop at the first end row and do not see the subroutine.
+    \item The memo slots cannot hold it: \gui{STO} stores only up to the first row with 0 points, and not the columns \gui{OP}, \gui{CI},
+      \gui{VAL} and \gui{JR}. Set such a program from a script (section~\ref{sec:gvp:scripts}).
+    \item The section numbers in the data are wrong after a jump (section~\ref{sec:gvp:vx}). Use the time or \texttt{Block-Start-Index}.
+  \end{itemize}
+\end{caution}
+
+\section{The proof}
+\label{sec:gvpproof:proof}
+
+This is the proof in short form, for readers who want to know why. The complete version is in \file{GVP\_PROOF.md}.
+
+\subsection{The engine as a simple machine}
+
+Take a program of rows $0$ to $L-1$ and the end row $L$. Row $k$ has
+
+\begin{itemize}
+  \item $N_k \ge 2$ points, each made of $\nu_k \ge 1$ small steps (the server chooses $\nu_k$);
+  \item a change $d_k$ per small step, so the row changes the outputs by $N_k\,\nu_k\,d_k$ in total;
+  \item $r_k$ = \gui{Nrep} $-$ 1 further passes (none if \gui{Nrep} is 0 or 1), and a jump $j_k$ with $-k \le j_k \le 0$ (\gui{PCJR}).
+\end{itemize}
+
+The state is the present row $p$, one counter $c_k$ per row, and the outputs $x$. At the start $p=0$ and $c_k=r_k$. Then:
+
+\begin{enumerate}
+  \item If row $p$ is the end row: record the end mark and stop.
+  \item Record the header. Do $N_p\,\nu_p$ small steps, and record a data point after every $\nu_p$ of them, except the last.
+  \item If $c_p > 0$: subtract 1 from $c_p$ and go to row $p + j_p$. If not: reload $c_p = r_p$ and go to row $p+1$.
+\end{enumerate}
+
+A row with $N$ points thus gives one header, which carries the first values, and $N-1$ data points. The proof shows two things: this machine has the
+wanted properties, and the FPGA code does the same as this machine.
+
+\subsection{Theorem 1: every program ends}
+
+\emph{Claim:} from any row $p \le m$, the program reaches row $m$ after a finite number of sections. With $m=L$ this is the end row.
+
+\emph{Proof} by induction on $m$. For $m=0$ there is nothing to do. Assume it is true for $m$, and look at $m+1$. The program reaches row $m$, and the
+rows before it do not touch the counter $c_m$. If $c_m = 0$, the next row is $m+1$. If not, $c_m$ becomes smaller by one and the program
+goes back to some row $\le m$, from where it reaches row $m$ again. Since $c_m$ cannot become negative, this happens at most $r_m$ times. \hfill$\mdlgblksquare$
+
+The argument does not care how the loops lie inside each other. It covers nested loops, loops that cross, and rows that repeat themselves.
+
+\subsection{Theorem 2: each row is exact}
+
+The FPGA has two counters in a row: $i$ for the points and $ii$ for the small steps. After $s$ small steps they always satisfy
+\[
+  x = x_0 + s\,d, \qquad i = N-1-\left\lfloor \frac{s}{\nu} \right\rfloor, \qquad ii = \nu-1-(s \bmod \nu).
+\]
+This is true at the start ($s=0$), and each step keeps it true: either $ii$ counts down, or $ii$ is zero, a point is complete, $ii$ is reloaded and $i$
+counts down. When both are zero, exactly $N\nu$ steps are done. The row ends with the change $N\nu d$, after $N-1$ data points. \hfill$\mdlgblksquare$
+
+\subsection{Theorem 3: the order of the rows is right}
+
+At the start of a section the FPGA copies all values of the row, including its counter, and works with the copy. Only the end of the same row, or a reset, writes
+the counter. At the end of a section the FPGA therefore does step 3 of the machine with the right numbers. A reset loads
+all counters with $r_k$, which is the start state. Together with theorems 1 and 2: the FPGA runs exactly the program in the table and
+reaches its end. \hfill$\mdlgblksquare$
+
+\subsection{Theorem 4: no point is lost}
+
+Each header, data point and end mark waits in a register until the stream writer takes it. The engine makes the next step only when this register is empty, or is
+being sent in the same clock. A new point can therefore never overwrite an old one, and none twice. \hfill$\mdlgblksquare$
+
+The only assumption is that the writer answers at some time. If it never does, because the stream is blocked, the program stops and
+waits, and \gui{ABORT} ends it. In practice the memory buffer behind the writer (about 1\,MB) is the bottleneck: if the network cannot keep up, it is
+overwritten. GXSM detects the gap, reports it and aborts the recording.
+
+\subsection{Theorems 5 and 6: conditions}
+
+\textbf{Theorem 5.} If all jumps \gui{JR} go forward, every program still ends. \emph{Proof:} a condition that is met only shortens its row. The jump
+then goes to a later row, so the argument of theorem 1 still holds. \hfill$\mdlgblksquare$
+
+\textbf{Theorem 6.} Only a condition with \gui{JR} $\le 0$ that is met again and again can keep a program running for ever. If all rows in between
+have zero changes, the outputs do not move while it waits. If not, each pass adds at least the change of three points, and the tip creeps. \hfill$\mdlgblksquare$
+
+The subroutine of section~\ref{sec:gvpproof:sub} has a jump back, but it can be taken only once per call, so it cannot run for ever.
+
+\subsection{Theorem 7: reset}
+
+A reset acts in every state, also in the middle of a slow step, while waiting, or with a point not yet sent. It clears
+all flags and reloads all counters within 12 clocks. All other values are loaded at the start of the first row. The next program therefore does not depend on
+what ran before. The outputs stay where they are, because the tip must not jump. \hfill$\mdlgblksquare$
+
+\subsection{Theorem 8: changes while a program runs}
+
+A running row works with its copy, so a new version of the row is used the next time it starts. Only the time between two steps can
+change at once, and this changes the speed but not the path. This is what happens when you change the scan speed during a scan. \hfill$\mdlgblksquare$
+
+The server sends each row in two parts, and the engine keeps running in between. Theorem 8 therefore holds only with these restrictions:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  & While a program runs & Otherwise \\
+  \midrule
+  R1 & do not change a row with a condition & the condition can act wrongly and cut the row short \\
+  R2 & all rows record the same sources, for a scan also forward and backward & a row can record the sources of another row \\
+  R3 & rewrite the whole program, in order from row 00, and never one row alone. Row 00 must not run again & a row can record the wrong sources \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The scan speed control of GXSM follows R1 and R3. R2 is up to you: it is fulfilled if both scan directions record the same channels. Nothing of
+this matters for a program that is written before it starts.
+
+\section{How it was checked}
+\label{sec:gvpproof:checks}
+
+The proof was made by hand. In addition, the real FPGA code was run in simulations and compared, point by point, with separate models of the
+machine above:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{Lrl}
+  \toprule
+  Check & Programs & Differences \\
+  \midrule
+  \multicolumn{3}{l}{\emph{During development, code of 28~December~2026}} \\
+  All programs with 1 to 4 rows and small numbers & 746\,676 & none \\
+  All programs with conditions and up to 3 rows & 865\,600 & none \\
+  Random programs with a reset at a random time & 20\,000 & none \\
+  \midrule
+  \multicolumn{3}{l}{\emph{Independent review, code of 29~December~2026}} \\
+  All programs with 3 rows, and every 25th with 4 rows & 30\,276 & none \\
+  Random programs with 3 to 5 rows, with conditions & 13\,000 & none \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+Small numbers are enough, because the engine only asks whether a counter is zero. Larger numbers make a program longer but bring no new case.
+
+\begin{note}[What is not covered]
+  \begin{itemize}
+    \item The proof and the review were made with the help of an AI model (Claude), in separate sessions. It is a proof by hand with simulations,
+      not a proof checked by a machine.
+    \item The proof covers the vector engine. The stream writer, the memory transfer, the server, the network and GXSM itself were only partly checked, and
+      the electrical timing of the FPGA is not part of it.
+    \item The simulations with conditions used constant signals. How fast a real signal is seen depends on its filters.
+    \item The recorded position is always one small step ahead of the point it belongs to. The end position is exact.
+  \end{itemize}
+\end{note}
