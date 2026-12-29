@@ -1900,6 +1900,7 @@ void RPspmc_pacpll::update_monitoring_parameters(){
         
         parameters.cpu_load = pacpll_parameters.cpu_load;
         parameters.free_ram = pacpll_parameters.free_ram;
+        parameters.fpga_temp = pacpll_parameters.fpga_temp; // NEW 2026-12-28
         parameters.counter = pacpll_parameters.counter;
 
         pacpll_parameters.dds_dfreq_computed = parameters.dds_frequency_monitor - parameters.frequency_center;
@@ -2119,13 +2120,18 @@ void RPspmc_pacpll::update_health (const gchar *msg){
                 //g_free(formatted_time);
                 //g_date_time_unref(now);
 
-                gchar *health_string = g_strdup_printf ("CPU: %03.0f%% Free: %6.1f MB #%06.1f Up:%d d %02d:%02d:%04.1f   %s: %g ppm  [%.4f s as of %d]",
+                // NEW 2026-12-28: FPGA die temperature (server parameter FPGA_TEMP; 0 from an older server, -999 if not available)
+                gchar *fpga_t = (pacpll_parameters.fpga_temp > -100. && pacpll_parameters.fpga_temp != 0.)
+                        ? g_strdup_printf ("FPGA: %.1f C ", pacpll_parameters.fpga_temp) : g_strdup ("");
+                gchar *health_string = g_strdup_printf ("CPU: %03.0f%% Free: %6.1f MB %s#%06.1f Up:%d d %02d:%02d:%04.1f   %s: %g ppm  [%.4f s as of %d]",
                                                         pacpll_parameters.cpu_load,
                                                         pacpll_parameters.free_ram/1024/1024,
+                                                        fpga_t,
                                                         pacpll_parameters.counter,
                                                         d,h,m,s, init_count ? "estimating precise t0":"delta UTC", 1e6*dev_med1k/time_since_t0,
                                                         valid ? dev_med1k : gsl_rstat_median(rstat_p), valid ? 1000 : gsl_rstat_n(rstat_p)
                                                         );
+                g_free (fpga_t);
                 if (valid){
                         main_get_gapp()->monitorcontrol->LogEvent ("RPSPMC-HS-UpTime-PPM", health_string, 2);
                         valid = 0;

@@ -49,6 +49,7 @@ JSON_parameter PACPLL_JSON_parameters[] = {
         { "CPU_LOAD", &pacpll_parameters.cpu_load, true, "PC" },
         { "COUNTER", &pacpll_parameters.counter, true, "1" },
         { "FREE_RAM", &pacpll_parameters.free_ram, true, "MB" },
+        { "FPGA_TEMP", &pacpll_parameters.fpga_temp, true, "C" }, // NEW 2026-12-28
         { "EXEC_MONITOR", &pacpll_parameters.exec_amplitude_monitor, true, "mV" },
         { "DDS_FREQ_MONITOR", &pacpll_parameters.dds_frequency_monitor, true, "Hz" },
         { "VOLUME_MONITOR", &pacpll_parameters.volume_monitor, true, "mV" },

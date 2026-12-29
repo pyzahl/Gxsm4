@@ -60,6 +60,7 @@ struct PACPLL_parameters {
         // <--- to here
         double cpu_load;
         double free_ram;
+        double fpga_temp; // NEW 2026-12-28: RP Zynq XADC die temperature [deg C], -999: n/a
         double counter;
 
         double parameter_period;
