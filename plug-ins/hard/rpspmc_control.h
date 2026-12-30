@@ -613,8 +613,15 @@ public:
                                  pc++; // next
                          }
                          if ( pc >= MAX_PROGRAM_VECTORS ||  pc < 0){ // pc exception check (out of valid vpc range)
+                                 g_warning ("Invalid PC for next section: Internal GVP_vp_header_current.section (vpc) program counter position / jump out of range => VPC%02d. CLEARING GVP for sanity.");
                                  pc=0; // reset
-                                 g_warning ("Inernal GVP_vp_header_current.section (vpc) program counter position / jump out of range.");
+                                 if (program_vector_list[0].n){
+                                         for (int pc=0; program_vector_list[pc].n && pc < 32; ++pc)
+                                                 g_warning ("[%02d] n=%04d rep=%04d NEXT=%d  =>{%02d}", pc, program_vector_list[pc].n, program_vector_list[pc].repetitions, program_vector_list[pc].ptr_next, pc+program_vector_list[pc].ptr_next);
+                                         program_vector_list[pc].repetitions=0, program_vector_list[pc].ptr_next=0;
+                                         program_vector_list[pc].n=0;
+                                 }
+                                 //g_error ("STOP");
                          }
                  }
                  return pc;

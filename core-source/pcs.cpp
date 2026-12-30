@@ -957,20 +957,34 @@ void Gtk_EntryControl::Set_Parameter(double Value, int flg, int usr2base){
                 else{
                         const gchar *ctxt = gtk_entry_buffer_get_text (GTK_ENTRY_BUFFER (gtk_entry_get_buffer (GTK_ENTRY (entry))));
                         g_message ("%s: %s [%s]", refname, ctxt, info);
-                        if (strncmp (prec, "04X", 3) == 0){
+                        // special input handling
+                        if (strncmp (prec, "04X", 3) == 0){ // HEX
                                 int h;
                                 sscanf (ctxt, "%x", &h);
                                 value=(double)h;
                                 XSM_DEBUG (DBG_L1, "Gtk_EntryControl::Set_Parameter -- PCS H: " << ctxt << " ==> " << value);
-                        } else if (ctxt[0] == 'S' || ctxt[0] == 's'){
+                        } else if (ctxt[0] == 'S' || ctxt[0] == 's'){ // GVP SET flag
                                 set_info("Set");
                                 value=unit->Usr2Base (&ctxt[1]);
-                        } else if (ctxt[0] == 'X' || ctxt[0] == 'x'){
+                        } else if (ctxt[0] == 'X' || ctxt[0] == 'x'){ // GVP UnSET flag
                                 set_info("XX");
                                 value=0.0;
-                        } else if (ctxt[0] == 'C' || ctxt[0] == 'c'){
+                        } else if (ctxt[0] == 'C' || ctxt[0] == 'c'){ // Clear info
                                 set_info(NULL);
                                 value=unit->Usr2Base (&ctxt[1]);
+                                //
+                        } else if (ctxt[0] == 'N' || ctxt[0] == 'n'){ // XOPCD NOP
+                                set_info("NOP");
+                                value=0.;
+                        } else if (ctxt[0] == '>' || ctxt[0] == 'g'){ // XOPCD XGE, >
+                                set_info("XGE");
+                                value=1.;
+                        } else if (ctxt[0] == '<' || ctxt[0] == 'l'){ // XOPCD XLE, <
+                                set_info("XLE");
+                                value=2.;
+                        } else if (ctxt[0] == 'J' || ctxt[0] == 'j'){ // XOPCD JMP
+                                set_info("JMP");
+                                value=5.;
                         } else
                                 value=unit->Usr2Base (ctxt);
                 }
