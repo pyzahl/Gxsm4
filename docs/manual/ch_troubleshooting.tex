@@ -20,3 +20,73 @@ Known problems and how to diagnose them.
 \begin{planned}
   Driver-specific notes (NVIDIA, Mesa, ARM).
 \end{planned}
+
+\section{Tips and tricks}
+\label{sec:tips}
+
+\subsection{File managers and folders with thousands of scans}
+\label{sec:tips:filemanager}
+
+In a folder with several thousand \file{.nc} files, a file manager starts very many thumbnail jobs and can use up the memory
+of the computer. On an instrument computer this can end a running GXSM4. Start the file manager with limits
+instead. This needs a desktop with \cmd{systemd}, as on Debian. Put this function into \file{\textasciitilde/.bashrc}:
+
+\begin{lstlisting}
+safefiles() {
+  systemd-run --user --collect --same-dir -q \
+    -p MemoryHigh=1500M -p MemoryMax=2G -p MemorySwapMax=0 \
+    -p OOMPolicy=continue -p OOMScoreAdjust=800 \
+    -p CPUQuota=300% -p CPUWeight=20 -p Nice=10 \
+    -p IOSchedulingClass=idle -p TasksMax=400 \
+    -- "$@"
+}
+\end{lstlisting}
+
+Open a new terminal and start the file manager with it. Close windows that are already open first, because a file manager
+may pass the new window on to the program that already runs, without limits:
+
+\begin{lstlisting}
+safefiles cosmic-files /path/to/data
+nautilus -q; safefiles nautilus --new-window /path/to/data
+\end{lstlisting}
+
+The limits hold for the file manager and its thumbnail jobs together:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Setting & Effect \\
+  \midrule
+  \cmd{MemoryHigh}, \cmd{MemoryMax} & Above 1.5\,GB the group is slowed down. At 2\,GB a process of this group is ended, usually
+    the largest one, but nothing outside of it. \\
+  \cmd{MemorySwapMax=0} & It cannot fill the swap space. \\
+  \cmd{OOMPolicy}, \cmd{OOMScoreAdjust} & The rest of the group goes on when one job is ended. If the whole computer runs out of
+    memory, this group is a preferred choice to be ended, before GXSM4. \\
+  \cmd{CPUQuota}, \cmd{CPUWeight}, \cmd{Nice}, \cmd{IOSchedulingClass} & At most three processor cores, and other programs go first. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{A window that is already open.} Find the name of its group and set the limits there. They hold until the program
+is closed:
+
+\begin{lstlisting}
+systemctl --user list-units '*osmic*' '*autilus*'
+systemctl --user set-property --runtime <name>.scope \
+    MemoryHigh=1500M MemoryMax=2G MemorySwapMax=0
+\end{lstlisting}
+
+\paragraph{How much memory does it use?} This lists your programs by memory, the largest first (\key{Q} ends it). The numbers
+include cached files, which the system frees when needed:
+
+\begin{lstlisting}
+systemd-cgtop -m --depth=1 \
+  /user.slice/user-$(id -u).slice/user@$(id -u).service/app.slice
+\end{lstlisting}
+
+\paragraph{No thumbnails at all.} The simplest way for Nautilus (\cmd{local-only} switches them on again):
+
+\begin{lstlisting}
+gsettings set org.gnome.nautilus.preferences show-image-thumbnails never
+\end{lstlisting}
