@@ -307,6 +307,16 @@ What counts as interesting is written in the goal's \file{plan.md}, under \key{c
 structures it recognised, such as two ribbons with a measured spacing, and nothing within 30\,\AA\ of a tall object. Two fields limit
 it: \gui{Curiosity: max detours / 24 h} (3) and \gui{Curiosity: max minutes per detour} (45).
 
+With a line \key{nonperfect:} there, the agent also looks at candidates that are not perfect: touching pairs it has not
+zoomed on yet, and side-by-side stretches inside connected networks of ribbons, which the normal search skips. They get one
+zoom and no AFM, the nearer ones first. If the zoom shows a real pair, it becomes a normal candidate of the plan. A
+higher \key{min\_score} (0.8) makes the agent more selective:
+
+\begin{verbatim}
+curiosity:
+  nonperfect: {min_score: 0.8, interest: 0.5}
+\end{verbatim}
+
 \section{Goals, discussion and verdicts}
 \gui{Job planning} holds the goal and everything around it, in tabs:
 \begin{itemize}

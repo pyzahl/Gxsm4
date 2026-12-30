@@ -248,6 +248,54 @@ def _nearest(cands, xy):
     return (best, bd) if best is not None else (None, None)
 
 
+def _update_loose(name, st, scans, max_n=6):
+    """Add loose pair sightings of the current site (curiosity rule 'nonperfect' in plan.md).
+
+    Runs spm_observers.side_by_side_pairs on scans of this site not searched yet, newest first. A sighting
+    becomes a candidate with an observation of kind 'loose': the scorer calls it 'unclear', so the plan steps
+    ignore it and only the curiosity rule uses it. Places the regular observer already knows are skipped.
+
+    Args:
+        name (str): goal name.
+        st (dict): goal state (modified: 'candidates', 'next_id', 'loose_seen').
+        scans (list[dict]): scans from spm_observers.session_index ('name', 'key', 'chans', 'mtime').
+        max_n (int, optional): at most this many scans per call (about 1-2 s each). Defaults to 6.
+
+    Returns:
+        int: number of new sightings."""
+    rule = ((load_playbook(name)[0] or {}).get("curiosity") or {}).get("nonperfect")
+    if not rule:
+        return 0
+    import spm_navigation as N
+    t0 = N.site_start(st)
+    seen = {k: t for k, t in (st.get("loose_seen") or {}).items() if t >= t0}
+    todo = [s for s in scans if s["mtime"] >= t0 and seen.get(s["name"]) != s["mtime"]
+            and st["processed"].get(s["name"]) == s["mtime"]][-max_n:]
+    n = 0
+    for s in reversed(todo):
+        seen[s["name"]] = s["mtime"]
+        try:
+            found = O.side_by_side_pairs(s["key"], s["chans"], min_score=float(rule.get("min_score", 0.8)))
+        except Exception as e:
+            ledger_add(name, {"kind": "observer_error", "scan": s["name"], "error": f"loose pairs: {e}"[:160]})
+            continue
+        for p in found:
+            # only candidates of this site: coordinates from before a coarse move mean another place
+            here = {k: c for k, c in st["candidates"].items() if max(o["t"] for o in c["obs"]) >= t0}
+            cid, d = _nearest(here, p["xy"])
+            if cid is None or d > MERGE_RADIUS_A:
+                cid = f"P{st['next_id']}"
+                st["next_id"] += 1
+                st["candidates"][cid] = {"id": cid, "xy": p["xy"], "first_seen": s["name"], "obs": []}
+            obs = st["candidates"][cid]["obs"]
+            if any(o.get("scan") == s["name"] or o.get("kind") != "loose" for o in obs):
+                continue
+            obs.append(dict(p, scan=s["name"], t=s["mtime"]))
+            n += 1
+    st["loose_seen"] = seen
+    return n
+
+
 _UPDATE_LOCK = __import__("threading").RLock()      # GUI plan step and the background map refresh both update
 
 
@@ -343,6 +391,7 @@ def _update(name, folder, since_t=None, max_scans=60):
             c["xy"] = [round(sum(o["xy"][0] for o in c["obs"]) / len(c["obs"]), 1),
                        round(sum(o["xy"][1] for o in c["obs"]) / len(c["obs"]), 1)]
             added += 1
+    added += _update_loose(name, st, scans)
     # tip state from the newest scan (the playbook's tip rules use it)
     if scans:
         s = scans[-1]
@@ -2155,7 +2204,9 @@ def curious_candidates(name, A=None, st=None, pbdef=None):
         A (dict | None, optional): result of assess. Defaults to None (computed).
         st (dict | None, optional): goal state. Defaults to None (loaded).
         pbdef (dict | None, optional): playbook ('curiosity': {'statuses', 'hazard_clear_A' (A, default
-            30)}). Defaults to None (loaded).
+            30), 'nonperfect': {'min_score' (default 0.8), 'interest' (default 0.5)} = also touching pairs and
+            loose side-by-side stretches not zoomed yet, for a zoom only ('look_only' set on them)}).
+            Defaults to None (loaded).
 
     Returns:
         list[tuple]: (interest (float > 0), assessed candidate (dict), why (str)), sorted by interest, then
@@ -2170,6 +2221,7 @@ def curious_candidates(name, A=None, st=None, pbdef=None):
         fn = _goal_hook(name, "curious")
     except Exception:
         fn = None
+    loose_rule = rule.get("nonperfect") or {}
     L = ledger(name)
     out = []
     for a in A["candidates"]:
@@ -2181,7 +2233,10 @@ def curious_candidates(name, A=None, st=None, pbdef=None):
                 (st.get("playbook") or {}).get("zoomed", {}).get(a["id"]) in ("failed", "absent") or _empty_zoom(a, st):
             continue
         # not odd blobs: the observer recognised a structure (pair of ribbons with a measured spacing)
-        if not any(o.get("kind") in ("merged", "separate") and o.get("spacing_A") for o in cs.get("obs") or []):
+        # (or, with the plan's 'nonperfect' rule, a loose side-by-side stretch)
+        loose = max((o.get("score") or 0 for o in cs.get("obs") or [] if o.get("kind") == "loose"), default=0)
+        if not any(o.get("kind") in ("merged", "separate") and o.get("spacing_A") for o in cs.get("obs") or []) \
+                and not (loose_rule and loose):
             continue
         if any(math.hypot(h["xy"][0] - a["xy"][0], h["xy"][1] - a["xy"][1]) < clear for h in st.get("hazards") or []):
             continue
@@ -2197,6 +2252,16 @@ def curious_candidates(name, A=None, st=None, pbdef=None):
                 ledger_add(name, {"kind": "curiosity_error", "candidate": a["id"], "error": str(e)[:160]})
             if r is not None:
                 w, why = float(r.get("interest", 1.0)), r.get("why") or why
+        if loose_rule and not why and (a.get("best_pixel_A") or 9) > 0.75:
+            # not perfect, but worth a look (operator 2026-12-30). Zoom only: what the zoom confirms goes on in the plan
+            base = float(loose_rule.get("interest", 0.5))
+            if a["status"] in TOUCHING:
+                w, why = base + 0.2, f"not perfect, but worth a look: {a['status']}"
+            elif loose >= float(loose_rule.get("min_score", 0.8)):
+                w, why = base + 0.1 * min(loose, 1.5), f"not perfect, but worth a look: side-by-side stretch (match {loose:.2f})"
+            if why:                            # similar matches: the nearer one first (0.1 per 1000 A)
+                w = max(0.05, w - 0.1 * (a.get("dist_A") or 0) / 1000.0)
+            a["look_only"] = bool(why)
         if why and w > 0:
             out.append((w, a, why))
     out.sort(key=lambda t: (-t[0], t[1].get("dist_A") or 0))
@@ -2263,7 +2328,7 @@ def _curiosity_detour(name, pbdef, A, st, pb):
                 ledger_add(name, {"kind": "curiosity_done", "candidate": cid,
                                   "result": "not confirmed at zoom -- no AFM"})
                 continue
-            if cfg["mode"] == "look+afm":
+            if cfg["mode"] == "look+afm" and not v.get("look_only"):
                 v.update(stage="afm", stage_t=now)
                 ledger_add(name, {"kind": "curiosity_detour", "candidate": cid, "stage": "afm", "why": v["why"]})
             else:
@@ -2290,12 +2355,14 @@ def _curiosity_detour(name, pbdef, A, st, pb):
         if a["id"] in visits:
             continue
         zoomed = (a.get("best_pixel_A") or 9) <= 0.75
-        if zoomed and cfg["mode"] == "look":
+        if zoomed and (cfg["mode"] == "look" or a.get("look_only")):
             continue                       # already seen closely: nothing new to look at without AFM
         if zoomed and _covered_since(st, a["xy"], 0, 0.3):
             continue                       # an AFM-fine frame on it exists already (verdict perhaps not recorded)
         v = {"t": now, "stage_t": now, "xy": a["xy"], "why": why, "interest": w,
              "stage": "afm" if zoomed else "zoom"}
+        if a.get("look_only"):
+            v["look_only"] = True
         visits[a["id"]] = v
         ledger_add(name, {"kind": "curiosity_detour", "candidate": a["id"], "stage": v["stage"], "why": why,
                           "interest": w, "resumes": pb.get("step")})

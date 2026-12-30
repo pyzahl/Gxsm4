@@ -1401,3 +1401,110 @@ def ribbon_pairs(key, chans, scan=None, window=None, height_thr_A=0.8, max_pair_
             "frame": {"range_A": [s.get("rangex"), s.get("rangey")],
                       "offset_A": [float(s.get("offsetx") or 0), float(s.get("offsety") or 0)],
                       "alpha_deg": float(s.get("alpha") or 0)}}
+
+
+def side_by_side_pairs(key, chans, scan=None, height_thr_A=0.8, length_A=55.0, spacing_A=(15.0, 33.0),
+                       flank_A=17.0, min_score=0.8, max_n=4):
+    """Side-by-side ribbon stretches, also inside connected ribbon networks (loose search for curiosity detours).
+
+    ribbon_pairs() needs separate, elongated blobs. On dense samples touching ribbons form one large connected
+    island and it finds nothing. This is a matched filter instead: at every position and angle, two parallel
+    ridges over length_A with a lower seam between them and free ground on both outer sides (so no bundles of
+    three). It is only a hint where to look closer: no registry, no seam period, spacing within ~2 A.
+
+    Args:
+        key (str): scan key, as for ribbon_pairs().
+        chans (dict[str, str]): channel name -> NetCDF file path.
+        scan (dict | None, optional): loaded scan dict; None loads key/chans. Defaults to None.
+        height_thr_A (float, optional): ribbon mask threshold above the line median (A). Defaults to 0.8.
+        length_A (float, optional): length of the stretch (A). Defaults to 55.
+        spacing_A (tuple[float, float], optional): centre-line spacing range (A). Defaults to (15, 33).
+        flank_A (float, optional): distance of the outer free ground from the ridges (A). Defaults to 17.
+        min_score (float, optional): lowest score reported (about 0.5 = poor, > 1 = clear pair). Defaults to 0.8.
+        max_n (int, optional): at most this many per scan, best first. Defaults to 4.
+
+    Returns:
+        list[dict]: "kind" ("loose"), "xy" (world A), "score" (float), "angle_deg" (float, in the image),
+        "spacing_A" (float), "overlap_A" (float), "at_edge" (False), "pixel_A" (float, of the scan). Empty
+        without scipy, for scans coarser than 3 A/px and for frames smaller than about 120 A."""
+    try:
+        from scipy.ndimage import shift as _shift
+    except ImportError:
+        return []
+    import spm_session_review as _R
+    from microscope_coordinates import ScanGeometry
+    s = scan if scan is not None else _R.load_scan(key, chans)
+    r0, r1, c0, c1 = fresh_window(s)
+    z = np.asarray(s["_topo"], float)[r0:r1, c0:c1]
+    dx, dy = float(s["dx"]), float(s["dy"])
+    if dx > 3.0 or abs(dy / dx - 1) > 0.1 or min(z.shape) * dx < 100:
+        return []
+    z = np.where(z == 0, np.nan, z)
+    if np.isfinite(z).sum() < 1000:
+        return []
+    med = np.nanmedian(np.where(np.isfinite(z).any(axis=1, keepdims=True), z, 0.0), axis=1, keepdims=True)
+    z = np.nan_to_num(z - med)
+    f = max(1, int(round(1.8 / dx)))                       # work at ~2 A/px
+    ny, nx = z.shape[0] // f, z.shape[1] // f
+    z = z[:ny * f, :nx * f].reshape(ny, f, nx, f).mean(axis=(1, 3))
+    px = dx * f
+    mask = z > height_thr_A
+    if mask.mean() < 0.002:
+        return []
+    zn = np.clip(z / float(np.median(z[mask])), -0.3, 1.3)
+    # sub-pixel shifts along the line; whole-pixel shifts across it (fast)
+    pad = int(math.ceil((spacing_A[1] / 2 + flank_A) / px)) + 1
+
+    def at(padded, vx, vy):
+        """Padded image sampled at a whole-pixel offset (vx, vy).
+
+        Args:
+            padded (np.ndarray): image with a zero border of pad pixels.
+            vx (float): x offset (px).
+            vy (float): y offset (px).
+
+        Returns:
+            np.ndarray, shape (ny, nx): the shifted image."""
+        ix, iy = int(round(vx)), int(round(vy))
+        return padded[pad + iy:pad + iy + ny, pad + ix:pad + ix + nx]
+
+    best = np.full(zn.shape, -9.0)
+    b_ang, b_sp = np.zeros(zn.shape), np.zeros(zn.shape)
+    half = max(2, int(round(length_A / 2 / px)))
+    steps = np.arange(-half, half + 1)
+    for ang in np.arange(0.0, 180.0, 7.5):
+        ux, uy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+        mean, low = np.zeros(zn.shape), np.full(zn.shape, 9.0)
+        for part in np.array_split(steps, 3):              # the ridge must be there in every third of the length
+            m = sum(_shift(zn, (-k * uy, -k * ux), order=1, mode="constant", cval=0.0) for k in part) / len(part)
+            mean += m * len(part) / len(steps)
+            low = np.minimum(low, m)
+        P_mean, P_low = np.pad(mean, pad), np.pad(low, pad)
+        for sp in np.arange(spacing_A[0], spacing_A[1] + 0.1, 2.0):
+            d, o = sp / 2 / px, (sp / 2 + flank_A) / px
+            ridge = np.minimum(at(P_low, -uy * d, ux * d), at(P_low, uy * d, -ux * d))
+            top = np.minimum(at(P_mean, -uy * d, ux * d), at(P_mean, uy * d, -ux * d))
+            flank = np.maximum(at(P_mean, -uy * o, ux * o), at(P_mean, uy * o, -ux * o))
+            seam = top - mean
+            sc = np.where((ridge > 0.6) & (flank < 0.4) & (seam > 0.04), ridge - flank + 0.5 * np.minimum(seam, 0.4), -9.0)
+            up = sc > best
+            best[up], b_ang[up], b_sp[up] = sc[up], ang, sp
+    rim = int(math.ceil(30.0 / px))                        # cut by the frame edge: not judged here
+    best[:rim], best[-rim:], best[:, :rim], best[:, -rim:] = -9.0, -9.0, -9.0, -9.0
+    geo = ScanGeometry.from_settings({"RangeX": s.get("rangex"), "RangeY": s.get("rangey"), "PointsX": s["nx"],
+                                      "PointsY": s["ny"], "OffsetX": float(s.get("offsetx") or 0),
+                                      "OffsetY": float(s.get("offsety") or 0), "Rotation": float(s.get("alpha") or 0)})
+    out = []
+    yy, xx = np.ogrid[:ny, :nx]
+    while len(out) < max_n:
+        y, x = np.unravel_index(int(np.argmax(best)), best.shape)
+        if best[y, x] < min_score:
+            break
+        loc = geo.pixel_to_local(c0 + (x + 0.5) * f, r0 + (y + 0.5) * f)
+        w = geo.local_to_world(loc.x_A, loc.y_A)
+        out.append({"kind": "loose", "xy": [round(float(w.x_A), 1), round(float(w.y_A), 1)],
+                    "score": round(float(best[y, x]), 2), "angle_deg": float(b_ang[y, x]),
+                    "spacing_A": float(b_sp[y, x]), "overlap_A": float(length_A), "at_edge": False,
+                    "pixel_A": round(dx, 2)})
+        best[(yy - y) ** 2 + (xx - x) ** 2 < (60.0 / px) ** 2] = -9.0
+    return out
