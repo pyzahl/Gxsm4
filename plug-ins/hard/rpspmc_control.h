@@ -283,6 +283,9 @@ public:
                         GVP_vnrep[i] = 0;
                         GVP_vpcjr[i] = 0;
                 }
+
+                memset (program_vector_list, 0, sizeof (program_vector_list));
+                memset (program_vectorX_list, 0, sizeof (program_vectorX_list));
                 
                 // init all vars with last used values is done via dconf / schemata
                 // -- BUT not at very first generation via auto write schemata, will get random memory eventually to edit manually later....
@@ -615,11 +618,9 @@ public:
                          if ( pc >= MAX_PROGRAM_VECTORS ||  pc < 0){ // pc exception check (out of valid vpc range)
                                  g_warning ("Invalid PC for next section: Internal GVP_vp_header_current.section (vpc) program counter position / jump out of range => VPC%02d. CLEARING GVP for sanity.");
                                  pc=0; // reset
-                                 if (program_vector_list[0].n){
-                                         for (int pc=0; program_vector_list[pc].n && pc < 32; ++pc)
-                                                 g_warning ("[%02d] n=%04d rep=%04d NEXT=%d  =>{%02d}", pc, program_vector_list[pc].n, program_vector_list[pc].repetitions, program_vector_list[pc].ptr_next, pc+program_vector_list[pc].ptr_next);
-                                         program_vector_list[pc].repetitions=0, program_vector_list[pc].ptr_next=0;
-                                         program_vector_list[pc].n=0;
+                                 for (int ipc=0; program_vector_list[ipc].n && ipc < MAX_PROGRAM_VECTORS; ++ipc){
+                                         g_print ("[%02d] n=%04d rep=%04d NEXT=%d  =>{%02d}\n", ipc, program_vector_list[ipc].n, program_vector_list[ipc].repetitions, program_vector_list[ipc].ptr_next, pc+program_vector_list[ipc].ptr_next);
+                                         program_vector_list[ipc].repetitions=0, program_vector_list[ipc].ptr_next=0, program_vector_list[ipc].n=0;
                                  }
                                  //g_error ("STOP");
                          }

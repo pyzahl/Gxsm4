@@ -123,6 +123,8 @@ static const PCS_Lookup xopcd_lookup[] = {
         { 0., NULL,  NULL  }
 };
 
+static PCS_Lookup xopcd_signal_lookup[15];
+
 // helper func to assemble mux value from selctions
 guint64 __GVP_selection_muxval (int selection[6]) {
         guint64 mux=0;
@@ -2264,6 +2266,17 @@ void RPSPMC_Control::create_folder (){
                 if (k == (N_GVP_VECTORS-1)) bp->init_ec_array ();
                 EC_vpc_ext_list = g_slist_prepend( EC_vpc_ext_list, bp->input);
 		bp->grid_add_ec (NULL, Unity, &GVPX_rchi[k],   0., 14.,  ".0f", "gvp-xrchi", k); //
+
+                for (int i=0; i<14; ++i){
+                        xopcd_signal_lookup[i].value = i;
+                        xopcd_signal_lookup[i].label = g_strdup (rpspmc_source_signals[SIGNAL_INDEX_ICH0+i].label);
+                        xopcd_signal_lookup[i].keys  = g_strdup_printf("%d",i);
+                }
+                xopcd_signal_lookup[14].value = 0;
+                xopcd_signal_lookup[14].label = NULL;
+                xopcd_signal_lookup[14].keys  = NULL;
+                bp->ec->set_lookup (xopcd_signal_lookup);
+
                 if (k == (N_GVP_VECTORS-1)) bp->init_ec_array ();
                 EC_vpc_ext_list = g_slist_prepend( EC_vpc_ext_list, bp->input);
                 bp->set_input_width_chars (7);
@@ -2532,6 +2545,7 @@ void RPSPMC_Control::create_folder (){
                 if (rpspmc_source_signals[i].scan_source_pos < 0) continue; // skip
                 PI_DEBUG (DBG_L4, "GRAPHS*** i=" << i << " " << rpspmc_source_signals[i].label);
 
+                // Swappable MUX signals
                 switch (rpspmc_source_signals[i].mask){
                 case 0x0100: k=0; break;
                 case 0x0200: k=1; break;
@@ -2541,7 +2555,7 @@ void RPSPMC_Control::create_folder (){
                 case 0x2000: k=5; break;
                 }
 
-                if (k >= 0 && k < 6){
+                if (k >= 0 && k < 6){ // MUX
                         c=23; r=y+k+1;
                         if (!rpspmc_swappable_signals[k].label) { g_warning ("GVP SOURCE MUX/SWPS INIT ** i=%d k=%d SWPS invalid/NULL", i,k); break; }
                       //rpspmc_source_signals[i].name         = rpspmc_swappable_signals[k].name;
@@ -3274,6 +3288,10 @@ int RPSPMC_Control::choice_prbsource_callback (GtkWidget *widget, RPSPMC_Control
                    rpspmc_swappable_signals[selection].label,
                    __GVP_selection_muxval (self->probe_source));
 
+        // udpate xopcd lookups -- only tool tips are not rebuilding so far
+        g_free (xopcd_signal_lookup[8+channel].label);
+        xopcd_signal_lookup[8+channel].label = g_strdup (rpspmc_swappable_signals[selection].label);
+        
         return 0;
 }
 
