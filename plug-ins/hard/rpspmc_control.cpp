@@ -553,6 +553,37 @@ void RPSPMC_Control::restore_graphs_values (){
                  }
 }
 
+void RPSPMC_Control::GVP_V0Set_read_marks (){
+        if (!GUI_ready) return; // keep what was restored
+        for (int j=0; j<8; ++j){
+                if (!GVP_V0Set_ec[j]) continue;
+                const gchar *info = GVP_V0Set_ec[j]->get_info ();
+                GVP_V0Set_mark[j] = !info ? GVP_V0SET_NONE : info[0] == 'S' ? GVP_V0SET_SET : info[0] == 'X' ? GVP_V0SET_X : GVP_V0SET_NONE;
+        }
+}
+
+void RPSPMC_Control::GVP_V0Set_apply_marks (){
+        if (!GUI_ready) return;
+        for (int j=0; j<8; ++j){
+                if (!GVP_V0Set_ec[j]) continue;
+                switch (GVP_opt[0] & VP_INITIAL_SET_VEC ? GVP_V0Set_mark[j] : GVP_V0SET_NONE){
+                case GVP_V0SET_SET:
+                        GVP_V0Set_ec[j]->set_info ("Set");
+                        GVP_V0Set_ec[j]->set_css_name ("orange");
+                        break;
+                case GVP_V0SET_X:
+                        GVP_V0Set_ec[j]->set_info ("X");
+                        GVP_V0Set_ec[j]->set_css_name ("bgrey");
+                        break;
+                default:
+                        GVP_V0Set_ec[j]->set_info (NULL);
+                        GVP_V0Set_ec[j]->set_css_name ("normal");
+                        break;
+                }
+                GVP_V0Set_ec[j]->Put_Value (); // update
+        }
+}
+
 void RPSPMC_Control::GVP_store_vp (const gchar *key){
 	PI_DEBUG_GM (DBG_L3, "GVP-VP store to memo %s", key);
 	g_message ("GVP-VP store to memo %s", key);
@@ -585,12 +616,16 @@ void RPSPMC_Control::GVP_store_vp (const gchar *key){
         GVP_glock_data[0] = Source; GVP_glock_data[1] = XSource; GVP_glock_data[2] = PSource; GVP_glock_data[3] = XJoin; GVP_glock_data[4] = PlotAvg; GVP_glock_data[5] = PlotSec;
         GVariant *pc_array_grm = g_variant_new_fixed_array (g_variant_type_new ("t"), GVP_glock_data, 6, sizeof (guint64));
         
+        GVP_V0Set_read_marks ();
+        GVariant *pc_array_vs = g_variant_new_fixed_array (g_variant_type_new ("i"), GVP_V0Set_mark, 8, sizeof (gint32));
+
         GVariant *pc_array[] = { pc_array_du, pc_array_dx, pc_array_dy, pc_array_dz, pc_array_da, pc_array_db, pc_array_dam, pc_array_dfm,
                                  pc_array_ts,
                                  pc_array_pn, pc_array_op, pc_array_vn, pc_array_vp,
                                  pc_array_grm,
+                                 pc_array_vs,
                                  NULL };
-        const gchar *vckey[] = { "du", "dx", "dy", "dz", "da", "db", "dam", "dfm", "ts", "pn", "op", "vn", "vp", "grm", NULL };
+        const gchar *vckey[] = { "du", "dx", "dy", "dz", "da", "db", "dam", "dfm", "ts", "pn", "op", "vn", "vp", "grm", "vs", NULL };
 
         for (int i=0; vckey[i] && pc_array[i]; ++i){
                 gchar *m_vckey = g_strdup_printf ("%s-%s", vckey[i], key);
@@ -689,6 +724,21 @@ void RPSPMC_Control::GVP_restore_vp (const gchar *key){
                 }
         }
         
+        { // VSet marks of vector 0. Programs stored before 20261230 have none: use the defaults, same as checking VSet
+                for (int j=0; j<8; ++j)
+                        GVP_V0Set_mark[j] = GVP_V0Set_default_mark (j);
+                gchar *m_vckey = g_strdup_printf ("%s-%s", "vs", key);
+                GVariant *viS = g_variant_dict_lookup_value (dict, m_vckey, ((const GVariantType *) "ai"));
+                if (viS){
+                        const gint32 *marks = (const gint32*) g_variant_get_fixed_array (viS, &n, sizeof (gint32));
+                        for (gsize j=0; j<n && j<8; ++j)
+                                GVP_V0Set_mark[j] = marks[j];
+                        g_variant_unref (viS);
+                } else if (GVP_opt[0] & VP_INITIAL_SET_VEC)
+                        g_message ("GVP restore '%s': no VSet marks stored, using defaults: all but X,Y are set.", key);
+                g_free (m_vckey);
+        }
+
         for (int i=0; vckey_d[i]; ++i){
                 gchar *m_vckey = g_strdup_printf ("%s-%s", vckey_d[i], key);
                 for (int k=0; k<N_GVP_VECTORS; ++k) GVPd[i][k]=0.; // zero init vector
@@ -728,6 +778,7 @@ void RPSPMC_Control::GVP_restore_vp (const gchar *key){
 
         
 	update_GUI ();
+        GVP_V0Set_apply_marks (); // after the VSet check button is updated
 }
 
 int RPSPMC_Control::callback_edit_GVP (GtkWidget *widget, RPSPMC_Control *self){
@@ -2817,6 +2868,7 @@ void RPSPMC_Control::create_folder (){
         g_object_set_data( G_OBJECT (window), "EC_FPGA_SPMC_server_settings_list", EC_FPGA_SPMC_server_settings_list);
         
 	GUI_ready = TRUE;
+        GVP_V0Set_apply_marks (); // marks of the program restored at startup
 
         rpspmc_pacpll->update_shm_monitors (); // init SHM monitor block
         
@@ -3545,27 +3597,16 @@ int RPSPMC_Control::callback_change_GVP_vpc_option_flags (GtkWidget *widget, RPS
         
         self->set_tab_settings ("VP", self->GVP_option_flags, self->GVP_auto_flags, self->GVP_glock_data);
 
-        if (k==0)
-                if ((msk & VP_INITIAL_SET_VEC) && (x & VP_INITIAL_SET_VEC)) // un-checked
-                        for (int j=0; j<8; ++j){
-                                self->GVP_V0Set_ec[j]->set_info(NULL);
-                                self->GVP_V0Set_ec[j]->set_css_name("normal");
-                                self->GVP_V0Set_ec[j]->Put_Value (); // update
-                        }
-                else if ((msk & VP_INITIAL_SET_VEC) && !(x & VP_INITIAL_SET_VEC)) // checked
-                        for (int j=0; j<8; ++j){
-                                switch (j){
-                                case 0: case 1:
-                                        self->GVP_V0Set_ec[j]->set_info("X");
-                                        self->GVP_V0Set_ec[j]->set_css_name("bgrey");
-                                        break;
-                                default:
-                                        self->GVP_V0Set_ec[j]->set_info("Set");
-                                        self->GVP_V0Set_ec[j]->set_css_name("orange");
-                                        break;
-                                }
-                                self->GVP_V0Set_ec[j]->Put_Value (); // update
-                        }
+        if (k==0 && (msk & VP_INITIAL_SET_VEC)){
+                gboolean checked = self->GVP_opt[0] & VP_INITIAL_SET_VEC ? TRUE:FALSE;
+                // Newly checked by the user: default marks. If the bit was set before, a stored program is just being restored,
+                // GVP_restore_vp () applies its marks. Unchecked: marks are removed.
+                if (checked && !(x & VP_INITIAL_SET_VEC))
+                        for (int j=0; j<8; ++j)
+                                self->GVP_V0Set_mark[j] = GVP_V0Set_default_mark (j);
+                if (!checked || !(x & VP_INITIAL_SET_VEC))
+                        self->GVP_V0Set_apply_marks ();
+        }
 
         return 0;
 }

@@ -284,6 +284,12 @@ public:
                         GVP_vpcjr[i] = 0;
                 }
 
+                GUI_ready = FALSE; // GVP_restore_vp () below runs before the GUI is built
+                for (int j=0; j<8; ++j){
+                        GVP_V0Set_ec[j] = NULL;
+                        GVP_V0Set_mark[j] = GVP_V0SET_NONE;
+                }
+
                 memset (program_vector_list, 0, sizeof (program_vector_list));
                 memset (program_vectorX_list, 0, sizeof (program_vectorX_list));
                 
@@ -930,6 +936,9 @@ public:
 	// GVP (General Vector Probe)
 #define N_GVP_VECTORS MAX_PROGRAM_VECTORS
         Gtk_EntryControl *GVP_V0Set_ec[8];
+        // VSet marks per component of vector 0: X Y Z U A B AM FM, stored with the program. Values are saved in dconf, do not change.
+        enum { GVP_V0SET_NONE=0, GVP_V0SET_SET=1, GVP_V0SET_X=2 };
+        gint32 GVP_V0Set_mark[8]; // copy for store/restore, the entry info ("Set", "X") is what counts once the GUI is up
 	double GVP_du[N_GVP_VECTORS], GVP_dx[N_GVP_VECTORS], GVP_dy[N_GVP_VECTORS], GVP_dz[N_GVP_VECTORS];
         double GVP_da[N_GVP_VECTORS],  GVP_db[N_GVP_VECTORS];
         double GVP_dam[N_GVP_VECTORS],  GVP_dfm[N_GVP_VECTORS];
@@ -962,6 +971,9 @@ public:
 	guint64    GVP_glock_data[6];
 	void GVP_store_vp (const gchar *key);
 	void GVP_restore_vp (const gchar *key);
+        void GVP_V0Set_read_marks ();  // entry info -> GVP_V0Set_mark
+        void GVP_V0Set_apply_marks (); // GVP_V0Set_mark -> entry info, color
+        static gint32 GVP_V0Set_default_mark (int j) { return j < 2 ? GVP_V0SET_X : GVP_V0SET_SET; }; // X,Y: no change, all others: set
 
         void write_spm_scan_vector_program (double rx, double ry, int nx, int ny, double slew[2], int subscan[4], long int srcs[4], int gvp_options=0, int y_start=0); // y_start: 0: top-down, else bottom-up
 

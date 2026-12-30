@@ -482,14 +482,13 @@ output), \gui{time}, \gui{points}, \gui{FB}, \gui{Shift}. Configure mode adds \g
   \gui{FS} & 5 & high speed mode, 125\,MS/s (section~\ref{sec:gvp:fss}) \\
   \gui{RF} & 6 & with \gui{FS}: fast input for \gui{HS-Ch-B-RFCh}, off: IN2, on: IN1 \\
   \gui{VX} & 7 & use the extended operation code of this row (section~\ref{sec:gvp:vx}) \\
-  \gui{VSet} & & (row 00) treat the marked components as absolute set values: the FPGA computes the change from
-    the actual value. Used to go to a defined start bias, whatever the bias was. Does not apply to X, Y, Z in the
-    GUI. \\
+  \gui{VSet} & & (row 00) treat the components marked \texttt{Set} as absolute values, not as changes
+    (section~\ref{sec:gvp:pos}) \\
   \bottomrule
 \end{tabularx}
 \end{center}
 
-Above the table a monitor row shows the bias and the tip position (\gui{Mon}, XS, YS, ZS) and the feedback
+Above the table a monitor row (\gui{Mon}) shows the present GVP position (section~\ref{sec:gvp:pos}) and the feedback
 state; below it, \gui{GVP Wave Preview} draws the program, and \gui{Toggle VP Flow Chart} (on row 00) shows the flow with its loops. Check the preview before
 you execute anything new.
 
@@ -544,6 +543,99 @@ program itself is complete.
   and older GXSM4 versions still show the tooltip ``CHECKED=FB-OFF''.
 \end{note}
 
+\subsection{The GVP position, and what stays after a program}
+\label{sec:gvp:pos}
+
+The GVP has a position of its own: one value for each component, U, X, Y, Z, A, B, AM and FM. Every vector adds its changes to it.
+Normally all values are zero at the start and again at the end. The FPGA always adds this position to the other signals:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  Component & Added to & Zero means \\
+  \midrule
+  U & the bias set on the \tab{Feedback \& Scan} tab & the set bias \\
+  X, Y & nothing: they are the scan position itself. Scan rotation and offset are applied afterwards and give the final X and Y. & center of the scan \\
+  Z & the output of the Z feedback (Z servo) & the present Z of the feedback \\
+  A, B, AM, FM & their own outputs or controls, in the same way & no change \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+So a GVP position of all zeros is the center of the scan, at the set bias and the present Z. The monitor row above the columns of the table shows the live position.
+There is one exception, for convenience: the first value (U) includes the set bias. With no GVP offset it shows the set bias, not 0.
+
+\paragraph{The offset stays.} The GVP does not go back to zero by itself. If the changes of a program do not add up to zero, if you press \gui{ABORT}, or if a conditional jump
+cuts a vector short, the position stays where it is at that moment. This is on purpose: a jump back to zero could move the tip into the surface or change the bias at a
+bad moment. This way nothing unexpected happens, and the next program continues from the present position.
+
+\begin{itemize}
+  \item \textbf{X and Y} need no attention. The next scan moves them to its start by itself, and so does a tip move by hand.
+  \item \textbf{U and Z} need your attention. The offset stays, also during the next scan, until a GVP removes it. A new value in the bias entry does not remove it either: the offset is added to the new value.
+\end{itemize}
+
+\paragraph{How you see it.} If U is off by more than 1\,mV, the \gui{Bias} entry and the U value of the monitor row blink red. If Z is off by more than 0.02\,\AA, the \gui{Z-Pos/Setpoint} entry and
+the Z value blink red. While a program runs this is normal. If it still blinks afterwards, an offset is left.
+It is not a fault and nothing is broken, but remove it before you go on, unless you want to keep it.
+Figure~\ref{fig:gvp:offset} shows an example.
+
+\shot{live/rpspmc-gvp-offset-red}{An offset in U is left. The program has one row with $\Delta U = 0.1$\,V, no \gui{VSet}, and no row that takes the change back.
+  Each run adds another 0.1\,V to the bias. The U value of the monitor row (here 0.3\,V in total) blinks red, because it is not equal to the set bias. Z is 0, so it is not red. The red \gui{FB:} label is
+  something else: the feedback was switched off by hand here, not by the GVP. The blue and red \gui{VP-dU} and \gui{VP-dZ} are only the trace colors of the preview.}{fig:gvp:offset}
+
+\paragraph{How to remove it.} Run a program with one row and \gui{VSet} (figure~\ref{fig:gvp:offset:vset}):
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+  Row 00 & Value & Why \\
+  \midrule
+  \gui{VSet} & checked & values are absolute \\
+  \gui{VP-dU} & the value of the \gui{Bias} entry, marked \texttt{Set} & U includes the set bias, so this makes the offset zero. Do not enter 0 here: the bias would go to 0\,V. \\
+  \gui{VP-dX}, \gui{VP-dY} & marked \texttt{X} & not changed \\
+  \gui{VP-dZ} & 0, marked \texttt{Set} & removes the Z offset \\
+  \gui{time} & for example 5\,s for 10\,\AA & sets the speed in Z: the larger the offset, the longer \\
+  \gui{points} & 2 & enough, the steps in between are made by the FPGA \\
+  \gui{FB} & on & the feedback compensates the slow change of Z. With the feedback held, the tip really moves by the offset. \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\shot{live/rpspmc-gvp-offset-vset}{The program that removes the offset of figure~\ref{fig:gvp:offset}, before it is executed, for a set bias of 0.1\,V. With \gui{VSet} checked, the components
+  that will be set are red and show \texttt{Set}; X and Y show \texttt{X} on light grey-blue and are not changed. After \gui{Execute} the U value goes from 0.3\,V to 0.1\,V, and the red
+  blinking stops. \gui{FB} is not checked here, which is fine because there is no Z offset.}{fig:gvp:offset:vset}
+
+All other rows are empty. Save this program in a memo slot, so it is at hand when you need it. Adjust \gui{VP-dU} to the present bias each time.
+
+\paragraph{How VSet works.} When the program is written, GXSM tells the server on the RedPitaya which components are marked. The server reads the present GVP position and
+computes the changes needed to get to your values. Unmarked components of row 00 are changes, as usual.
+
+\paragraph{Choose the components with S and X.} Only the first row (00) has the set option. When you check \gui{VSet} there, U, Z and the other components except X and Y are marked at first. You
+can change this for each component: type a letter into its entry in row 00 and press Enter.
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{llL}
+  \toprule
+  Type & Background & Effect \\
+  \midrule
+  \texttt{s} and a value, as in \texttt{s0.1} & red, \texttt{Set} & go to this value. Always type the value too: \texttt{s} alone means 0, which for U is a bias of 0\,V. \\
+  \texttt{x} & grey-blue, \texttt{X} & not set: the change is 0, the component stays as it is \\
+  \texttt{c} and a value & normal & a normal change by this value, as in the other rows \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+If the value itself does not change, for example \texttt{x} where it was 0 already, the new choice is active but the color may still be the old one.
+
+\begin{caution}[Look for the red Set before you execute]
+  The marks are saved together with the program, in the memo slots and for the next start. Programs saved with versions before 30 December 2026 have no marks: after \gui{RCL} all components except X and Y
+  are marked \texttt{Set}. Check them once and save the program again. In the older versions themselves the marks are lost with \gui{RCL} or a restart, and the values are then \emph{added} instead of set;
+  uncheck \gui{VSet} and check it again to get them back.
+\end{caution}
+
 \subsection{STS: a generated program}
 \label{sec:gvp:sts}
 
@@ -572,7 +664,61 @@ For the common case of bias spectroscopy you do not have to write the vectors yo
 \end{tabularx}
 \end{center}
 
-The feedback is held during the sweep itself, unless you check \gui{Feedback On}. These are the vectors GXSM generates:
+\begin{tip}[Set the bias to the start voltage first]
+  Before you press \gui{Execute}, set the bias by hand to the \gui{Start} voltage of the spectrum, with the feedback on, and let Z settle.
+  This is not required, but it is the safest and most stable way, and we recommend it:
+  \begin{itemize}
+    \item You know the starting point. The bias and the current setpoint define the tip height, and you see that the tip is stable there before the sweep starts.
+    \item The initial ramp has nothing left to do. The setting of \gui{FB off} then hardly matters, and with \gui{Dual Mode} the ramp at the end is not needed either.
+    \item It saves time.
+  \end{itemize}
+  Set the bias back to the scan bias when you are done.
+\end{tip}
+
+\paragraph{The path of the bias.} There are two modes. ``Initial'' and ``final'' are both the bias that is set when you press \gui{Execute}:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Mode & Bias \\
+  \midrule
+  single (\gui{Dual Mode} off) & initial $\to$ \textbf{start $\to$ end} $\to$ final \\
+  \gui{Dual Mode} & initial $\to$ \textbf{start $\to$ end $\to$ start} $\to$ final \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The bold part is the spectrum and runs at \gui{Slope}. The rest runs at \gui{Slope Ramp}. In \gui{Dual Mode} you can compare both directions:
+if they differ, the tip or the sample has changed, Z has drifted, or the sweep was too fast.
+
+\paragraph{Feedback during the ramps.} The feedback is held during the sweep itself, unless you check \gui{Feedback On}. For the initial and the final ramp you choose with \gui{FB off}:
+
+\begin{itemize}
+  \item \gui{FB off} not checked: the feedback stays on, and Z follows the bias. The spectrum starts at the height that belongs to the start voltage and the setpoint.
+  \item \gui{FB off} checked: Z is held at the height of the initial bias. From a small scan bias to a large start voltage the current can become very high, because the tip stays close.
+\end{itemize}
+
+If the initial bias and the start voltage have opposite signs, the ramp goes through 0\,V. With the feedback on, the tip moves closer there, because
+the current goes to zero. This is one more reason to set the bias by hand first. The same applies when you change the sign of the bias by hand: do not stop near 0\,V.
+
+\paragraph{Full Ramp.} With \gui{Full Ramp} the initial and final ramps and the delay are recorded too, not only the sweep. The details depend on the hardware:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lLL}
+  \toprule
+   & RPSPMC & Signal Ranger \\
+  \midrule
+  \gui{Full Ramp} & at present everything is always recorded, with or without the check mark & records the ramps only when checked \\
+  Feedback in the ramps & \leavevmode\gui{FB off} & as in the sweep (\gui{Feedback On}) \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+So a spectrum from RPSPMC always has the ramp points before and after the sweep. Leave them out when you evaluate the data.
+
+\paragraph{The vectors.} These are the vectors GXSM generates:
 
 \begin{center}
 \small
@@ -594,7 +740,7 @@ This is figure~\ref{fig:gvp:concept} in real life. A negative \gui{dZ} brings th
 which extends the dynamic range near zero bias. Start with a small value.
 
 For the settings in figure~\ref{fig:gvp:sts} and a scan bias of 0.1\,V, the program takes 43.4\,s: 1.2\,s for the ramp to $-1$\,V, 20\,s up, 20\,s down, 1.2\,s
-back to the scan bias, and 1\,s delay. The steps are 1\,mV, at 100 points per second. With the lock-in, choose the \gui{Slope} so slow that the
+back to the scan bias, and 1\,s delay. With the bias set to $-1$\,V first, it takes 41.2\,s. The steps are 1\,mV, at 100 points per second. With the lock-in, choose the \gui{Slope} so slow that the
 bias changes only a little during the time constant of the lock-in.
 Figure~\ref{fig:gvp:preview} shows this program in the preview.
 
@@ -801,7 +947,7 @@ for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
       it. Do not enter the same loop again in this program, because its counter
       continues from where it was.
     \item \textbf{The way back is no longer right.} A vector that was stopped has made only part of its change. If the next
-      row undoes the full change, the outputs do not return to the start. See the example in section~\ref{sec:gvp:ex:vx}.
+      row undoes the full change, the outputs do not return to the start (section~\ref{sec:gvp:pos}). See the example in section~\ref{sec:gvp:ex:vx}.
   \end{itemize}
 \end{caution}
 
@@ -1211,8 +1357,8 @@ was reached, jump further, to a row of its own.
 
 If the tip stops after 8\,\AA, row 03 still retracts by 9\,\AA. The tip ends 1\,\AA\ higher, which is safe, and in
 row 04 the feedback brings it back to the surface. The difference of 1\,\AA\ stays in the Z output of the GVP, however, and
-\textbf{adds up with every run}. The Z field of the monitor row above the table shows it (in red). Remove it from time to time with a
-program of one slow row, with \gui{FB} on and the opposite $\Delta Z$. Try a small value first to see the sign.
+\textbf{adds up with every run}. The Z field of the monitor row above the table shows it (blinking red). Remove it with the one-row
+program from section~\ref{sec:gvp:pos}.
 
 \begin{caution}[Test it first]
   The conditional stop was tested in simulation and on an FPGA development system. Before you use it with a tip, test your program with the tip

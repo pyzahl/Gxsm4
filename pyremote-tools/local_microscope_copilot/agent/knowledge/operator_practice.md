@@ -163,6 +163,33 @@ compact: true
    First live test 12-14, scan 844 (Shift-F4 + approach to ~60 pA): judged FAR (far 65-68 %, good 0 %), as the
    operator saw it ("nice and dark, ring hints").
 
+## STS (bias spectroscopy) (operator, 2026-12-30)
+- Before an STS run, set the bias by hand to the STS START voltage (feedback on) and let Z settle, then execute. Not
+  required, but recommended: safest and most stable, no guess work about the start height, and faster, because the
+  initial ramp has nothing left to do. Set the scan bias back afterwards.
+- Bias path: single = initial -> start -> end -> final; Dual Mode = initial -> start -> end -> start -> final.
+  initial = final = the bias set at Execute. Sweep at "Slope", initial/final ramps at "Slope Ramp".
+- Feedback in the initial/final ramp: "FB off" checked = Z held, unchecked = Z follows. Feedback in the sweep is held
+  unless "Feedback On" is checked. (Signal Ranger: "Feedback On" sets both.)
+- "Full Ramp" = also record the initial/final ramps. RPSPMC currently always records everything: cut the ramp points
+  at both ends before evaluating a spectrum.
+- Hazards (from the code and general STM physics, not an operator statement): with "FB off", a ramp from a small scan
+  bias to a large start voltage keeps the tip close, so the current can get very high; with feedback on, a ramp through
+  0 V moves the tip closer for a moment. Setting the start voltage first avoids both inside the program; when changing
+  the bias sign by hand, do not stop near 0 V. Do not use exactly 0 V as start or end.
+
+## GVP position and leftover offsets (operator, 2026-12-30; RPSPMC)
+- The GVP position (U, X, Y, Z, A, B, AM, FM) is normally all 0 before and after a program. It is always added: U to the
+  set bias, Z to the Z servo output; X, Y are the scan position (0,0 = scan center, before rotation and offset).
+- After an abort, a non-zero sum or a conditional stop the offset STAYS (on purpose: no unexpected jump), and the next
+  GVP continues from there. X, Y do not matter: a scan start or a tip move sets them. U and Z do matter.
+- Signs: Bias entry and GVP U reading, or Z-Pos and GVP Z reading, blink red while NO program runs (> 1 mV, > 0.02 A).
+  The GVP U reading includes the set bias; its GVP part is reading minus set bias.
+- Removal: a GVP with one row, VSet on, dU = present set bias (NOT 0), dZ = 0, 2 points, time long enough for the Z
+  offset, feedback on. Check that dU and dZ show the red "Set" first (row 00 only; in the entry
+  type s<value> = set, x = leave unchanged, grey). It needs the operator's OK like any GVP.
+- Check for an offset after every aborted dip/GVP, before the next scan or tip action.
+
 ## CO
 - CO pickup often happens by itself: good tip, clean surface, less-coordinated CO after a fresh dose, scanning at
   10 pA / 100 mV; lowering the bias to 70-80 mV can help. (operator, 2026-12-04)
