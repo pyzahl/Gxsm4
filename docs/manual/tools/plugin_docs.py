@@ -35,6 +35,7 @@ import datetime as dt
 import os
 import re
 import sys
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DEF_SRC = os.path.normpath(os.path.join(HERE, "..", "..", "..", "plug-ins"))
@@ -220,8 +221,20 @@ def scan(src):
 
 # ----------------------------------------------------------------------------------------------- LaTeX output
 
+ACCENTS = {'"': "\u0308", "'": "\u0301", "`": "\u0300", "^": "\u0302", "~": "\u0303"}
+
+
+def tex_to_unicode(s):
+    """LaTeX accents and the degree sign in header values as characters: Schr\\"oder -> Schröder, 90$^\\circ$ -> 90°."""
+    s = re.sub(r"""\\(["'`^~])(?:\{([A-Za-z])\}|([A-Za-z]))""",
+               lambda m: unicodedata.normalize("NFC", (m.group(2) or m.group(3)) + ACCENTS[m.group(1)]), s)
+    s = re.sub(r"\\ss(?:\{\}|\b)", "ß", s)
+    return re.sub(r"\$\^\{?\\circ\}?\$", "°", s)
+
+
 def tex_escape(s):
     """Escape plain text (header values) for LaTeX."""
+    s = tex_to_unicode(s or "")
     rep = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_", "{": r"\{",
            "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
     return "".join(rep.get(c, c) for c in s or "")
