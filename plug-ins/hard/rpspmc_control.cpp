@@ -123,7 +123,9 @@ static const PCS_Lookup xopcd_lookup[] = {
         { 0., NULL,  NULL  }
 };
 
+// GVP Vector Extension signals (CI): labels only, MUX slots (8..13) are updated in choice_prbsource_callback ()
 static PCS_Lookup xopcd_signal_lookup[15];
+static Gtk_EntryControl *xopcd_signal_ec[N_GVP_VECTORS]; // CI entries to refresh on MUX change
 
 // helper func to assemble mux value from selctions
 guint64 __GVP_selection_muxval (int selection[6]) {
@@ -2267,15 +2269,19 @@ void RPSPMC_Control::create_folder (){
                 EC_vpc_ext_list = g_slist_prepend( EC_vpc_ext_list, bp->input);
 		bp->grid_add_ec (NULL, Unity, &GVPX_rchi[k],   0., 14.,  ".0f", "gvp-xrchi", k); //
 
-                for (int i=0; i<14; ++i){
-                        xopcd_signal_lookup[i].value = i;
-                        xopcd_signal_lookup[i].label = g_strdup (rpspmc_source_signals[SIGNAL_INDEX_ICH0+i].label);
-                        xopcd_signal_lookup[i].keys  = g_strdup_printf("%d",i);
+                if (k == 0){ // shared by all CI entries, setup once
+                        for (int i=0; i<14; ++i){
+                                const gchar *label = rpspmc_source_signals[SIGNAL_INDEX_ICH0+i].label;
+                                if (i >= 8 && probe_source[i-8] >= 0 && probe_source[i-8] < 32 && rpspmc_swappable_signals[probe_source[i-8]].label)
+                                        label = rpspmc_swappable_signals[probe_source[i-8]].label; // as selected
+                                xopcd_signal_lookup[i].value = i;
+                                xopcd_signal_lookup[i].label = label;
+                                xopcd_signal_lookup[i].keys  = NULL; // keys are single characters: "10" would match '1'. Numbers are read as usual.
+                        }
+                        xopcd_signal_lookup[14] = { 0., NULL, NULL };
                 }
-                xopcd_signal_lookup[14].value = 0;
-                xopcd_signal_lookup[14].label = NULL;
-                xopcd_signal_lookup[14].keys  = NULL;
                 bp->ec->set_lookup (xopcd_signal_lookup);
+                xopcd_signal_ec[k] = bp->ec;
 
                 if (k == (N_GVP_VECTORS-1)) bp->init_ec_array ();
                 EC_vpc_ext_list = g_slist_prepend( EC_vpc_ext_list, bp->input);
@@ -3288,10 +3294,14 @@ int RPSPMC_Control::choice_prbsource_callback (GtkWidget *widget, RPSPMC_Control
                    rpspmc_swappable_signals[selection].label,
                    __GVP_selection_muxval (self->probe_source));
 
-        // udpate xopcd lookups -- only tool tips are not rebuilding so far
-        g_free (xopcd_signal_lookup[8+channel].label);
-        xopcd_signal_lookup[8+channel].label = g_strdup (rpspmc_swappable_signals[selection].label);
-        
+        // update xopcd signal lookup, refresh text and tooltip of all CI entries
+        if (channel >= 0 && channel < 6 && rpspmc_swappable_signals[selection].label){
+                xopcd_signal_lookup[8+channel].label = rpspmc_swappable_signals[selection].label;
+                for (int k=0; k<N_GVP_VECTORS; ++k)
+                        if (xopcd_signal_ec[k])
+                                xopcd_signal_ec[k]->set_lookup (xopcd_signal_lookup);
+        }
+
         return 0;
 }
 
