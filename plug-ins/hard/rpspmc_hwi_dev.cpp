@@ -830,6 +830,8 @@ gpointer ProbeDataReadThread (void *ptr_hwi){
         g_message("ProbeFifoReadThread EXIT");
 
         hwi->GVP_abort_vector_program ();
+
+        rpspmc_gvp_preview_redraw ();
         
 	return NULL;
 }

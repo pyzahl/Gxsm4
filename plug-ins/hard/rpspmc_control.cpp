@@ -3421,6 +3421,9 @@ int RPSPMC_Control::Probing_write_IV_callback( GtkWidget *widget, RPSPMC_Control
 
         // write GVP code to controller
         self->write_spm_vector_program (0, PV_MODE_IV);
+
+        rpspmc_gvp_preview_redraw (); // update wave
+
         return 0;
 }
 
@@ -3595,6 +3598,17 @@ int RPSPMC_Control::callback_GVP_restore_vp (GtkWidget *widget, RPSPMC_Control *
 }
 
 
+static gboolean gvp_preview_redraw_idle (gpointer data){
+        if (RPSPMC_ControlClass && RPSPMC_ControlClass->gvp_preview_area)
+                gtk_widget_queue_draw (RPSPMC_ControlClass->gvp_preview_area);
+        return G_SOURCE_REMOVE;
+}
+
+// request GVP preview redraw, safe to call from any thread
+void rpspmc_gvp_preview_redraw (){
+        g_idle_add (gvp_preview_redraw_idle, NULL);
+}
+
 int RPSPMC_Control::callback_GVP_preview_me (GtkWidget *widget, RPSPMC_Control *self){
         int i = GPOINTER_TO_INT (g_object_get_data(G_OBJECT(widget), "AXIS"));
         if (i>0 && i <= 8){
@@ -3610,7 +3624,7 @@ int RPSPMC_Control::callback_GVP_preview_me (GtkWidget *widget, RPSPMC_Control *
 
         // auto hide/show
         int num_previews=0;
-        for(int k=0; k < 8; ++k)
+        for(int k=1; k <= 8; ++k) // 1..8, 0 is not used
                 num_previews += self->GVP_preview_on[k];
 
         if (num_previews > 0)

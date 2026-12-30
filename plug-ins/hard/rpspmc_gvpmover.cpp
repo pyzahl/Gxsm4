@@ -2199,6 +2199,7 @@ void GVPMoverControl::ExecCmd(int cmd){
             || last_MOV_axis != mover_param.MOV_axis
             ){
                 create_waveform (mover_param.AFM_Amp, mover_param.AFM_Speed, mover_param.AFM_Steps, mover_param.MOV_pointing, mover_param.MOV_axis, 0, 0);
+                rpspmc_gvp_preview_redraw ();
                 tlast=clock ();
                 last_MOV_waveform_id = mover_param.MOV_waveform_id;
                 last_AFM_Amp = mover_param.AFM_Amp;

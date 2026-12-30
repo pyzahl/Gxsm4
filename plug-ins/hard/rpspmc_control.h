@@ -950,7 +950,7 @@ public:
         int mon_FB;
         //gtk_widget_queue_draw (gvp_preview_are); // update wave
         GtkWidget *WavePreview;
-        GtkWidget *gvp_preview_area;
+        GtkWidget *gvp_preview_area = NULL;
         Gtk_EntryControl *gvp_monitor_fb_info_ec;
         double GVP_XYZ_mon_AA[3];
         GtkWidget *gvp_monitor_fb_label;

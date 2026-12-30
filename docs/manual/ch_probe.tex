@@ -128,7 +128,7 @@ the same probe controller frame:
   \gui{Dual Mode} & add the same sweep backwards (STS) \\
   \gui{Full Ramp} & record all segments, including ramps and delays \\
   \gui{Auto Plot}, \gui{Auto Save} & plot and save each run when it ends \\
-  \gui{GLock} & lock the graph settings \\
+  \gui{GLock} & keep the sources and plots of this tab, whatever the \tab{Graphs} tab shows (section~\ref{sec:gvp:glock}) \\
   \gui{Run Init Script} & run a PyRemote script before the program \\
   \gui{Oversampling} & (Signal Ranger) integrate the inputs between points \\
   \bottomrule
@@ -163,7 +163,7 @@ has a row per signal and the columns:
 \end{description}
 
 \begin{note}[Nothing plotted?]
-  A signal with \gui{Y} checked but not \gui{Source} is not recorded, so its plot stays empty.
+  A signal with \gui{X} or \gui{Y} checked but not \gui{Source} is not recorded, so it cannot be plotted.
 \end{note}
 
 The rows are the signals of the hardware interface (section~\ref{sec:signals}), the same list the Channel
@@ -173,8 +173,44 @@ its own (plus the inputs for trigger, limiter and tracker); RPSPMC records from 
 the scan.
 
 The plots are profile windows (section~\ref{sec:profile}) with all their tools; the \gui{BI} box colors the
-sections of the program. RPSPMC adds \gui{Join all graphs for same X} and \gui{Use single window}. Figure~\ref{fig:gvp:hs:graphs} shows the
-RPSPMC version of the tab.
+sections of the program. RPSPMC adds \gui{Join all graphs for same X} and \gui{Use single window}. 
+
+\paragraph{Typical selections.} Figure~\ref{fig:gvp:graphs:typical} is a good start for most vector programs, for example tip conditioning:
+Z, bias, current and frequency shift against time. For STS (figure~\ref{fig:gvp:graphs:sts}) the bias is the X axis instead, and the lock-in signal
+is added for dI/dV. Here it is \gui{12-LockIn-X}, selected in the fifth multiplexer slot. \gui{Time-Mon} is recorded, but not plotted.
+Figure~\ref{fig:gvp:hs:graphs} shows the selection for the high speed mode.
+
+\shot{live/rpspmc-graphs-gvp-typical}{The \tab{Graphs} tab (RPSPMC) with a typical selection for vector programs such as tip conditioning:
+  \gui{ZS-Topo}, \gui{Bias-Mon}, \gui{Current} and \gui{dFrequency} are recorded and plotted, with \gui{Time-Mon} as the X axis.}{fig:gvp:graphs:typical}
+
+\shot{live/rpspmc-graphs-sts-typical}{A typical selection for STS: \gui{ZS-Topo}, \gui{Current}, \gui{dFrequency} and the lock-in signal
+  \gui{12-LockIn-X} are plotted against \gui{Bias-Mon}.}{fig:gvp:graphs:sts}
+
+\subsubsection*{Let GXSM remember the selection}
+\phantomsection\label{sec:gvp:glock}
+
+You do not have to set the check boxes again each time you change between programs:
+
+\begin{description}
+  \item[GVP memos] \gui{STO} saves the current \tab{Graphs} selection together with the vector program, and \gui{RCL} brings both back. So set up
+    the \tab{Graphs} tab \emph{before} you press \gui{STO}.
+  \item[Other tabs: GLock] every probe tab (\tab{STS}, on the Signal Ranger also \tab{Z}, \tab{PL}, \ldots) has its own memory
+    for the selection. With \gui{GLock} off, each \gui{Execute} takes the selection from the \tab{Graphs} tab and stores it for this probe tab.
+    With \gui{GLock} on, \gui{Execute} uses the stored selection, and the \tab{Graphs} tab is ignored.
+\end{description}
+
+\begin{tip}[Set up GLock once]
+  \begin{enumerate}
+    \item Switch \gui{GLock} off and set up the \tab{Graphs} tab for this kind of probe.
+    \item Run the probe once. This stores the selection.
+    \item Switch \gui{GLock} on.
+  \end{enumerate}
+  To change the selection later, do the same again. If you change the \tab{Graphs} tab while \gui{GLock} is on, nothing happens in
+  the next run.
+\end{tip}
+
+The signals selected in the multiplexer slots are not part of either memory; only the check boxes are. If a slot carries another signal now, the program
+records that one.
 
 \subsection{Results: events and files}
 \label{sec:gvp:results}
@@ -454,9 +490,53 @@ output), \gui{time}, \gui{points}, \gui{FB}, \gui{Shift}. Configure mode adds \g
 \end{center}
 
 Above the table a monitor row shows the bias and the tip position (\gui{Mon}, XS, YS, ZS) and the feedback
-state; below it, \gui{GVP Wave Preview} draws the program -- the header buttons \gui{VP-dU} \ldots\ select the
-traces -- and \gui{Toggle VP Flow Chart} (on row 00) shows the flow with its loops. Check the preview before
+state; below it, \gui{GVP Wave Preview} draws the program, and \gui{Toggle VP Flow Chart} (on row 00) shows the flow with its loops. Check the preview before
 you execute anything new.
+
+\paragraph{Feedback and program status.} The label \gui{FB:} at the right end of the monitor row shows the state of the Z feedback now: green is on, red
+is off (Z is held). The field next to it shows where the program is while a GVP runs:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Field & Meaning \\
+  \midrule
+  first number & status: 1 for feedback on, plus 2 if the GVP is not at its end. At rest after a reset it is 3 with feedback on. \\
+  \texttt{VPC} & row of the program that runs now. In a loop it jumps back with the program. \\
+  \texttt{B} & number of the data point where this section started \\
+  \texttt{I} & number of data points so far \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\shot{live/rpspmc-gvp-header-colors}{Monitor row and header of the GVP table, with all traces switched on. The green \gui{FB:} label shows that the feedback is on; no
+  program is running.}{fig:gvp:header}
+
+\paragraph{The column headers are buttons.} Click \gui{VP-dU}, \gui{VP-dX}, \ldots\ in the header of the table to show or hide this trace in the
+preview. A header that is on has the same color as its trace (figure~\ref{fig:gvp:header}). If all are off, the preview
+is hidden completely, and the table gets its space (figure~\ref{fig:gvp:nopreview}). This is handy for long programs.
+
+\shot{live/rpspmc-gvp-tab-no-preview}{All header buttons are off: no preview, but more rows of the table. The program is a typical one for gentle tip conditioning: settle with
+  feedback, bias to 0\,V, 5\,\AA\ down in 33\,s, wait, 5\,\AA\ up, 10\,\AA\ further up, wait, bias and Z back, settle with feedback. All changes add up to
+  zero.}{fig:gvp:nopreview}
+
+\paragraph{The preview shows every program.} The preview draws the program that was written \emph{last}, not the rows you see in the table. So it also
+works for programs GXSM generates: write one with \gui{Write Vectors} on another tab, for example \tab{STS}, and look at it on the \tab{GVP} tab
+(figure~\ref{fig:gvp:preview}). The same is true for the waveforms of the mover and for the scan.
+This also means: after you change the table, press \gui{Write Vectors} first, and then check the preview.
+
+While a scan or probe runs, the preview is not drawn; it is updated at the end. For a scan (figure~\ref{fig:gvp:preview:scan}), select the traces
+\gui{VP-dX} and \gui{VP-dY}. In versions before 30 December 2026 the preview may still show the old program; change the size of the
+window a little to force a redraw. The plot stops after 50 sections, with the red note \texttt{STOPPING PLOT}, because more would not be readable. This limits only the picture; the
+program itself is complete.
+
+\shot{live/rpspmc-gvp-tab-sts-preview}{The \tab{GVP} tab in configure mode. The table holds a program for tip conditioning, but the preview shows the bias of the STS program
+  from section~\ref{sec:gvp:sts}, which was written last: ramp to $-1$\,V, up to $+1$\,V and back in four vectors, ramp back to 0.1\,V, delay.}{fig:gvp:preview}
+
+\shot{live/rpspmc-gvp-preview-scan}{The preview of a scan program: X (yellow) runs forward and back for each line, Y (green) goes down one step per line.
+  The red numbers are the row and, in a loop, the passes left. The long lines back to the start on the left are a drawing error of older versions, not
+  part of the scan.}{fig:gvp:preview:scan}
 
 \begin{note}[The FB column]
   Checked means the Z servo is enabled during the vector, on both implementations. GXSM inverts the bit to the
@@ -465,9 +545,34 @@ you execute anything new.
 \end{note}
 
 \subsection{STS: a generated program}
+\label{sec:gvp:sts}
 
-The \tab{STS} tab writes a vector program from \gui{Start}, \gui{End}, \gui{Points}, \gui{Slope}, \gui{dZ} and
-\gui{Slope Ramp} (defaults $-1$\,V, $+1$\,V, 100 points, 1\,V/s, 5\,V/s):
+For the common case of bias spectroscopy you do not have to write the vectors yourself. You fill in a few values on the \tab{STS} tab
+(figure~\ref{fig:gvp:sts}), and GXSM generates the vector program from them each time you press \gui{Execute}. The program on the \tab{GVP} tab is not changed.
+
+\shot{live/rpspmc-sts-tab}{The \tab{STS} tab of RPSPMC in configure mode. This spectrum goes from $-1$\,V to $+1$\,V and back
+  (\gui{Dual Mode}), with 2000 points each way.}{fig:gvp:sts}
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{lL}
+  \toprule
+  Entry & Meaning \\
+  \midrule
+  \gui{Start}, \gui{End} & bias range. Do not use exactly 0\,V (see below). \\
+  \gui{Points} & number of points from start to end; with \gui{Dual Mode} the same number again on the way back \\
+  \gui{Slope} & speed of the bias sweep \\
+  \gui{dZ} & Z change on the way to 0\,V, undone on the way out; negative values move the tip closer \\
+  \gui{Slope Ramp} & speed of the bias from the scan bias to the start, and back at the end \\
+  \gui{FB off} & also hold the feedback during these ramps and the delay. Off (unchecked), the feedback is on there and Z follows the bias. \\
+  \gui{\#IV sets} & number of spectra in a row (configure mode) \\
+  \gui{IV-Recover-Delay} & pause after each spectrum (configure mode) \\
+  \gui{Status} & duration of the program and its progress \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+The feedback is held during the sweep itself, unless you check \gui{Feedback On}. These are the vectors GXSM generates:
 
 \begin{center}
 \small
@@ -476,17 +581,28 @@ The \tab{STS} tab writes a vector program from \gui{Start}, \gui{End}, \gui{Poin
   Vector & What & Details \\
   \midrule
   v0 & to the start bias & absolute set (VSet, bias only) at \gui{Slope Ramp}; feedback held with \gui{FB off} \\
-  v1 & start $\to$ 0\,V & points in proportion; Z lowered by \gui{dZ} on the way to 0\,V \\
-  v2 & 0\,V $\to$ end & the remaining points; Z back up \\
+  v1 & start $\to$ 0\,V & points in proportion; Z changes by \gui{dZ} \\
+  v2 & 0\,V $\to$ end & the remaining points; Z goes back \\
   (v3, v4) & backwards & with \gui{Dual Mode} \\
   next & back to the bias & 100 points at \gui{Slope Ramp} \\
-  last & recover delay & \gui{IV-Recover-Delay}; with \gui{\#IV sets} $>1$ the loop vector (\gui{Nrep} = sets) \\
+  last & recover delay & \leavevmode\gui{IV-Recover-Delay}; with \gui{\#IV sets} $>1$ the loop vector (\gui{Nrep} = sets) \\
   \bottomrule
 \end{tabularx}
 \end{center}
 
-This is figure~\ref{fig:gvp:concept} in real life. \gui{dZ} brings the tip closer where the current is small,
-which extends the dynamic range near zero bias.
+This is figure~\ref{fig:gvp:concept} in real life. A negative \gui{dZ} brings the tip closer where the current is small,
+which extends the dynamic range near zero bias. Start with a small value.
+
+For the settings in figure~\ref{fig:gvp:sts} and a scan bias of 0.1\,V, the program takes 43.4\,s: 1.2\,s for the ramp to $-1$\,V, 20\,s up, 20\,s down, 1.2\,s
+back to the scan bias, and 1\,s delay. The steps are 1\,mV, at 100 points per second. With the lock-in, choose the \gui{Slope} so slow that the
+bias changes only a little during the time constant of the lock-in.
+Figure~\ref{fig:gvp:preview} shows this program in the preview.
+
+\begin{caution}[Start and end not at 0 V]
+  The sweep always goes through 0\,V, in two vectors. If \gui{Start} or \gui{End} is exactly 0\,V, one of them has no points, and a vector without
+  points ends the program. The spectrum is then missing or incomplete, and the ramp back to the scan bias is not run. Use a small value such as 0.05\,V instead.
+  If both have the same sign, the sweep still goes to 0\,V first, and then to \gui{End}.
+\end{caution}
 
 \subsection{The scan program}
 

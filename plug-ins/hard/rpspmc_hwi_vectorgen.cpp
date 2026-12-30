@@ -35,6 +35,7 @@
 #include <libintl.h>
 #include <time.h>
 #include <fcntl.h>
+#include <vector>
 #include <sys/ioctl.h>
 
 #include "glbvars.h"
@@ -824,8 +825,9 @@ void RPSPMC_Control::gvp_preview_draw_function (GtkDrawingArea *area, cairo_t *c
                                                 int             height,
                                                 RPSPMC_Control *self){
 
-        // DO NEVER RUN SIMULATE WHILE GVP IS ACTIVE!
-        if (rpspmc_hwi->is_scanning ())
+        // DO NEVER RUN SIMULATE WHILE GVP IS ACTIVE! It resets the loop counters used for section tracking of the data stream.
+        // A redraw is requested when the scan or probe is finished.
+        if (!rpspmc_hwi || rpspmc_hwi->is_scanning () || rpspmc_hwi->probe_fifo_thread_active > 0)
                 return;
 
         /* from css/styles.css
@@ -913,12 +915,9 @@ void RPSPMC_Control::gvp_preview_draw_function (GtkDrawingArea *area, cairo_t *c
         // g_message ("N=%d, Ns=%d, W:%d", N, Ns, width);
         if ( N > 0){
                 int Nsc=0;
-                // gvp waves
-                for (int k=0; k<ns; ++k){
-                        gvp_wave[k] = new cairo_item_path (N);
-                        gvp_wave[k]->set_line_width (2.0);
-                        gvp_wave[k]->set_stroke_rgba (gvp_color[k]);
-                }
+                // gvp waves, collected up to the end or section limit. Paths are created below for the actual number of points.
+                std::vector<double> wave_t;
+                std::vector<double> wave_y[8];
                 double t=0;
                 int pcp=-1;
                 int pc=0;
@@ -946,8 +945,9 @@ void RPSPMC_Control::gvp_preview_draw_function (GtkDrawingArea *area, cairo_t *c
                         //memset (&v, 0, sizeof(v));
                         t = self->simulate_vector_program(i, &v, &pc, &il);
                         //g_print ("%03d %02d l{%03d} %g:  %6.3g %6.3g %6.3g %6.3g\n", i, pc, self->program_vector_list[pc].iloop, t, v.f_du,v.f_dx,v.f_dy,v.f_dz);
+                        wave_t.push_back (n*t/Tfin);
                         for (int k=0; k<ns; ++k)
-                                gvp_wave[k]->set_xy_fast (i, n*t/Tfin, *gvp_y[k]);
+                                wave_y[k].push_back (*gvp_y[k]);
 
                         if (i == N-1){ tp=t; memcpy (&vp, &v, sizeof(vp)); } // use last!
                         if (pcp != pc || i == N-1){ // section annotations
@@ -1006,6 +1006,11 @@ void RPSPMC_Control::gvp_preview_draw_function (GtkDrawingArea *area, cairo_t *c
                 // auto scaling + max U label
                 double gvpy_amax[8];
                 for (int k=0; k<ns; ++k){
+                        gvp_wave[k] = new cairo_item_path (wave_t.size ());
+                        gvp_wave[k]->set_line_width (2.0);
+                        gvp_wave[k]->set_stroke_rgba (gvp_color[k]);
+                        for (size_t j=0; j<wave_t.size (); ++j)
+                                gvp_wave[k]->set_xy_fast (j, wave_t[j], wave_y[k][j]);
                         gvpy_amax[k] = gvp_wave[k]->auto_range_y (skl);
                         gvp_wave[k]->draw (cr);
                         delete gvp_wave[k];
@@ -1026,7 +1031,7 @@ void RPSPMC_Control::gvp_preview_draw_function (GtkDrawingArea *area, cairo_t *c
                         for (int k=0; k<ns; ++k){
                                 tms->set_stroke_rgba (gvp_color[k]);
                                 const gchar* lab=g_strdup_printf("%.3g V",anno_tyy [i][1+k]+*gvp_yi[k]);
-                                tms->set_text (anno_tyy [i+k][0]+20, anno_tyy [i][1+k]/gvpy_amax[k]*skl, lab);
+                                tms->set_text (anno_tyy [i][0]+20, anno_tyy [i][1+k]/gvpy_amax[k]*skl, lab);
                                 tms->draw (cr);
                                 g_free (lab);
                         }
