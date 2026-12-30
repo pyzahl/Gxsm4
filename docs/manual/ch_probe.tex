@@ -609,8 +609,8 @@ Figure~\ref{fig:gvp:offset} shows an example.
 
 All other rows are empty. Save this program in a memo slot, so it is at hand when you need it. Adjust \gui{VP-dU} to the present bias each time.
 
-The script \file{sf9.py} in the script collection of the source (\file{plug-ins/common/pyremote-gxsm-lib-script-collection/}) fills in this row for you, with the present bias and a time that fits the Z offset. Copy it to
-\file{\textasciitilde/.gxsm4/pyaction/} and it runs with \gui{Shift-F9} in a scan window (section~\ref{sec:py:actions}). It overwrites rows 00 and 01 of the table, so save your own program in a memo slot first.
+The action script \file{sf9.py} fills in this row for you, with the present bias and a time that fits the Z offset. Create it once with the console menu
+\gui{Action Scripts}\then\gui{Scan Action Scripts}\then\gui{Shift-F9} (section~\ref{sec:py:install}), and it runs with \gui{Shift-F9} in a scan window. It overwrites rows 00 and 01 of the table, so save your own program in a memo slot first.
 It does not execute anything: check the row, and that no option such as \gui{VX} or \gui{FS} is left on in it, and press \gui{Execute}.
 
 \paragraph{How VSet works.} When the program is written, GXSM tells the server on the RedPitaya which components are marked. The server reads the present GVP position and

@@ -1,5 +1,5 @@
 # GVP "default": fill in the one-row VSet program that removes a left over GVP offset in U (bias) and Z.
-# RPSPMC only. Copy to ~/.gxsm4/pyaction/ to run it with Shift-F9 in a scan window.
+# RPSPMC only. As ~/.gxsm4/pyaction/sf9.py it runs with Shift-F9 in a scan window.
 #
 # It only fills in rows 00 and 01 of the GVP table. Check the row, then press Execute on the GVP tab.
 # These two rows are overwritten: STO your program first, or name a memo slot in STORE_TO.

@@ -202,9 +202,39 @@ Python files in \file{\textasciitilde/.gxsm4/pyaction/} can run without the cons
 \end{tabularx}
 \end{center}
 
-\gui{Action Scripts} in the console's file menu opens them in the editor and creates a missing one from a template. Each
-action script runs in its own thread, next to others and to the console script. \gui{Abort Script} does not stop
+Each action script runs in its own thread, next to others and to the console script. \gui{Abort Script} does not stop
 them, so give loops in action scripts a way to end, for example the \gui{Script Control} value.
+
+\subsection{Installing an action script}
+\label{sec:py:install}
+
+A script is ready to use as soon as it is saved in \file{\textasciitilde/.gxsm4/pyaction/} under the name from the table.
+No restart is needed. The usual way is the console's file menu, here for \file{sf9.py}:
+
+\begin{enumerate}
+  \item Choose \gui{Action Scripts}\then\gui{Scan Action Scripts}\then\gui{Shift-F9}. If you do not have this file yet, GXSM4
+    creates it from its built-in template.
+  \item Review the script: what it sets, and whether the values and ids fit your instrument. Change it as you like.
+  \item Press \gui{Save}. It goes to \file{\textasciitilde/.gxsm4/pyaction/sf9.py}.
+  \item Press \gui{Shift-F9} in a scan window. The console shows that the script was executed.
+\end{enumerate}
+
+The key always runs the saved file, not the text in the editor. This works the same way for all entries under
+\gui{Action Scripts} and \gui{Libraries}.
+
+\begin{caution}[A new action script is active at once]
+  The file exists, and the key works, from the moment you choose the menu entry. Most scan scripts and all VP init scripts
+  have only a short example as template, which sets the bias to 0.1\,V and the current setpoint to 0.01\,nA. Replace it with
+  your own script and save before you use the key.
+\end{caution}
+
+\paragraph{After an update.} GXSM4 never replaces an existing script, because these scripts are meant to be customized. To get
+the current default after an update, rename or delete your file in \file{\textasciitilde/.gxsm4/pyaction/} and choose the menu
+entry again.
+
+\paragraph{More examples.} The source has further scripts in \file{plug-ins/common/pyremote-gxsm-lib-script-collection/}. Load
+one with \gui{Open} and store it with \gui{Save as} in \file{\textasciitilde/.gxsm4/pyaction/} under the name of a free key.
+Plain \gui{Save} would write it back to the folder it came from.
 
 \subsection{Libraries}
 

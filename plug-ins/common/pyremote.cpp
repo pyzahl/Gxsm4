@@ -886,6 +886,13 @@ public:
                                                 example_file << "# Gxsm Python Script file " << script_filename << " was created.\n";
                                                 example_file << template_gvp_save_restore_script;
                                                 example_file.close();
+                                        } else if (g_str_has_suffix (script_filename, "/sf9.py")){
+                                                // make default: GVP offset removal
+                                                std::ofstream example_file;
+                                                example_file.open(script_filename);
+                                                example_file << "# Gxsm Python Script file " << script_filename << " was created.\n";
+                                                example_file << template_gvp_default_script;
+                                                example_file.close();
                                         } else if (strstr (script_filename, "gxsm4-data-cfextract-simple")){
                                                 // make sample
                                                 std::ofstream example_file;
