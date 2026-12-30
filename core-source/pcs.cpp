@@ -289,6 +289,26 @@ void Param_Control::set_info (const gchar* Info){
 		info = g_strdup (Info);	
 }
 
+const PCS_Lookup *Param_Control::find_lookup_value (double v){
+        for (const PCS_Lookup *l = lookup; l && l->label; ++l)
+                if (fabs (l->value - v) < 1e-6)
+                        return l;
+        return NULL;
+}
+
+const PCS_Lookup *Param_Control::find_lookup_input (const gchar *txt){
+        if (!lookup || !txt || !txt[0])
+                return NULL;
+        // full label first, it may start with a key of another entry
+        for (const PCS_Lookup *l = lookup; l->label; ++l)
+                if (l->label[0] && g_ascii_strncasecmp (txt, l->label, strlen (l->label)) == 0)
+                        return l;
+        for (const PCS_Lookup *l = lookup; l->label; ++l)
+                if (l->keys && strchr (l->keys, txt[0]))
+                        return l;
+        return NULL;
+}
+
 void Param_Control::Prec(const char *p){
 	g_free(prec);
 	prec = g_strdup(p);
@@ -377,16 +397,23 @@ gchar *Param_Control::Get_UsrString(){
 	}else
 		warn = g_strdup (" ");
 
+        // label from value if lookup is configured, else plain info
+        const gchar *inf = info;
+        if (lookup){
+                const PCS_Lookup *l = find_lookup_value (Get_dValue ());
+                inf = l ? l->label : "??";
+        }
+
 	gchar *txt;	
 	if (strncmp (prec, "04X", 3) == 0){
-                gchar *fmt = g_strdup_printf("%%%s %s %s %s", prec, unit->Symbol(), info?info:" ", warn);
+                gchar *fmt = g_strdup_printf("%%%s %s %s %s", prec, unit->Symbol(), inf?inf:" ", warn);
 		int h = (int)unit->Base2Usr (Get_dValue ());
 		txt = g_strdup_printf(fmt, (int)unit->Base2Usr(Get_dValue()));
                 g_free(fmt);
 		XSM_DEBUG (DBG_L5, "Param_Control::Get_UsrString -- PCS H Usr out: " << h << " ==> " << txt);
 	}
 	else{
-                txt = g_strdup_printf("%s %s %s", unit->UsrString (Get_dValue(), UNIT_SM_NORMAL, prec) , info? info:" ", warn);
+                txt = g_strdup_printf("%s %s %s", unit->UsrString (Get_dValue(), UNIT_SM_NORMAL, prec) , inf? inf:" ", warn);
         }
         g_free(warn);
 
@@ -940,6 +967,7 @@ void Gtk_EntryControl::Put_Value(){
 void Gtk_EntryControl::Set_Parameter(double Value, int flg, int usr2base){
 	if (ShowMessage_flag) return;	//do nothing if a message dialog is active
 	double value;
+	const PCS_Lookup *lookup_input = NULL;
 	GtkWidget *c;
 	if(flg){
 		if(usr2base)
@@ -958,7 +986,9 @@ void Gtk_EntryControl::Set_Parameter(double Value, int flg, int usr2base){
                         const gchar *ctxt = gtk_entry_buffer_get_text (GTK_ENTRY_BUFFER (gtk_entry_get_buffer (GTK_ENTRY (entry))));
                         g_message ("%s: %s [%s]", refname, ctxt, info);
                         // special input handling
-                        if (strncmp (prec, "04X", 3) == 0){ // HEX
+                        if ((lookup_input = find_lookup_input (ctxt))){ // configured key or label, see set_lookup ()
+                                value = lookup_input->value;
+                        } else if (strncmp (prec, "04X", 3) == 0){ // HEX
                                 int h;
                                 sscanf (ctxt, "%x", &h);
                                 value=(double)h;
@@ -972,19 +1002,6 @@ void Gtk_EntryControl::Set_Parameter(double Value, int flg, int usr2base){
                         } else if (ctxt[0] == 'C' || ctxt[0] == 'c'){ // Clear info
                                 set_info(NULL);
                                 value=unit->Usr2Base (&ctxt[1]);
-                                //
-                        } else if (ctxt[0] == 'N' || ctxt[0] == 'n'){ // XOPCD NOP
-                                set_info("NOP");
-                                value=0.;
-                        } else if (ctxt[0] == '>' || ctxt[0] == 'g'){ // XOPCD XGE, >
-                                set_info("XGE");
-                                value=1.;
-                        } else if (ctxt[0] == '<' || ctxt[0] == 'l'){ // XOPCD XLE, <
-                                set_info("XLE");
-                                value=2.;
-                        } else if (ctxt[0] == 'J' || ctxt[0] == 'j'){ // XOPCD JMP
-                                set_info("JMP");
-                                value=5.;
                         } else
                                 value=unit->Usr2Base (ctxt);
                 }
@@ -1015,8 +1032,35 @@ void Gtk_EntryControl::Set_Parameter(double Value, int flg, int usr2base){
                 }
                 if(ChangeNoticeFkt)
                         (*ChangeNoticeFkt)(this, FktData);
-        }
+        } else if (lookup_input)
+                Put_Value (); // value unchanged: replace the typed key by the regular text
 
+}
+
+void Gtk_EntryControl::set_lookup (const PCS_Lookup *table){
+        lookup = table;
+        update_tooltip ();
+        Put_Value (); // show label
+}
+
+void Gtk_EntryControl::update_tooltip (){
+        if (!lookup){
+                gtk_widget_set_tooltip_text (entry, refname);
+                return;
+        }
+        GString *tip = g_string_new (refname ? refname : "");
+        for (const PCS_Lookup *l = lookup; l->label; ++l){
+                if (tip->len)
+                        g_string_append_c (tip, '\n');
+                g_string_append_printf (tip, "%g: %s", l->value, l->label);
+                if (l->keys && l->keys[0]){
+                        g_string_append (tip, "  key:");
+                        for (const gchar *k = l->keys; *k; ++k)
+                                g_string_append_printf (tip, " %c", *k);
+                }
+        }
+        gtk_widget_set_tooltip_text (entry, tip->str); // plain text, so < and > are fine
+        g_string_free (tip, TRUE);
 }
 
 void Gtk_EntryControl::Set_NewValue (gboolean set_new_value){
@@ -1681,7 +1725,7 @@ GSList *Gtk_EntryControl::AddEntry2RemoteList(const gchar *RefName, GSList *remo
 		g_free (refname);
 	refname = g_strdup(RefName);
 	
-	gtk_widget_set_tooltip_text (entry, RefName);
+	update_tooltip ();
 
         if (pc_count == 0){
                 if (main_get_generate_pcs_gschema ())

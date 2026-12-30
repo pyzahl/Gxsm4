@@ -76,6 +76,16 @@ private:
 
 class Param_Control;
 
+// Optional value lookup ("cheat sheet") for entries holding a code or index, see Gtk_EntryControl::set_lookup ()
+// - label: shown behind the value, always derived from the current value
+// - keys:  any of these as first character typed selects the value, NULL if none. Typing the full label works also.
+// Terminate the table with label=NULL.
+typedef struct {
+        double value;
+        const gchar *label;
+        const gchar *keys;
+} PCS_Lookup;
+
 #define PARAM_CONTROL_ADJUSTMENT_LINEAR         0  // plain linear scale
 #define PARAM_CONTROL_ADJUSTMENT_LOG            1  // log scale, log_min = +lower-limit ... +upper-limit
 #define PARAM_CONTROL_ADJUSTMENT_LOG_SYM        2  // log scale, -upper-limit .. +/-log_min=lower_limit (=0) .. +upper_limit
@@ -101,6 +111,8 @@ class Param_Control{
 	void set_exclude(double V_ex_lo = 1e111, double V_ex_hi = 1e111);
 	void set_info (const gchar* Info);
 	const gchar *get_info (){ return info; };
+	const PCS_Lookup *find_lookup_value (double v);           // entry for value or NULL
+	const PCS_Lookup *find_lookup_input (const gchar *txt);   // entry for typed label or key or NULL
 	void set_adjustment_mode (int m, int magprefixshift = 0) {
                 mag_prefix_shift = magprefixshift;
                 // reset limits
@@ -205,6 +217,7 @@ class Param_Control{
 	gchar *refname;
 	gchar *prec;
 	gchar *info;
+	const PCS_Lookup *lookup = NULL; // optional value lookup table, not owned
 	int   mag_prefix_shift;
 	int   adj_mode;
         int log_mag_shift;
@@ -524,6 +537,10 @@ class Gtk_EntryControl : public Param_Control{
 		return FALSE;
 	};
 
+	// configure value lookup: labels, key shortcuts and tooltip. NULL: disable (default).
+	// The table is not copied and must stay valid. Call again after changing labels to refresh.
+	void set_lookup (const PCS_Lookup *table);
+	void update_tooltip ();
 	virtual void Put_Value();
 	virtual void Set_Parameter(double value=0., int flg=FALSE, int usr2base=FALSE);
 

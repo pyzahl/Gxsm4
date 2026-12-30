@@ -114,6 +114,15 @@ typedef union {
 
 
 
+// GVP Vector Extension operation codes: labels and key shortcuts for the OP entries
+static const PCS_Lookup xopcd_lookup[] = {
+        { 0., "NOP", "nN"  },
+        { 1., "XGE", ">gG" },
+        { 2., "XLE", "<lL" },
+        { 5., "JMP", "jJ"  },
+        { 0., NULL,  NULL  }
+};
+
 // helper func to assemble mux value from selctions
 guint64 __GVP_selection_muxval (int selection[6]) {
         guint64 mux=0;
@@ -2251,6 +2260,7 @@ void RPSPMC_Control::create_folder (){
                 bp->set_label_width_chars (4);
                 GSList *EC_vpc_ext_list=NULL;
 		bp->grid_add_ec (NULL, Unity, &GVPX_opcd[k],   0.,  5.,  ".0f", "gvp-xopcd", k); //
+                bp->ec->set_lookup (xopcd_lookup);
                 if (k == (N_GVP_VECTORS-1)) bp->init_ec_array ();
                 EC_vpc_ext_list = g_slist_prepend( EC_vpc_ext_list, bp->input);
 		bp->grid_add_ec (NULL, Unity, &GVPX_rchi[k],   0., 14.,  ".0f", "gvp-xrchi", k); //

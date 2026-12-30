@@ -513,7 +513,7 @@ Check \gui{VX} on the row (configure mode). Four more columns appear (add the ro
   Column & Name & Remote id & Meaning \\
   \midrule
   \gui{OP} & \texttt{X-OPCD} & \texttt{dsp-gvp-xopcd} & operation code (next table) \\
-  \gui{CI} & \texttt{X-RCHI} & \texttt{dsp-gvp-xrchi} & number of the signal to watch, 0 to 13 \\
+  \gui{CI} & \texttt{X-RCHI} & \texttt{dsp-gvp-xrchi} & channel number of the signal to watch, 0 to 13 (table below) \\
   \gui{VAL} & \texttt{X-CMPV} & \texttt{dsp-gvp-xcmpv} & limit, in volts at the FPGA, at most $\pm 5$ \\
   \gui{JR} & \texttt{X-JMPR} & \texttt{dsp-gvp-xjmpr} & where to go, relative to this row \\
   \bottomrule
@@ -595,29 +595,65 @@ whatever \gui{points} says, so give such a row at least five points.
   \label{fig:gvp:xopc}
 \end{figure}
 
-\paragraph{The limit.} \gui{VAL} is not in the units of the plot. Convert it:
+\paragraph{The signal: channel number CI.} \gui{CI} counts the measured signals in the order of the \tab{Graphs} tab
+(figure~\ref{fig:gvp:hs:graphs}). It starts with 0 at \gui{XS-Mon}, the top of the \emph{second} column, goes down to \gui{IN4}, and continues
+with the six multiplexer slots at the top of the third column. The first column (\gui{Index}, \gui{Time}, \ldots, \gui{FM}) is made by the GVP
+itself and cannot be watched.
 
 \begin{center}
 \small
-\begin{tabularx}{\linewidth}{llL}
+\begin{tabularx}{\linewidth}{rllL}
   \toprule
-  CI & Signal & VAL \\
+  CI & \tab{Graphs} tab & Signal & VAL (volts at the FPGA) \\
   \midrule
-  0, 1 & \gui{XS-Mon}, \gui{YS-Mon} & output voltage \\
-  2 & \gui{ZS-Topo} & output voltage, sign opposite to the plot \\
-  3 & \gui{Bias-Mon} & voltage at the output, before an external bias amplifier or divider \\
-  4 & \gui{Current} & current $\times$ gain of the preamplifier: 0.5\,nA at $10^9$\,V/A is 0.5 \\
-  5 & \gui{IN2-RF-FIR} & voltage $\times$ 5 \\
-  6, 7 & \gui{IN3}, \gui{IN4} & input voltage \\
-  8 to 13 & the six signals of the GVP MUX & depends on the signal: \\
-    & \quad\gui{dFrequency} & Hz $\times\ 3.277\cdot10^{-4}$ ($-2$\,Hz is $-0.000655$) \\
-    & \quad\gui{Excitation} & mV $\times\ 0.005$ \\
-    & \quad\gui{Amplitude} & mV $\times\ 1.953\cdot10^{-5}$ \\
-    & \quad\gui{Phase} & degrees $\times\ 8.52\cdot10^{-5}$ \\
-    & \quad lock-in magnitude, X, Y & V $\times$ 1 \\
+  0 & column 2, row 1 & \gui{XS-Mon} & X output voltage \\
+  1 & column 2, row 2 & \gui{YS-Mon} & Y output voltage \\
+  2 & column 2, row 3 & \gui{ZS-Topo} & Z output voltage, sign opposite to the plot \\
+  3 & column 2, row 4 & \gui{Bias-Mon} & voltage at the output, before an external bias amplifier or divider \\
+  4 & column 2, row 5 & \gui{Current} & current $\times$ gain of the preamplifier: 0.5\,nA at $10^9$\,V/A is 0.5 \\
+  5 & column 2, row 6 & \gui{IN2-RF-FIR} & input voltage $\times$ 5 \\
+  6 & column 2, row 7 & \gui{IN3-AD463-24-CHA} & input voltage \\
+  7 & column 2, row 8 & \gui{IN4-AD463-24-CHB} & input voltage \\
+  \midrule
+  8 & column 3, row 1 & MUX slot 1 (\gui{dFrequency}) & depends on the selected signal, see the next table \\
+  9 & column 3, row 2 & MUX slot 2 (\gui{Excitation}) & \quad '' \\
+  10 & column 3, row 3 & MUX slot 3 (\gui{Phase}) & \quad '' \\
+  11 & column 3, row 4 & MUX slot 4 (\gui{Amplitude}) & \quad '' \\
+  12 & column 3, row 5 & MUX slot 5 (\gui{dFreq-Control}) & \quad '' \\
+  13 & column 3, row 6 & MUX slot 6 (free choice) & \quad '' \\
   \bottomrule
 \end{tabularx}
 \end{center}
+
+The names in brackets are the usual selection. \gui{CI} 8 to 13 mean the \emph{slot}, not the signal: they watch whatever is selected there when
+the program runs. If you change a selector, check \gui{CI} and \gui{VAL} of your program. The rows below \gui{IN4} (\gui{S15}, \gui{S16}),
+\gui{Time-Mon} and the two high speed sources have no number. The entry also accepts 14, but the FPGA then compares with 0.
+
+\paragraph{The limit for the MUX signals.} \gui{VAL} is not in the units of the plot. Multiply the value you read in the plot by this factor:
+
+\begin{center}
+\small
+\begin{tabularx}{\linewidth}{Lll}
+  \toprule
+  Signal selected in the slot & Plot unit & VAL = plot value $\times$ \\
+  \midrule
+  \leavevmode\gui{dFrequency} & Hz & $3.277\cdot10^{-4}$ ($-2$\,Hz is $-0.000655$) \\
+  \leavevmode\gui{Excitation}, \gui{17-HTD-Amplitude} & mV & 0.005 \\
+  \leavevmode\gui{Phase}, \gui{19-HTD-Phase} & degrees & $8.52\cdot10^{-5}$ \\
+  \leavevmode\gui{Amplitude} & mV & $1.953\cdot10^{-5}$ \\
+  \leavevmode\gui{dFreq-Control} & mV & 0.001 \\
+  \leavevmode\gui{05-IN1-RF-FBW} & mV & 0.005 \\
+  \leavevmode\gui{06-IN1-RF-FIR}, \gui{07-IN2-RF-FBW} & V & 5 \\
+  \leavevmode\gui{09-LockIn-Phase} & degrees & 0.0218 \\
+  \leavevmode\gui{20-Z-OUT} & B (DAC steps) & $9.54\cdot10^{-6}$ \\
+  all others: lock-in magnitude, X, Y, \ldots, \gui{11-IN4-FIR}, \gui{18-HTD-UKelvin}, \gui{21-ZS-BQ-Out} & as shown & 1 \\
+  \bottomrule
+\end{tabularx}
+\end{center}
+
+\paragraph{Which value is compared.} X, Y and bias (\gui{CI}~0, 1, 3) are compared as they are at that moment. All other channels are compared with
+the same average that is recorded, and since the FPGA code of 28 December 2026 this is the average of the last \emph{finished} point. A signal
+that passes the limit is therefore noticed one to two points later. For a fast stop, use many points per second on this row; for a noisy signal, use fewer.
 
 The signal need not be checked as a \gui{Source}, but record it anyway to see what happened. The current keeps its sign:
 for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
@@ -635,7 +671,7 @@ for a negative current use \gui{OP}~2 with a negative \gui{VAL}.
     that time. \\
   If / else & test with \gui{JR}~$\ge 2$, and an \gui{OP}~5 row that skips the other branch (section~\ref{sec:gvp:ex:branch}) \\
   Leave a loop & test on a row inside the loop, \gui{JR} to the row behind the one with \gui{Nrep} \\
-  End the program & \gui{JR} to the first empty row. Do this only if bias, Z and feedback are already as they should be at the end. \\
+  End the program & \leavevmode\gui{JR} to the first empty row. Do this only if bias, Z and feedback are already as they should be at the end. \\
   \bottomrule
 \end{tabularx}
 \end{center}
