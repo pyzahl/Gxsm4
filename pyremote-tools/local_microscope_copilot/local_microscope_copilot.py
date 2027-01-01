@@ -218,6 +218,8 @@ GVP_EXECUTE_TOOLS = {"execute_loaded_gvp"}
 
 
 class LocalMicroscopeCopilot:
+    """Command-line copilot: turns a request into checked action steps and runs them (see __init__ for the parameters)."""
+
     def __init__(self, config, assume_yes=False):
         """Create the copilot with an action runner, navigation and activity controllers.
 

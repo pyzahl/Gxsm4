@@ -44,7 +44,21 @@ NOTES = (
 
 
 def text(slide, x, y, w, h, runs, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP):
-    """runs: list of paragraphs, each a list of (text, size_pt, bold, color)"""
+    """Add a text box.
+
+    Args:
+        slide (pptx.slide.Slide): slide.
+        x (float): left edge (inch).
+        y (float): top edge (inch).
+        w (float): width (inch).
+        h (float): height (inch).
+        runs (list[list[tuple[str, float, bool, RGBColor]]]): paragraphs, each a list of (text, size pt, bold, color).
+        align (PP_ALIGN, optional): paragraph alignment. Defaults to left.
+        anchor (MSO_ANCHOR, optional): vertical anchor. Defaults to top.
+
+    Returns:
+        pptx.shapes.autoshape.Shape: the text box.
+    """
     tb = slide.shapes.add_textbox(Inches(x), Inches(y), Inches(w), Inches(h))
     tf = tb.text_frame
     tf.word_wrap = True
@@ -64,6 +78,20 @@ def text(slide, x, y, w, h, runs, align=PP_ALIGN.LEFT, anchor=MSO_ANCHOR.TOP):
 
 
 def arrow(slide, x1, y1, x2, y2, color, width=2.0):
+    """Add a straight arrow.
+
+    Args:
+        slide (pptx.slide.Slide): slide.
+        x1 (float): start x (inch).
+        y1 (float): start y (inch).
+        x2 (float): end x (inch), with the arrow head.
+        y2 (float): end y (inch).
+        color (RGBColor): line color.
+        width (float, optional): line width (pt). Defaults to 2.0.
+
+    Returns:
+        pptx.shapes.connector.Connector: the arrow.
+    """
     c = slide.shapes.add_connector(MSO_CONNECTOR.STRAIGHT, Inches(x1), Inches(y1), Inches(x2), Inches(y2))
     c.line.color.rgb = color
     c.line.width = Pt(width)
@@ -76,6 +104,25 @@ def arrow(slide, x1, y1, x2, y2, color, width=2.0):
 
 
 def box(slide, x, y, w, h, fill, line, lines, size=10, color=WHITE, bold=False, shape=MSO_SHAPE.ROUNDED_RECTANGLE):
+    """Add a filled shape with centered text.
+
+    Args:
+        slide (pptx.slide.Slide): slide.
+        x (float): left edge (inch).
+        y (float): top edge (inch).
+        w (float): width (inch).
+        h (float): height (inch).
+        fill (RGBColor | None): fill color; None = transparent.
+        line (RGBColor): outline color.
+        lines (list[str]): text, one paragraph per entry.
+        size (float, optional): font size (pt). Defaults to 10.
+        color (RGBColor, optional): text color. Defaults to WHITE.
+        bold (bool, optional): bold text. Defaults to False.
+        shape (MSO_SHAPE, optional): shape. Defaults to a rounded rectangle.
+
+    Returns:
+        pptx.shapes.autoshape.Shape: the shape.
+    """
     s = slide.shapes.add_shape(shape, Inches(x), Inches(y), Inches(w), Inches(h))
     if fill is None:
         s.fill.background()
@@ -100,6 +147,11 @@ def box(slide, x, y, w, h, fill, line, lines, size=10, color=WHITE, bold=False, 
 
 
 def main():
+    """Build the slide and write OUT.
+
+    Returns:
+        None.
+    """
     prs = Presentation()
     prs.slide_width, prs.slide_height = Inches(13.333), Inches(7.5)
     slide = prs.slides.add_slide(prs.slide_layouts[6])        # blank

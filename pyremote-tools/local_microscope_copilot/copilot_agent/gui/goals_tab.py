@@ -612,6 +612,7 @@ def build_goal_controls(gr, backend, ag_folder, ag_backend):
             - list[gradio.Component]: [sg_text, sg_plan, sg_disc, sg_chat, sg_verdict], the outputs of goal_load.
     """
     import spm_goals as G
+    import spm_library as LIB
     goals = backend.goal_choices()
     g0 = goals[1] if len(goals) > 1 else "(none)"
     i_text, i_plan, i_disc, i_msgs, i_verd = "", "", ([], None), [], ([], None)
@@ -655,6 +656,18 @@ def build_goal_controls(gr, backend, ag_folder, ag_backend):
                     with gr.Column(scale=1):
                         sg_ref_note = gr.Textbox(label="What is it? (note)", lines=2)
                         sg_attach = gr.Button("Attach")
+            with gr.Tab("Notes"):
+                gr.Markdown("**What the agent learned itself.** It reads these notes as advice; they never change a rule or a limit. "
+                            "Please confirm good ones and mark wrong ones.")
+                sg_notes = gr.Markdown(value=LIB.notes_md())
+                with gr.Row():
+                    sg_note_in = gr.Textbox(label="Number (n3), or a new note in your words", scale=3)
+                    sg_note_ok = gr.Button("Confirm", scale=1)
+                    sg_note_bad = gr.Button("Wrong", scale=1)
+                    sg_note_add = gr.Button("Add as new note", scale=1)
+                    sg_note_load = gr.Button("Reload", scale=1)
+                sg_conf = gr.Checkbox(value=G.confidential(), label="Confidential mode: nothing is sent to an external model")
+                sg_conf_md = gr.Markdown(value=G.external_summary())
             with gr.Tab("Plan"):
                 gr.Markdown("**plan.md**: drafted by the agents from the goal, the discussions and the attachments; edit "
                             "it here and save. The YAML block (steps, tests, interrupts) is what the code runs; "
@@ -718,6 +731,35 @@ def build_goal_controls(gr, backend, ag_folder, ag_backend):
                        [sg_goal, sg_disc, sg_in, ag_backend], [sg_chat, sg_in])
     sg_note.click(lambda g, d, m, b: backend.goal_chat_turn(g, d, m, "note", b), [sg_goal, sg_disc, sg_in, ag_backend],
                   [sg_chat, sg_in])
+    def _note(word, text):
+        """Run one note command and show the notes.
+
+        Args:
+            word (str): "ok", "wrong" or " " (new note).
+            text (str): note number or text.
+
+        Returns:
+            tuple[str, str, str]: (notes table, reply, emptied input box).
+        """
+        msg = backend.agent_library_command(f"note {word} {text}".replace("  ", " ")) if word and (text or "").strip() else ""
+        return LIB.notes_md(), msg, ""
+
+    def _conf(on):
+        """Switch the confidential mode.
+
+        Args:
+            on (bool): wanted state.
+
+        Returns:
+            tuple[bool, str]: (state that is really set, what was sent so far).
+        """
+        md = backend.agent_library_command("confidential " + ("on" if on else "off"))
+        return G.confidential(), md
+    sg_note_ok.click(lambda t: _note("ok", t), sg_note_in, [sg_notes, sg_status, sg_note_in])
+    sg_note_bad.click(lambda t: _note("wrong", t), sg_note_in, [sg_notes, sg_status, sg_note_in])
+    sg_note_add.click(lambda t: _note(" ", t), sg_note_in, [sg_notes, sg_status, sg_note_in])
+    sg_note_load.click(lambda: (LIB.notes_md(), G.confidential(), G.external_summary()), None, [sg_notes, sg_conf, sg_conf_md])
+    sg_conf.input(_conf, sg_conf, [sg_conf, sg_conf_md])
     sg_attach.click(backend.goal_attach, [sg_goal, sg_disc, sg_files, sg_paste, sg_ref_note],
                     [sg_status, sg_chat, sg_files, sg_paste, sg_ref_note])
     sg_draft.click(lambda g, b: backend.goal_plan_draft(g, "local", b), [sg_goal, ag_backend], [sg_plan, sg_status])

@@ -1,6 +1,7 @@
 ---
 title: Operator practice and strategy
 compact: true
+topics: [explore]
 ---
 # Operator practice and strategy
 
@@ -30,6 +31,7 @@ compact: true
   molecules), not blind repeats or mosaics. (operator, 2026-12-03)
 
 ## Scan geometry and speed (operator, 2026-12-08; code: spm_scan_policy.py)
+<!-- topics: explore, afm -->
 - STM frames up to 4000 x 4000 A are possible (take long); points as required (range / pixel); coarser pixels for big
   maps. STM pixel down to about 0.7 A is reasonable, finer is hardly useful -- that needs AFM.
 - Before every agent scan: Auto Save must be ON (else the scan is not saved) and Scan Repeat OFF (else the scan
@@ -46,6 +48,7 @@ compact: true
   neighbouring molecules meet are the interesting ones.
 
 ## Mode-switch macros (operator hotkeys, PyRemote action scripts)
+<!-- topics: afm -->
 - Shift-F4 (sf4.py), STM -> constant-height AFM: average Z over about 1 s, set it as the Z-pos reference,
   fast-return 3, current-level limit 0.1 nA (protection), bias 1 mV, scan speed 20 A/s. Tip must be on top of a
   molecule when switching.
@@ -75,6 +78,7 @@ compact: true
   Not for 'separate' pairs: their gap point is bare substrate, a Shift-F4 Z ref there would be too low.
 
 ## HR-AFM approach (operator, 2026-12-03)
+<!-- topics: afm -->
 1. Shift-F4 over a molecule (constant height, 1 mV).
 2. Scan over the molecule and step Z down slowly (10-20 pm) until the dF contrast looks right.
    Z check (operator, 2026-12-12): Shift-F4 must run with the tip OVER the molecule, so its start Z = the STM
@@ -97,6 +101,15 @@ compact: true
    height to avoid a crash. Z lifts = the tip is at the limit there (streaky dF lines over that molecule). dF is the
    image; its background drifting more negative = tip creeping closer, so the current over molecules rises.
    Often done in SLS mode (sub-window inside an STM frame, for context around it).
+8. Z approach stop rule (operator, 2026-12-14): stop Z down when a FEW PEAK current readings exceed ~70 pA (not the
+   median). The RPSPMC current monitor in shared memory reads low by ~2-3x (30 pA shown while GXSM showed ~80 pA;
+   2-5 pA at a 10 pA STM setpoint): the agent calibrates it at the AFM-mode step (STM feedback on, real current =
+   setpoint). 12-14 example: Shift-F4 Z ref -296.63 A (= ribbon top in STM), current rose from ~110 pm down, the
+   intended stop (50-60 pA real) at ~165 pm, the 0.1 nA level limiter held Z from ~180 pm. A Z ref far below that
+   point (approach repeated: -6 A) is only held by the limiter -- never continue lowering on a flat current.
+
+## HR-AFM: patches, SLS windows, tip paths (operator, 2026-12-09 to 12-17)
+<!-- topics: afm -->
 6. Patching around strongly interacting parts (advanced, operator, 2026-12-09, scan 584): a non-planar (3D,
    not cyclized) part of a molecule sticks up and interacts strongly with the CO -- in dF it shows as streaky,
    smeared rows and black/white blobs, the current level gets hit, and the CO is at risk. The flat, cyclized part
@@ -104,6 +117,20 @@ compact: true
    several small SLS patches placed AROUND the 3D part (patchwork), each at a height that suits its area, instead
    of one frame over everything. For planning: keep AFM frames off a protruding part, or scan it farther away
    (higher Z) in its own patch; streaky rows in one patch = move the patch or retract, not "bad tip".
+8a. SLS frame budget and tip paths (operator, 2026-12-17):
+   - SLS is fine in many cases, but mind the full stored image size in pixels. GXSM has no limit, but avoid a lot
+     of unused area around the SLS window: e.g. a 256 A frame at 0.125 A/px = 2048 x 2048 px stored per channel
+     for a ~80 A window. Size the frame (or the pixel count) so the window fills a fair part of it.
+   - The agent knows every frame and pixel to sub-pixel precision (history), so it can often skip SLS entirely
+     and image a plain small frame at the target. Stitching or registering it later is no problem for the agent.
+     SLS is mainly "human friendly": one picture with context, and patching AROUND areas to be avoided
+     (protruding / strongly interacting parts, see 6.) into ONE image instead of stitching.
+   - Tip path: starting a scan or SLS window sends the tip in a DIRECT LINE to the scan start, and in constant
+     height it can hit areas to be avoided on the way. Navigate the tip to near the scan start first, step by
+     step over safe linear segments (point to point, around tall molecules / clusters / hazards), then start.
+
+## HR-AFM: worked example and tuning from the image (operator, 2026-12-12 to 12-14)
+<!-- topics: afm -->
 7. Worked example, CO tip -> best HR-AFM image (operator, 2026-12-12, reconstructed from the scan headers):
    - CO tip seen in the agent's last STM zoom frame (200 A, 1 A/px, 100 mV / 10 pA). The operator did NOT move:
      same frame, same offset, no new survey -- a CO tip is short-lived, use it where it is.
@@ -127,23 +154,6 @@ compact: true
      STM frame. Advantages of SLS over a new zoom frame: the STM context stays, the whole object or other parts can
      be selected next, and critical areas can be patched around into ONE image (several windows, see 6.).
      Patch planning by the agent: not yet (operator does it).
-8a. SLS frame budget and tip paths (operator, 2026-12-17):
-   - SLS is fine in many cases, but mind the full stored image size in pixels. GXSM has no limit, but avoid a lot
-     of unused area around the SLS window: e.g. a 256 A frame at 0.125 A/px = 2048 x 2048 px stored per channel
-     for a ~80 A window. Size the frame (or the pixel count) so the window fills a fair part of it.
-   - The agent knows every frame and pixel to sub-pixel precision (history), so it can often skip SLS entirely
-     and image a plain small frame at the target. Stitching or registering it later is no problem for the agent.
-     SLS is mainly "human friendly": one picture with context, and patching AROUND areas to be avoided
-     (protruding / strongly interacting parts, see 6.) into ONE image instead of stitching.
-   - Tip path: starting a scan or SLS window sends the tip in a DIRECT LINE to the scan start, and in constant
-     height it can hit areas to be avoided on the way. Navigate the tip to near the scan start first, step by
-     step over safe linear segments (point to point, around tall molecules / clusters / hazards), then start.
-8. Z approach stop rule (operator, 2026-12-14): stop Z down when a FEW PEAK current readings exceed ~70 pA (not the
-   median). The RPSPMC current monitor in shared memory reads low by ~2-3x (30 pA shown while GXSM showed ~80 pA;
-   2-5 pA at a 10 pA STM setpoint): the agent calibrates it at the AFM-mode step (STM feedback on, real current =
-   setpoint). 12-14 example: Shift-F4 Z ref -296.63 A (= ribbon top in STM), current rose from ~110 pm down, the
-   intended stop (50-60 pA real) at ~165 pm, the 0.1 nA level limiter held Z from ~180 pm. A Z ref far below that
-   point (approach repeated: -6 A) is only held by the limiter -- never continue lowering on a flat current.
 9. Further Z tuning from the AFM image itself (operator's 2022 auto-AFM script, ~/BNLBox2T/auto-afm-AI___life.py):
    - Z ref from STM over the molecule: averaged Z on a 3 x 3 grid (2 A spacing) around the centre at 20 mV / 50 pA,
      then constant height with current level ~70 pA (setpoint 0.99 x level) and a very slow servo (CI 3, CP 0);
@@ -164,6 +174,7 @@ compact: true
    operator saw it ("nice and dark, ring hints").
 
 ## STS (bias spectroscopy) (operator, 2026-12-30)
+<!-- topics: afm -->
 - Before an STS run, set the bias by hand to the STS START voltage (feedback on) and let Z settle, then execute. Not
   required, but recommended: safest and most stable, no guess work about the start height, and faster, because the
   initial ramp has nothing left to do. Set the scan bias back afterwards.
@@ -179,6 +190,7 @@ compact: true
   the bias sign by hand, do not stop near 0 V. Do not use exactly 0 V as start or end.
 
 ## GVP position and leftover offsets (operator, 2026-12-30; RPSPMC)
+<!-- topics: tip, afm -->
 - The GVP position (U, X, Y, Z, A, B, AM, FM) is normally all 0 before and after a program. It is always added: U to the
   set bias, Z to the Z servo output; X, Y are the scan position (0,0 = scan center, before rotation and offset).
 - After an abort, a non-zero sum or a conditional stop the offset STAYS (on purpose: no unexpected jump), and the next
@@ -191,6 +203,7 @@ compact: true
 - Check for an offset after every aborted dip/GVP, before the next scan or tip action.
 
 ## CO
+<!-- topics: co -->
 - CO pickup often happens by itself: good tip, clean surface, less-coordinated CO after a fresh dose, scanning at
   10 pA / 100 mV; lowering the bias to 70-80 mV can help. (operator, 2026-12-04)
 - CO-tip indicator: CO molecules on Au(111) appear as tiny spots WITH A HALO (ring) only with a CO-terminated tip;
@@ -221,6 +234,7 @@ compact: true
   are often of different places.
 
 ## Tip killers: tall clusters at ribbon junctions (operator example, 2026-12-14)
+<!-- topics: explore, tip -->
 Tall compact clusters (5-6 A, 50-90 A wide; ribbons often radiate from them like a star, i.e. nucleation
 sites) are tip killers. The tip changes when it passes over one: in a topography survey (2.25 A/px, 900 A)
 the row median steps by about -1.2 A within 3 rows right at the cluster's row, and below it the ribbons are
@@ -234,6 +248,7 @@ blurrier (lateral pixel gradient drops about 15-20 %). A CO tip will almost alwa
   2026-12-14). Accept it and record it: the signature is the Z step at the cluster row plus less sharp STM after it.
 
 ## Cryostat: LHe level and refill cycle (operator, 2026-12-15)
+<!-- topics: co, afm -->
 - The LHe level is logged as "LHe Fill Height" in metres, in the same InfluxDB as the head temperature.
 - Full is about 0.52-0.55 m, roughly 10 L (about 21 L per metre on average). Boil-off is about 0.03 m per day
   when very full and 0.035-0.05 m per day lower down. Full to 0.1 m takes about 12 days in winter and 9-10 days
@@ -246,10 +261,12 @@ blurrier (lateral pixel gradient drops about 15-20 %). A CO tip will almost alwa
   drift in the first scans: prefer a re-check frame before long or zoomed scans.
 
 ## SLS needs a freshly scanned frame (operator, 2026-12-16)
+<!-- topics: afm, explore -->
 With an older scan *loaded from file* as the template, the SLS entries (Xs/Xn/Ys/Yn) were set correctly but
 ignored: the scan program written to the hardware was full frame (ProbeVector pc01 n = Nx, REP rep = Ny).
 With a newly scanned image in the channel, the same SLS settings worked. Before an SLS scan, make sure the
 reference frame was scanned in this session (not loaded); verify via the ProbeVector lines (n / rep = Xn / Yn).
 
 ## GXSM crash on icon theme reload (2026-12-16)
+<!-- topics: none -->
 GXSM4 can crash (SIGSEGV) when the desktop icon theme reloads, for example after a package install that writes to /usr/share/icons, a theme change, or possibly a remote-desktop login. A running scan is then lost; only the last partial AutoSave survives. If GXSM disappears suddenly, check for such an event before suspecting the hardware. Avoid software installs while a scan runs.

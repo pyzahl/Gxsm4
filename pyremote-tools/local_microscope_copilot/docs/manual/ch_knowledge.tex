@@ -2,8 +2,8 @@
 \label{ch:knowledge}
 
 The agent knows only what is written down. What you teach it goes into Markdown files that you can read, correct
-and keep under version control. There is no hidden learning: a model's suggestion becomes knowledge only when you
-move it into a file.
+and keep under version control. Olli also keeps notes of its own (section~\ref{sec:notes}). There is no hidden learning: you can read every
+note, and you decide which ones are right.
 
 \section{Where the knowledge lives}
 \begin{tabularx}{\linewidth}{@{}l l L@{}}
@@ -18,8 +18,7 @@ move it into a file.
   \file{knowledge/procedures/*.md} & operator & procedures, such as the CO tip; one \cmd{\#\# Substrate: <name>}
     section per substrate \\
   \file{knowledge/samples/*.md} & operator & facts of one sample, included when a goal lists it; not published \\
-  \file{knowledge/proposed.md} & the models & candidates; you move the good ones into a topic file and delete the
-    rest \\
+  \file{agent/notes/olli.md} & Olli & its own notes, new until you confirm them; not published \\
   \bottomrule
 \end{tabularx}
 
@@ -32,8 +31,74 @@ can be edited in the GUI too: \gui{Agent knowledge files (agent/*.md)}, \gui{Loa
   files: their text can be sent to an online model when you enable one.
 \end{weadvise}
 
-A topic file with \key{compact: true} in its front matter gives only its \emph{Key points} section to the local
-model, which has a small context; the large model gets all files in full.
+\subsection*{Sections and topics}
+A file is cut at its \cmd{\#\#} headings. Each section belongs to one or more of four topics: \key{tip}, \key{co}, \key{afm} and
+\key{explore}. The line \key{topics: [tip]} in the front matter holds for the whole file; a line
+\cmd{<!-{}- topics: co, afm -{}->} right under a heading changes it for that section. A model gets a section in full or not at all.
+Keep one subject per section, with a heading that says what is inside, and below about 3000 characters.
+\code{\coderef{spm_library.py}{sections, select, guess_topics}}
+
+\section{When the files are used}
+\label{sec:whenused}
+The files work in two ways. \textbf{The code} reads exact values from them, such as limits and the \cmd{co\_pick} blocks. \textbf{A
+model} gets parts of their text in its prompt. For some questions the local model chooses these parts itself (\emph{look-up}, below).
+
+\begin{tabularx}{\linewidth}{@{}l l L@{}}
+  \toprule
+  \textbf{Step} & \textbf{Reader} & \textbf{What is used} \\
+  \midrule
+  discussion & model & rules in full, look-up, goal, plan, discussion; the large model gets the full files \\
+  plan draft & model & the same, with the key points of all topic files instead of the look-up \\
+  next move after a scan & code & the steps, tests and interrupts of \file{plan.md} \\
+  second opinion on it & model & rules, the topics of the offered moves, look-up \\
+  CO pickup & code & the blocks of \file{co\_tip.md} \\
+  CO check of a scan & model & the picture, rules, the sections on CO and then on the tip, up to 15\,000 characters \\
+  typed command, AFM & code & names, limits and guards of \file{sequence\_commands.md} \\
+  a job is stuck & model & the facts, the options, the topic of the failure, look-up \\
+  \bottomrule
+\end{tabularx}
+
+\subsection*{Look-up: the model chooses what it reads}
+The local model first gets the question and a table of contents: all sections, its own notes, and the offer to search the
+notebook, the discussions and the job reports of the goal. It names what it wants to read, and may look a second time.
+The key points of the main topic are always included, and the rules are always complete. If the model names nothing useful, the
+topic decides. \file{logs/library.jsonl} shows what was read for which question; in a discussion it is also written under the answer.
+\code{\coderef{spm_library.py}{consult, search, pick_prompt}}
+
+\section{Olli's own notes}
+\label{sec:notes}
+Olli writes down lessons by itself:
+\begin{itemize}
+  \item after a failed step in a job, whether the remedy helped. This is counted by the code, without a model;
+  \item after a job with problems, at most two lessons from the local model;
+  \item a lesson that a model adds to its answer, and \key{KNOWLEDGE:} lines from a discussion.
+\end{itemize}
+
+A note starts as \emph{new}. Models see it marked as not confirmed, with the number of times it was seen. Please look through the new
+notes now and then, in the tab \gui{Notes} of the job planning or with these commands:
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \cmd{notes} & list all notes \\
+  \cmd{note ok n3} & confirm note 3 \\
+  \cmd{note wrong n3} & no model sees it again, and it is not learned a second time \\
+  \cmd{note afm: <text>} & your own note, confirmed at once; the topic is optional \\
+  \bottomrule
+\end{tabularx}
+
+\begin{caution}[Notes are advice]
+  A note cannot change a rule or a limit: these are in \file{instructions.md} and in the code. A model note with a number that is
+  not in the facts is refused. At most 80 unconfirmed notes are kept; then the oldest one goes. Move a note that has proven itself
+  into a topic file.
+\end{caution}
+\code{\coderef{spm_library.py}{add_note, set_note, learn_prompt},\quad \coderef{copilot_agent/job.py}{_ag_order_lesson, _ag_order_learn}}
+
+\subsection*{Does Olli remember?}
+A model never learns from use: each question is a new prompt. What looks like memory is kept by the code in files: the state of the
+goal (map, candidates, tip), the ledger with every decision and its reason, the discussion, and past dips with their result. Claude
+Code, the online assistant used for development, has its own memory files, but Olli cannot see them. What it learns with you must
+be written into the files of this chapter.
+\code{\coderef{spm_goals.py}{knowledge_text, goal_context, build_prompt}}
 
 \section{Procedure blocks the code executes}
 \label{sec:corules}
@@ -125,6 +190,29 @@ levelled off after 1.1\,\AA, but the contaminated tip levelled off too, after ab
   Building vibration or a storm can look like an unstable tip. Check the noise before you condition the tip: a dip cannot
   repair it and may make a good tip worse. The copilot does not check this for you yet.
 \end{tip}
+
+\begin{tip}[Rule out coarse pixels too]
+  At 2.25\,\AA\ per pixel a CO tip showed only plain dark dots; at 1\,\AA\ the ring with the bright centre was there. Judge
+  the tip only on images with 1\,\AA\ per pixel or finer.
+\end{tip}
+
+\section{Before a long AFM image}
+These points come from AFM sessions at the end of December 2026. Olli has them in
+\file{knowledge/procedures/co\_tip.md} and \file{tip\_diagnostics.md}.
+\begin{itemize}
+  \item \textbf{Creep.} Repeat the same STM frame and compare Z at the same spot. Below 10\,pm/h is enough to start; for a long
+    image aim at 1\,pm/h. One frame alone cannot tell creep from tilt.
+  \item \textbf{Noise.} Is it the same on bare metal and on the molecule? Then it comes from outside or from the electronics,
+    not from the tip.
+  \item \textbf{A bright bump in STM} may be electronic and not a real height. A fast, coarse AFM frame 0.2\,\AA\ inside the dF
+    minimum shows it: a high current without a bright dF spot is electronic.
+  \item \textbf{Current.} Expect it to grow about three times over the next 0.25\,\AA, and set the guard for that.
+  \item \textbf{Hours-long images.} Note the current on Au and the highest current on the ribbon at the start. Both must stay
+    the same within the noise. If they change by more than 25\,\% up or down, follow with the Z setpoint in slow, small steps.
+    A sudden change is not creep: look at the tip first.
+  \item \textbf{After a shock or a jump}, repeat an earlier STM frame first. The CO is often still there.
+\end{itemize}
+For a bad tip, \file{knowledge/procedures/tip\_recovery.md} lists the steps from the gentlest to the strongest.
 
 \section{Your judgement as data}
 Everything you tell the agent is kept with the goal: steer commands and advice in the discussion, verdicts and

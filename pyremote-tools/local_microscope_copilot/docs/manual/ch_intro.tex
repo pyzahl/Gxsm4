@@ -4,8 +4,8 @@
 The Local Microscope Copilot sits next to a running GXSM4 session and helps with the repetitive part of scanning
 probe work: it watches every scan as it comes in, keeps a map of where the tip has been and what it found, tunes the
 tip on clean ground, and plans the next scan toward a goal you set. It runs on the microscope computer, in a
-browser page, and it uses a local language model (Ollama) only where a model helps: in the discussion with you, and
-as a second opinion in the background.
+browser page, and it uses language models only where a model helps: in the discussion with you, as a second opinion in
+the background, and to choose the next step when a job gets stuck. The models advise; only the code acts.
 
 The copilot never takes the microscope away from you. Every step that moves the tip or changes a setting goes
 through the same gates: a control level, an arm checkbox, and for larger actions your click. One button,
@@ -32,6 +32,12 @@ through the same gates: a control level, an arm checkbox, and for larger actions
   \item[CO tip]
     A tip that has picked up a single CO molecule. It gives the bond contrast of high-resolution AFM. In STM it
     shows itself by a halo around the CO spots on the surface.
+  \item[Job]
+    One sentence such as ``see the marked spot, get a CO tip and make the best AFM image''. Olli shows what it understood,
+    waits for your \cmd{job go} and then works until the image is there (section~\ref{sec:jobs}).
+  \item[dF minimum]
+    When the tip comes down at constant height, dF first falls and then rises again. The lowest point is the height
+    reference for AFM; bonds become visible from there inward.
   \item[Knowledge base]
     Markdown files in \file{agent/knowledge/}: what the operator taught the agent about the instrument, the tip,
     the data and the procedures. The agent reads them fresh each time it needs them.
@@ -93,7 +99,7 @@ The control levels gate what the copilot may do:
   0 & monitoring only: readbacks, dF, scans read from disk \\
   1 & basic operation within the default safety margins: start and stop scans, set bias and current, fine
       tip-tune dips \\
-  2 & constant-height AFM: AFM mode, Z approach, Auto Z, AFM hold \\
+  2 & constant-height AFM: AFM mode, Z approach, ring test, AFM image, Auto Z, AFM hold \\
   3 & coarse motion, hyperjumps, auto approach: an extra arm checkbox and a typed confirmation; XY coarse motion
       also needs the hardware switch \\
   \bottomrule
@@ -101,4 +107,5 @@ The control levels gate what the copilot may do:
 
 On top of the level, agent steps need \gui{Arm agent actions}. \gui{Auto-confirm Level-1 steps} lets the agent run
 the plain Level-1 steps without your click; \gui{Auto-approve fine-tune dips (<= 7 A, 0 V)} does the same for small
-dips. Deeper dips and everything else always wait for you.
+dips. Deeper dips and everything else wait for you. There is one exception: \cmd{job go} is also your consent for the AFM
+mode and the Z approach of that job.

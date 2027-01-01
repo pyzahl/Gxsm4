@@ -24,7 +24,15 @@ plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 9, "text.color":
 
 
 def read(n, ch):
-    """One channel: (array [Hz, nA or A], x, y in A). Lines that were not scanned (raw memory) are cut off."""
+    """Read one channel of a scan. Lines that were not scanned (raw memory) are cut off.
+
+    Args:
+        n (int): scan number.
+        ch (str): channel name in the file name, e.g. "ZSmTopo" or "dFrequency".
+
+    Returns:
+        tuple[np.ndarray, np.ndarray, np.ndarray]: data (Hz, nA or A), x (A), y (A).
+    """
     d = Dataset(glob.glob(os.path.join(DATA, f"*Chevron{n}-*{ch}.nc"))[0])
     v = d["FloatField"]
     v.set_auto_mask(False)
@@ -38,7 +46,14 @@ def read(n, ch):
 
 
 def flat(z):
-    """Plane fitted to the lower half (the Au terrace) and removed."""
+    """Remove a plane fitted to the lower half of the heights (the Au terrace).
+
+    Args:
+        z (np.ndarray): heights (A).
+
+    Returns:
+        np.ndarray: flattened heights, terrace at 0 (A).
+    """
     y, x = np.mgrid[:z.shape[0], :z.shape[1]]
     m = np.ones(z.shape, bool)
     for _ in range(5):
@@ -49,6 +64,21 @@ def flat(z):
 
 
 def show(ax, q, x, y, lo=1, hi=99.5, cmap="gray", lim=None):
+    """Draw an image without ticks.
+
+    Args:
+        ax (matplotlib.axes.Axes): axes.
+        q (np.ndarray): image.
+        x (np.ndarray): x axis (A).
+        y (np.ndarray): y axis (A).
+        lo (float, optional): lower percentile of the gray scale. Defaults to 1.
+        hi (float, optional): upper percentile. Defaults to 99.5.
+        cmap (str, optional): colormap. Defaults to "gray".
+        lim (tuple[float, float] | None, optional): fixed limits instead of percentiles. Defaults to None.
+
+    Returns:
+        matplotlib.image.AxesImage: the image.
+    """
     a, b = lim or np.percentile(q, [lo, hi])
     im = ax.imshow(q, cmap=cmap, vmin=a, vmax=b, extent=[x[0], x[-1], y[-1], y[0]], interpolation="bicubic")
     ax.set_xticks([]), ax.set_yticks([])
@@ -56,6 +86,18 @@ def show(ax, q, x, y, lo=1, hi=99.5, cmap="gray", lim=None):
 
 
 def bar(ax, length, x0=.05, y0=.05, color="white"):
+    """Draw a scale bar.
+
+    Args:
+        ax (matplotlib.axes.Axes): axes.
+        length (float): length (A).
+        x0 (float, optional): left end, fraction of the axes. Defaults to 0.05.
+        y0 (float, optional): height, fraction of the axes. Defaults to 0.05.
+        color (str, optional): color. Defaults to "white".
+
+    Returns:
+        None.
+    """
     xl, yl = ax.get_xlim(), ax.get_ylim()
     x, y = xl[0] + x0 * (xl[1] - xl[0]), yl[0] + y0 * (yl[1] - yl[0])
     for c, w in (("black", 5), (color, 3)):
@@ -66,20 +108,54 @@ def bar(ax, length, x0=.05, y0=.05, color="white"):
 
 
 def halo(c="black"):
+    """Outline that keeps text readable on an image.
+
+    Args:
+        c (str, optional): outline color. Defaults to "black".
+
+    Returns:
+        list: matplotlib path effects.
+    """
     from matplotlib.patheffects import withStroke
     return [withStroke(linewidth=2, foreground=c)]
 
 
 def label(ax, x, y, t, **k):
+    """Write text with a halo on an image.
+
+    Args:
+        ax (matplotlib.axes.Axes): axes.
+        x (float): x (A).
+        y (float): y (A).
+        t (str): text.
+        **k: further arguments of Axes.text (color and fontsize have defaults).
+
+    Returns:
+        None.
+    """
     ax.text(x, y, t, color=k.pop("color", "white"), fontsize=k.pop("fontsize", 9), path_effects=halo(), **k)
 
 
 def save(f, name):
+    """Save a figure in OUT and close it.
+
+    Args:
+        f (matplotlib.figure.Figure): figure.
+        name (str): file name.
+
+    Returns:
+        None.
+    """
     f.savefig(os.path.join(OUT, name), dpi=200, bbox_inches="tight", pad_inches=.03, facecolor="white")
     plt.close(f)
 
 
 def overview():
+    """STM overview and close-up with the AFM window marked -> overview.png.
+
+    Returns:
+        None.
+    """
     f, ax = plt.subplots(1, 2, figsize=(8.2, 4.05))
     z, x, y = read(2245, "ZSmTopo")
     show(ax[0], flat(z), x, y, 1, 99)
@@ -103,6 +179,11 @@ def overview():
 
 
 def mound():
+    """The Au mound left by the misplaced dip -> mound.png.
+
+    Returns:
+        None.
+    """
     f, ax = plt.subplots(figsize=(3.6, 3.7))
     z, x, y = read(2284, "ZSmTopo")
     q = flat(z)
@@ -115,6 +196,11 @@ def mound():
 
 
 def looks():
+    """CO molecules seen with three tip states -> looks.png.
+
+    Returns:
+        None.
+    """
     f, ax = plt.subplots(1, 3, figsize=(9, 2.5))
     for a, (n, t, s) in zip(ax, ((2254, "contaminated", "weak bright centre"), (2318, "clean metal", "plain dark dots"),
                                  (2343, "CO on the tip", "sharp bright dots"))):
@@ -129,6 +215,11 @@ def looks():
 
 
 def pickup():
+    """The scan in which the tip picked up a CO -> pickup.png.
+
+    Returns:
+        None.
+    """
     z, x, y = read(2342, "ZSmTopo")
     f, ax = plt.subplots(figsize=(7.6, 3.4))
     q = gf(flat(z), .5)
@@ -146,6 +237,18 @@ def pickup():
 
 
 def steps(n, z0, cols, rows, ok_iqr=None):
+    """Median dF for each tip height of a stepped constant-height scan.
+
+    Args:
+        n (int): scan number.
+        z0 (float): Z at the STM height (A).
+        cols (tuple[int, int]): pixel columns used.
+        rows (tuple[int, int]): lines used.
+        ok_iqr (None, optional): not used. Defaults to None.
+
+    Returns:
+        np.ndarray: rows of (height relative to z0 (A), dF (Hz)), highest first.
+    """
     z, _, _ = read(n, "ZSmTopo")
     d, _, _ = read(n, "dFrequency")
     z, d = z[rows[0]:rows[1], cols[0]:cols[1]], d[rows[0]:rows[1], cols[0]:cols[1]]
@@ -160,6 +263,11 @@ def steps(n, z0, cols, rows, ok_iqr=None):
 
 
 def approach():
+    """dF against tip height for three tips -> approach.png.
+
+    Returns:
+        None.
+    """
     f, ax = plt.subplots(figsize=(5.2, 3.5))
     for (n, z0, c, r, t), col, dy in (((2316, -674.64, (200, 500), (130, 297), "clean metal\n(#2316)"), C1, 0),
                                       ((2251, -675.48, (150, 590), (362, 619), "contaminated\n(#2251)"), C2, 0),
@@ -181,6 +289,11 @@ def approach():
 
 
 def ladder():
+    """The same window at five heights -> ladder.png.
+
+    Returns:
+        None.
+    """
     f, ax = plt.subplots(2, 5, figsize=(10.4, 3.0))
     for i, (n, rel, last) in enumerate(((2346, -1.3, 115), (2347, -1.6, 115), (2348, -1.8, 115), (2349, -1.9, 115), (2350, -2.0, None))):
         z, x, y = read(n, "ZSmTopo")
@@ -202,6 +315,19 @@ def ladder():
 
 
 def final(n, name, cmap, cut=None, scale=10, w=8.4):
+    """Figure of a final image: dF and high-pass filtered dF side by side.
+
+    Args:
+        n (int): scan number.
+        name (str): file name.
+        cmap (str): colormap of the dF panel.
+        cut (tuple[slice, slice] | None, optional): lines and columns shown. Defaults to None (all).
+        scale (float, optional): scale bar (A). Defaults to 10.
+        w (float, optional): figure width (inch). Defaults to 8.4.
+
+    Returns:
+        None.
+    """
     d, x, y = read(n, "dFrequency")
     if cut:
         d, x, y = d[cut[0], cut[1]], x[cut[1]], y[cut[0]]

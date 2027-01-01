@@ -1,6 +1,7 @@
 ---
 title: Scan channel assignment (gxsm4 Channel Selector)
 compact: true
+topics: [afm, explore]
 ---
 # Scan channel assignment
 
@@ -39,6 +40,7 @@ compact: true
   chfname/chinfo after a scan has started; a mode change in the Channel Selector shows up with the next scan.
 
 ## Role names
+<!-- topics: none -->
 
 The copilot finds its channels by ROLE (channel_roles.py), matched against the HwI signal names at scan start.
 Add names of other HwIs / setups here (comma separated; '+', '-' and spaces are compared in gxsm file-name form).

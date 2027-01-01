@@ -9,7 +9,9 @@ markdown can rename and describe, but never invent an instrument action.
 
 Skill kinds: 'action' (runs once: stop_scan, to_stm, new_site), 'plan' (builds an agent plan and runs its steps:
 tip_check, co_pick, level_check, hyperjump, afm_here; done when the plan has finished and the scan / file guard
-is over), 'tune' (tip fine tune until the tip has recovered), 'end' (continue_plan: hand back to the goal plan).
+is over),
+'watch' (auto_z and the adaptive AFM jobs quiet / creep / ring_test / afm_image, skills/adaptive.py),
+'tune' (tip fine tune until the tip has recovered), 'end' (continue_plan: hand back to the goal plan).
 
 The sequence is driven by the scan-watch tick (agent_live_tick -> _ag_seq_tick): it executes the pending plan's
 steps like auto-confirm does (same control level / Arm / lock / XY gates), so it needs Scan watch on, Arm agent
@@ -22,7 +24,7 @@ import time
 
 from .common import _goal_ok
 from .constants import (
-    AFM_DETECT_BIAS_V, APPROACH_MAX_PM, APPROACH_PEAK_N, APPROACH_PEAK_PA, APPROACH_STEP_PM, CONTINUE_AFTER_S, HERE,
+    AFM_DETECT_BIAS_V, AFM_PIXEL_A, APPROACH_MAX_PM, APPROACH_PEAK_N, APPROACH_PEAK_PA, APPROACH_STEP_PM, CONTINUE_AFTER_S, HERE,
 )
 
 SEQ_FILE = os.path.join(HERE, "agent", "knowledge", "sequence_commands.md")
@@ -30,14 +32,21 @@ SEQ_SKILLS = {"stop_scan": "action", "to_stm": "action", "new_site": "action", "
               "tip_tune": "tune", "auto_z": "watch",
               "start_scan": "plan", "zoom": "plan", "survey": "plan", "tip_check": "plan", "co_pick": "plan",
               "level_check": "plan", "afm_mode": "plan", "hyperjump": "plan", "afm_here": "plan",
+              "quiet": "watch", "creep": "watch", "ring_test": "watch", "afm_image": "watch",
               "continue_plan": "end"}
 SEQ_ARG_SKILLS = {"zoom", "bias", "current"}                      # these take an argument
-SEQ_OPT_ARG_SKILLS = {"level_check"}                              # these may take one
-SEQ_NO_SCAN_WAIT = {"start_scan", "level_check", "afm_mode"}     # done when the plan is done (scan may run on)
+SEQ_JOBS = ("quiet", "creep", "ring_test", "afm_image")          # skills/adaptive.py
+SEQ_OPT_ARG_SKILLS = {"level_check", "afm_image"}                              # these may take one
+SEQ_NO_SCAN_WAIT = {"start_scan", "level_check", "afm_mode", *SEQ_JOBS}     # done when the plan is done (scan may run on)
 # bias / setpoint guards: defaults; the values come from the "guard | value" table of sequence_commands.md,
 # clamped to the hard bounds (an edit can tighten or loosen a guard, but never switch it off)
-GUARD_DEFAULTS = {"min_bias_mV": 20.0, "min_current_pA": 1.0, "max_closer_factor": 10.0}
-GUARD_BOUNDS = {"min_bias_mV": (5.0, 1000.0), "min_current_pA": (0.1, 50.0), "max_closer_factor": (1.5, 100.0)}
+GUARD_DEFAULTS = {"min_bias_mV": 20.0, "min_current_pA": 1.0, "max_closer_factor": 10.0,
+                  "max_z_noise_A": 0.35, "max_creep_pm_h": 10.0, "height_step_A": 0.15, "max_below_min_A": 0.45,
+                  "afm_guard_pA": 330.0, "afm_guard_lifts": 4.0, "afm_bias_mV": -7.0, "afm_level_nA": 0.3}
+GUARD_BOUNDS = {"min_bias_mV": (5.0, 1000.0), "min_current_pA": (0.1, 50.0), "max_closer_factor": (1.5, 100.0),
+                "max_z_noise_A": (0.05, 0.6), "max_creep_pm_h": (1.0, 50.0), "height_step_A": (0.05, 0.2),
+                "max_below_min_A": (0.0, 0.6), "afm_guard_pA": (50.0, 400.0), "afm_guard_lifts": (0.0, 6.0),
+                "afm_bias_mV": (-10.0, 10.0), "afm_level_nA": (0.05, 0.3)}
 SEQ_TICK_MIN_S = 4.0          # the sequence logic runs at most every 4 s (goal state file reads)
 SEQ_MAX_TUNE_PLANS = 8        # tune plans per 'tune' item before the sequence asks the operator
 _SEQ_CACHE = {"mtime": None, "cmds": {}, "problems": [], "guards": dict(GUARD_DEFAULTS)}
@@ -255,7 +264,9 @@ class SequenceMixin:
         if not sq:
             return "No sequence running."
         self._ag_seq = None
+        self._ag_job_off()
         self._ag_ledger({"kind": "seq_end", "items": sq["items"], "done": sq["i"], "why": why}, goal=sq["goal"])
+        self._ag_seq_end = why
         return f"**Sequence stopped** after {sq['i']}/{len(sq['items'])} items ({why})."
 
     def _ag_seq_status_md(self):
@@ -342,6 +353,7 @@ class SequenceMixin:
             self._ag_ledger({"kind": "seq_end", "items": sq["items"], "done": sq["i"], "why": "completed"},
                             goal=sq["goal"])
             self._ag_seq = None
+            self._ag_seq_end = "completed"                       # read by the job supervisor (job.py)
 
     def _ag_seq_pump(self, sq):
         """Run the pending plan's next steps (auto-confirm rules); stop the sequence on a stopped step.
@@ -359,10 +371,12 @@ class SequenceMixin:
         if not self._ag_step_auto(nxt):
             return self._ag_seq_block(self._ag_wait_reason(nxt, True) or f"step '{nxt['title']}' needs your click",
                                       soft=True)
-        n0 = pl["next"]
+        n0, nlog = pl["next"], len(pl["log"])
         msg, _ = self.agent_exec_next(True, True)
-        if pl["next"] == n0:                          # the step stopped (gate, error, stop) -> no blind retries
-            return self._ag_seq_block(f"step {n0 + 1} '{nxt['title'][:60]}' stopped: {msg[-200:]}")
+        # stopped (gate, error, stop), also after earlier steps of the same pass went well -> no blind retries
+        if pl["next"] == n0 or (len(pl["log"]) > nlog and " STOPPED: " in pl["log"][-1][:40]):
+            n1 = pl["next"]
+            return self._ag_seq_block(f"step {n1 + 1} '{pl['steps'][n1]['title'][:60]}' stopped: {msg[-200:]}")
         return msg
 
     def _ag_seq_tick(self):
@@ -470,6 +484,26 @@ class SequenceMixin:
             self._ag_seq_next_item("auto Z finished: " + str((az.get("log") or ["?"])[-1])[:150])
             return "**Sequence:** auto Z done."
 
+        # ---- adaptive AFM jobs: started once, done when the job has ended (skills/adaptive.py) ----
+        if sk in SEQ_JOBS:
+            if not sq["started"]:
+                nxt = sq["items"][sq["i"] + 1] if sq["i"] + 1 < len(sq["items"]) else None
+                keep = bool(nxt) and (sequence_commands()[0].get(nxt) or {}).get("skill") in (
+                    "ring_test", "afm_image", "auto_z", "afm_here")
+                why = self._ag_job_start(sk, arg, keep)
+                if why:
+                    return self._ag_seq_block(f"{it}: {why}")
+                sq["started"] = True
+            self._ag_job_tick()
+            j = self._ag_job
+            if j["on"]:
+                return f"**Sequence ({it}):** {j['msg']}" if j["msg"] else None
+            sq["started"] = False                      # 'seq resume' after a failure starts the job again
+            if not j.get("success"):
+                return self._ag_seq_block(f"{it}: {j['msg'] or 'dropped'}")
+            self._ag_seq_next_item(j["msg"])
+            return f"**Sequence:** {it} done: {j['msg']}"
+
         # ---- plan commands: build once, run, done when finished ----
         if SEQ_SKILLS.get(sk) == "plan":
             if sq["started"]:
@@ -507,11 +541,15 @@ class SequenceMixin:
                     c = sq["last_target"]
                     P.append({"title": f"Stop scan and move the tip onto the molecule ({c[0]:.0f}, {c[1]:.0f}) A",
                               "level": 1, "auto": True, "fn": lambda c=c: self._ag_step_tip_to_target(c)})
+                    P.insert(0, {"title": f"AFM pixel ({AFM_PIXEL_A} A/px) in the same frame", "level": 1,
+                                 "auto": True, "fn": self._ag_step_afm_pixels})
+                g_ = sequence_guards()
                 P += [{"title": "AFM mode (as Shift-F4 / sf4.py, agent copy): Z ref = averaged Z, fast-return 3, "
-                                "bias 1 mV, current-level 0.1 nA", "level": 2, "auto": False,
+                                f"bias {g_['afm_bias_mV']:g} mV, current-level {g_['afm_level_nA']:g} nA; refused when "
+                                f"Z is not quiet (> {g_['max_z_noise_A']:g} A)", "level": 2, "auto": False,
                        "fn": self._ag_step_afm_mode},
-                      {"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps until {APPROACH_PEAK_N} peak current "
-                                f"readings > {APPROACH_PEAK_PA:.0f} pA, or stop at the limiter plateau; never "
+                      {"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps through the dF minimum, then back to it; stop at "
+                                f"{APPROACH_PEAK_N} peak current readings > {APPROACH_PEAK_PA:.0f} pA or at the limiter plateau; never "
                                 "below the "
                                 f"Shift-F4 start - {APPROACH_MAX_PM:.0f} pm", "level": 2, "auto": False,
                        "fn": self._ag_step_z_approach}]

@@ -665,6 +665,10 @@ SCHEMA_HINT = {
 }
 
 
+SCENARIO_TOPICS = {"co_tip_hrafm": ("co", "afm"), "survey_sparse": ("explore",), "tip_tune_metal": ("tip",),
+                   "sts_stable_tip": ("tip", "afm"), "statistics": ("tip",)}
+
+
 def build_prompt(ctx):
     """LLM prompt: instructions, memory, background knowledge, scenario, context JSON and answer schema.
 
@@ -676,8 +680,9 @@ def build_prompt(ctx):
     """
     sc = read_text("scenarios", ctx["scenario"] + ".md")
     try:
-        import spm_goals
-        kn = spm_goals.knowledge_text("compact", rules=False, max_chars=6000)
+        import spm_library
+        topics = SCENARIO_TOPICS.get(ctx["scenario"]) or spm_library.guess_topics(ctx["scenario"].replace("_", " "))
+        kn = spm_library.select(topics, 5500, rules=False)
     except Exception:
         kn = ""
     return ("# Instructions\n" + read_text("instructions.md") + "\n\n# Memory\n" + read_text("memory.md") +

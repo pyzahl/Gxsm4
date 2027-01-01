@@ -1,4 +1,5 @@
 {
+  "confidential": false,
   "ollama_host": "http://127.0.0.1:11434",
   "model": "qwen3:4b",
   "cpu_model": "qwen3:4b",
@@ -27,6 +28,15 @@
     "agent_model: model for the SPM Agent decision step (spm_agent.py); must be installed in Ollama."
   ],
   "agent_model": "gemma3:12b",
+  "job_models": {
+    "local": [
+      {"model": "gemma3:12b", "host": "http://127.0.0.1:11434", "vram_mb": 9500}
+    ],
+    "min_confidence": 0.6,
+    "double_check": true,
+    "external": {"auto": true, "pictures": true, "max_per_job": 12, "min_gap_s": 120, "timeout_s": 420},
+    "note": "Models for jobs (copilot_agent/job.py), asked in this order. For a lab box put it first, e.g. {\"model\": \"gemma4:31b-it-q8_0\", \"host\": \"http://<box>:11434\", \"timeout_s\": 600}. external.auto: ask the large_model below when the local answer is not good enough; numbers and the operator's sentence are sent, pictures only with external.pictures; everything sent is kept in logs/external_calls.jsonl. \"confidential\": true at the top of this file (or the command confidential on) stops all of it."
+  },
   "large_model": {
     "enabled": true,
     "backend": "claude-code",

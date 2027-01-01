@@ -1,6 +1,7 @@
 ---
 title: Hyperjump (coarse relocation to pristine area) -- operator procedure
 compact: true
+topics: [explore]
 ---
 # Hyperjump
 

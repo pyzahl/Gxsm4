@@ -86,3 +86,58 @@ in progress does not. \gui{Start / continue plan} turns the watch on again and p
   Restart between scans, not while the agent executes a step: a GVP program or a coarse move that was started is
   not resumed after the restart.
 \end{caution}
+
+\section{Models for jobs}
+\label{sec:jobmodels}
+A job (section~\ref{sec:jobs}) may ask a model when it gets stuck. The section \key{job\_models} of the configuration
+says which ones, in this order. The file is
+
+\file{local\_microscope\_copilot\_config.json}:
+\begin{lstlisting}
+"job_models": {
+  "local": [
+    {"model": "gemma3:12b", "host": "http://127.0.0.1:11434", "vram_mb": 9500}
+  ],
+  "min_confidence": 0.6, "double_check": true,
+  "external": {"auto": true, "pictures": true,
+               "max_per_job": 12, "min_gap_s": 120, "timeout_s": 420}
+}
+\end{lstlisting}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Key} & \textbf{Meaning} \\
+  \midrule
+  \key{local} & the local models. To use a larger model on another computer in the lab, put it first, with its own
+    \key{host}. \\
+  \key{min\_confidence} & a less certain answer counts as no answer \\
+  \key{double\_check} & the local model is asked twice, the second time with the options in reverse order. Both answers
+    must agree. \\
+  \key{external.auto} & when no local answer is good enough, ask the online model of the section \key{large\_model} \\
+  \key{external.pictures} & also send one grey image without labels. On by default. \\
+  \key{confidential} & at the top of the file. \key{true}: nothing at all is sent to an online model. \\
+  \bottomrule
+\end{tabularx}
+
+\begin{caution}[What is sent out]
+  With \key{external.auto} on, the online model gets measured numbers, the general knowledge sections on the problem and one
+  grey image. File paths, mail and network addresses, and the goal name are removed first. Sample files and Olli's
+  own notes are never part of it. Anything else you write in a job sentence is sent as it is when the sentence itself is unclear.
+\end{caution}
+
+\subsection*{Confidential mode}
+\label{sec:confidential}
+For a sample that nobody outside may see, type \cmd{confidential on}, or tick \gui{Confidential mode} in the tab \gui{Notes} of the
+job planning. Then no text and no picture goes to an online model: not from a job, not from a discussion, not from a plan
+draft. Olli works on with the local model and the coded rules. The setting survives a restart. \cmd{confidential off} ends it.
+
+\cmd{confidential} alone shows what was sent. Before every online question the code writes the time, the purpose and the full text to
+\file{logs/external\_calls.jsonl} and a copy of each picture to \file{logs/external\_pictures}. If that fails, nothing is sent.
+The report of a job says how many questions and pictures it sent.
+\code{\coderef{spm_goals.py}{confidential, external_log, external_summary},\quad \coderef{copilot_agent/model_router.py}{ModelRouter}}
+
+\begin{tip}[Try a new model on old decisions first]
+  \file{tests/replay\_models.py} asks a model about recorded decisions and compares its choices with what was done. It needs
+  no instrument: \cmd{.venv/bin/python tests/replay\_models.py <decisions.jsonl> -{}-host <url> -{}-model <name>}.
+\end{tip}
+\code{\coderef{copilot_agent/model_router.py}{ModelRouter, config, clean}}

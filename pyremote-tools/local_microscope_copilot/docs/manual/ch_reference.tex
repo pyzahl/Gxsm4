@@ -11,6 +11,9 @@
   \file{copilot\_agent/} & the \tab{SPM Agent}: \file{loop.py} (the agentic loop: watch, think, decide, execute, record), \file{tasks/} (plan builders), \file{skills/} (step implementations), \file{live\_view.py} (live picture and analysis), \file{gui/} (tabs); \file{microscope\_gradio\_agent.py} remains as a compatibility import \\
   \file{copilot\_agent/handover.py}, \file{own\_actions.py} & tell your actions from the agent's own, pause when you take over; the session end \\
   \file{copilot\_agent/sequence.py} & command sequences and their guards \\
+  \file{copilot\_agent/job.py} & jobs in plain words: job card, supervisor, watch job \\
+  \file{copilot\_agent/model\_router.py} & which model answers a question of a job; log in \file{logs/model\_router.jsonl} \\
+  \file{copilot\_agent/skills/adaptive.py} & \cmd{quiet}, \cmd{creep}, \cmd{ringtest}, \cmd{afmimage} and the current guard \\
   \file{microscope\_gradio\_approach.py} & the \tab{Auto Approach} tab \\
   \file{recognition/} & image and feature recognition looked up by task name in \file{tasks.json}; \file{tasks.local.json} swaps a detector or model without code changes \\
   \file{microscope\_actions.py} & the controller: scans, navigation, tip analysis, GVP programs \\
@@ -24,7 +27,10 @@
   \file{gxsm4process.py} & the PyRemote shared-memory bridge to GXSM4 \\
   \file{agent/} & instructions, memory, knowledge, goals \\
   \file{logs/} & the advisor's log and images (not published) \\
+  \file{gui\_outputs/jobs/} & one report per job \\
   \file{*\_config.json} & model, controller and GUI settings \\
+  \file{tests/} & offline tests (\cmd{.venv/bin/python -m unittest tests.test\_job tests.test\_adaptive
+    tests.test\_safe\_moves}), \file{replay\_models.py}, and \file{check\_docs.py}: docstrings and code references \\
   \bottomrule
 \end{longtable}
 
@@ -39,7 +45,12 @@ advisor good | advisor bad               rate the last advice
 new site [scan#]                         coarse move done
 afm here                                 stay in your AFM mode at this frame
 stop; tune; hyperjump; continue          a sequence, in any order
+creep; quiet; afm; ringtest; afmimage 50 AFM that adapts
+job <sentence> | job go | job cancel     a whole job: card, start, drop
+job | job resume | job watch my scan     state, go on, only watch
 seq help | seq | seq resume | seq cancel list, status, go on, drop
+notes | note ok n3 | note wrong n3 | note <text>
+confidential | confidential on | confidential off
 anything else                            advice for the planner
 \end{lstlisting}
 
@@ -60,7 +71,11 @@ anything else                            advice for the planner
   pixel & 0.125\,\AA; stays in the STM frame up to 256\,\AA \\
   SLS windows & Z adjust: 60\,\% of the object (at least 30\,\AA), 20\,\AA/s; test: object + border,
     20\,\AA/s; final: same window, 15\,\AA/s \\
-  current safety level & starts at 100\,pA; 0.25\,nA on request, only at $|$bias$|$ $\le$ 5\,mV \\
+  AFM bias, current level & $-7$\,mV, 0.3\,nA; more than 0.1\,nA only at $|$bias$|$ $\le$ 10\,mV \\
+  \cmd{quiet}, \cmd{creep} & Z noise $\le$ 0.35\,\AA; creep $\le$ 10\,pm/h \\
+  \cmd{ringtest} & 28\,\AA\ windows, 10\,\AA/s, steps of 0.15\,\AA, at most 0.45\,\AA\ below the dF minimum \\
+  \cmd{afmimage} & 20--80\,\AA, default 50\,\AA \\
+  current guard & above 330\,pA a lift of 0.1\,\AA; stop after 4 lifts \\
   Auto Z & steps 30\,pm down to 10\,pm; at most 1.9\,\AA\ down; current level up to 0.3\,nA \\
   AFM hold & 1\,pm steps, up to 3 per check, every 5 lines; stops after $\pm$50\,pm \\
   \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Tip dips and hand-over}}} \\
@@ -70,6 +85,10 @@ anything else                            advice for the planner
   \cmd{bias}, \cmd{current} & $|$bias$|$ $\ge$ 20\,mV, current $\ge$ 1\,pA, current/bias at most 10 times higher per command \\
   \cmd{tune} & asks after 8 rounds \\
   \cmd{level} & corrects at most 0.005\,\AA/\AA; second look after 20\,s \\
+  \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Jobs}}} \\
+  attempts & at most 12 per place, up to 4 places \\
+  local answer & confidence $\ge$ 0.6, the same choice in both orders \\
+  external model & at most 12 calls per job, 2\,min apart \\
   \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Curiosity}}} \\
   detours & 3 in 24\,h, 45\,min each; 30\,\AA\ away from tall objects \\
   \multicolumn{2}{@{}l}{\textsf{\textbf{\color{accent}Shadow advisor}}} \\

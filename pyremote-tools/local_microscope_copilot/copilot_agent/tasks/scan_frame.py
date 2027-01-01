@@ -316,10 +316,10 @@ class ScanFrameTaskMixin:
                        "image stays as context", "level": 1, "auto": True, "fn": self._ag_step_afm_pixels},
              {"title": f"Stop scan and move the tip onto the molecule ({center[0]:.0f}, {center[1]:.0f}) A", "level": 1,
               "auto": True, "fn": lambda c=center: self._ag_step_tip_to_target(c)},
-             {"title": "AFM mode (as Shift-F4 / sf4.py, agent copy): Z ref = averaged Z, fast-return 3, bias 1 mV, "
-                       "current-level 0.1 nA (0.25 nA via the follow-up when needed)", "level": 2, "auto": False,
+             {"title": "AFM mode (as Shift-F4 / sf4.py, agent copy): Z ref = averaged Z, fast-return 3, bias and "
+                       "current-level from the guard table; refused when Z is not quiet", "level": 2, "auto": False,
               "fn": self._ag_step_afm_mode},
-             {"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps until {APPROACH_PEAK_N} peak current readings > "
+             {"title": f"Lower Z in {APPROACH_STEP_PM:.0f} pm steps through the dF minimum and back to it, or until {APPROACH_PEAK_N} peak current readings > "
                        f"{APPROACH_PEAK_PA:.0f} pA (monitor scaled by the gain from the AFM-mode step), or stop at the "
                        f"limiter plateau; never below the Shift-F4 start - {APPROACH_MAX_PM:.0f} pm", "level": 2,
               "auto": False,

@@ -185,6 +185,11 @@ def load_config(path, controller_config_path=None, gui_config_path=None):
 
 
 class MicroscopeGradioBackend(ApproachGuiMixin, ScanGuiMixin, GvpGuiMixin, TipPlannerGuiMixin, AgentGuiMixin, AgentExecutorMixin, AgentLiveMixin, GoalGuiMixin, GuiLifecycleMixin):
+    """Backend of the web GUI: state and callbacks of all tabs (see __init__ for the parameters).
+
+    The tabs and the agent come from the mixins: gui_*.py for the tabs, copilot_agent/ for the agent.
+    """
+
     def __init__(self, config, live=False, output_dir=None):
         """Create the GUI backend, its action controllers and, in live mode, connect to gxsm4.
 

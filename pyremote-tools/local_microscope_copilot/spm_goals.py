@@ -28,6 +28,7 @@ import time
 import yaml
 
 import spm_observers as O
+import spm_library as LIB
 import recognition as REC
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -701,10 +702,13 @@ DELIB_SCHEMA = {
     "choice": {"action": "one offered action", "candidate": "id or null", "why": "the reason, with numbers"},
     "would_change_my_mind": "which result of the chosen step would make you switch plans",
     "question_for_operator": "one question, or null",
+    "note": "a lesson worth keeping for later as {'topic': 'tip | co | afm | explore', 'text': 'one sentence'}, or null (normal)",
 }
+ACTION_TOPICS = {"survey": "explore", "zoom": "explore", "get_co_tip": "co", "hrafm": "afm", "tip_tune": "tip", "tip_check": "tip"}
+OLLAMA_CTX = 12288                       # context of _ollama (tokens)
 
 
-def build_prompt(name, assessment, opts, tip=None, extra=None):
+def build_prompt(name, assessment, opts, tip=None, extra=None, ask=None):
     """Build the deliberation prompt for the local reasoning model.
 
     Args:
@@ -713,6 +717,8 @@ def build_prompt(name, assessment, opts, tip=None, extra=None):
         opts (list[dict]): offered next moves (the first one is the playbook's).
         tip (dict | None, optional): tip info, included as JSON. Defaults to None ('unknown').
         extra (str | None, optional): additional text placed before the answer section. Defaults to None.
+        ask (Callable[[str], dict] | None, optional): one call of the local model; then the model first chooses what it
+            reads (spm_library.consult). Defaults to None (coded choice by the offered moves).
 
     Returns:
         str: the prompt (background knowledge, goal text, hypotheses, signatures, success criteria,
@@ -721,12 +727,14 @@ def build_prompt(name, assessment, opts, tip=None, extra=None):
     cands = [{k: c[k] for k in ("id", "xy", "status", "score", "n_scans", "best_pixel_A", "length_A")} |
              {"evidence": [f"{e['w']:+.1f} {e['what']}" for e in c["evidence"]], "flags": c["flags"]}
              for c in assessment["candidates"][:8]]
-    return "\n".join([
+    topics = tuple(dict.fromkeys(ACTION_TOPICS[o["action"]] for o in opts if o.get("action") in ACTION_TOPICS)) or ("explore",)
+    KN = "@@KNOWLEDGE@@"
+    txt = "\n".join([
         "You are the reasoning part of an SPM (LT-STM/qPlus-AFM) agent working toward a scientific goal.",
         "Deterministic code has measured the scans and listed the possible next moves. Your job: weigh the evidence",
         "honestly (say when it is weak), choose ONE of the offered moves, and say what would change your mind.",
         "Do not invent measurements or positions; cite candidate ids and numbers from the data below.",
-        "", "## Background knowledge (key points)", knowledge_text("compact", samples=meta.get("knowledge"), max_chars=9000, substrate=meta.get("substrate")),
+        "", "## Background knowledge (key points)", KN,
         "", "## Goal (operator-written)", body.strip(),
         "", "## Hypotheses", json.dumps(meta.get("hypotheses"), indent=1),
         "", "## Signatures", json.dumps(meta.get("signatures"), indent=1),
@@ -741,6 +749,16 @@ def build_prompt(name, assessment, opts, tip=None, extra=None):
         "", (extra or ""),
         "", "## Answer", "One JSON object with exactly these keys:", json.dumps(DELIB_SCHEMA, indent=1),
     ])
+    rules = len(LIB.select((), 0))
+    budget = max(4000, min(16000, local_prompt_budget(OLLAMA_CTX) - len(txt) - rules - 1000))
+    kw = {"samples": meta.get("knowledge"), "substrate": meta.get("substrate")}
+    if ask is None:
+        return txt.replace(KN, LIB.select(topics, budget, **kw))
+    q = ("Which of the offered next moves is best for this goal?\nGoal: " + body.strip()[:1500] + "\nOffered moves: "
+         + json.dumps(opts, default=str)[:2500] + "\nTip: " + json.dumps(tip, default=str)[:400])
+    kn, note = LIB.consult(ask, q, topics, budget, goal=name, **kw)
+    LIB.log_read("next move", note)
+    return txt.replace(KN, kn)
 
 
 def _ollama(prompt, images=(), model=None, cpu_only=False, timeout=900, host=None):
@@ -772,7 +790,7 @@ def _ollama(prompt, images=(), model=None, cpu_only=False, timeout=900, host=Non
         pass
     host = host or cfg.get("ollama_host") or "http://127.0.0.1:11434"
     model = model or cfg.get("agent_model") or "gemma3:12b"
-    opts = {"temperature": 0.2, "num_ctx": 12288, "num_thread": 6}
+    opts = {"temperature": 0.2, "num_ctx": OLLAMA_CTX, "num_thread": 6}
     if cpu_only:
         opts["num_gpu"] = 0
     msg = {"role": "user", "content": prompt}
@@ -852,7 +870,9 @@ def deliberate(name, folder, backend="baseline", tip=None, images=(), cpu_only=F
     problems = []
     if backend != "baseline":
         try:
-            out = _ollama(build_prompt(name, A, opts, tip), images=images, cpu_only=cpu_only)
+            prompt = build_prompt(name, A, opts, tip, ask=None if cpu_only else _ollama)
+            out = _ollama(prompt, images=images, cpu_only=cpu_only)
+            LIB.note_from_answer(out, prompt, f"{out.get('_backend')}, next move")
             ok, why = validate_choice(out, opts)
             if not ok:
                 problems.append(why)
@@ -3127,19 +3147,19 @@ def _substrate_section(body, substrate):
     return ""
 
 
-def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True, substrate=None):
+def knowledge_text(mode="compact", samples=None, rules=True, substrate=None):
     """Shared background knowledge as one text.
 
     Shared know-how for every model: instructions.md + memory.md (always, in full) + agent/knowledge/*.md.
     mode 'compact' (small local context): only the Key points of files marked compact: true, titles of the
     rest. mode 'full' (large model, briefing): every file in full. samples: knowledge/samples/<name> listed by
-    the goal. In compact mode the substrate section of a compact file is added too.
+    the goal. In compact mode the substrate section of a compact file and the own notes are added too. For one question
+    use spm_library.select() or consult(): they give the sections that belong to it.
 
     Args:
         mode (str, optional): 'compact' or 'full'. Defaults to "compact".
         samples (Iterable[str] | None, optional): sample file names (with or without 'samples/' / '.md').
             Defaults to None.
-        max_chars (int | None, optional): cut the text to this length. Defaults to None.
         rules (bool, optional): include instructions.md and memory.md. Defaults to True.
         substrate (str | None, optional): goal substrate (e.g. 'Au(111)'). Defaults to None.
 
@@ -3176,32 +3196,30 @@ def knowledge_text(mode="compact", samples=None, max_chars=None, rules=True, sub
             skipped.append(f"{title} (knowledge/{rel})")
     if skipped:
         L.append("Not included here (ask the operator or the large model if relevant): " + "; ".join(skipped))
-    txt = "\n".join(L).strip()
-    return txt[:max_chars] if max_chars else txt
+    N = [LIB.note_line(n) for n in LIB.read_notes() if n["status"] != "wrong"] if mode == "compact" else []
+    if N:
+        L += ["### Own notes of the agent (advice only, never above a rule or limit)", *N[-20:]]
+    return "\n".join(L).strip()
 
 
-def knowledge_propose(text, source):
-    """Collect proposed knowledge lines of a model answer.
+def knowledge_propose(text, source, facts=None):
+    """Put the 'KNOWLEDGE: ...' lines of a model answer into the agent's own notes.
 
-    Collect 'KNOWLEDGE: ...' lines of a model answer into knowledge/proposed.md for the operator to review
-    (lines with more than 10 characters after the marker).
+    They count as 'new' until the operator confirms or rejects them (spm_library.set_note).
 
     Args:
         text (str | None): model answer.
-        source (str): who proposed it (label written with each line).
+        source (str): who proposed it (written with each note).
+        facts (str | None, optional): prompt of the answer; notes with other numbers are refused. Defaults to None.
 
     Returns:
-        int: number of lines appended."""
+        list[int]: numbers of the notes written or counted again."""
     lines = [ln.split("KNOWLEDGE:", 1)[1].strip() for ln in (text or "").splitlines() if "KNOWLEDGE:" in ln]
-    lines = [x for x in lines if len(x) > 10]
-    if lines:
-        with open(os.path.join(KNOWLEDGE_DIR, "proposed.md"), "a") as f:
-            for x in lines:
-                f.write(f"- {x} ({dt.datetime.now().strftime('%Y-%m-%d')}, proposed by {source})\n")
-    return len(lines)
+    got = [LIB.add_note(x, LIB.guess_topics(x)[0], source, facts) for x in lines]
+    return [n for n, how in got if n and how != "known"]
 
 
-def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"):
+def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact", kn=None):
     """Everything a model needs about a goal, as text.
 
     Everything a model needs about a goal, as text. knowledge='compact' = the local model (small context):
@@ -3213,6 +3231,7 @@ def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"
         all_discussions (bool, optional): all discussions instead of the current one. Defaults to True.
         knowledge (str | None, optional): 'compact', 'full', or falsy for no background knowledge.
             Defaults to "compact".
+        kn (str | None, optional): ready knowledge text used instead. Defaults to None.
 
     Returns:
         str: Markdown text (knowledge, goal, plan, current step, executor, measurements, candidates,
@@ -3229,7 +3248,8 @@ def goal_context(name, max_disc=12000, all_discussions=True, knowledge="compact"
              for c in A["candidates"][:(4 if small else 6)]]
     nb = goal_path(name, "notebook.md")
     meta, _ = load_goal(name)
-    kn = knowledge_text(knowledge, samples=meta.get("knowledge"), substrate=meta.get("substrate")) if knowledge else ""
+    if kn is None:
+        kn = knowledge_text(knowledge, samples=meta.get("knowledge"), substrate=meta.get("substrate")) if knowledge else ""
     return "\n".join([
         "## Background knowledge (shared by all agents; rules in instructions.md are binding)", kn or "none", "",
         "## Goal (goal.md, written by the operator)", goal_txt.strip()[:(4000 if small else 6000)],
@@ -3323,6 +3343,97 @@ def large_model_config():
     return lm, key
 
 
+CONFIG_FILE = os.path.join(HERE, "local_microscope_copilot_config.json")
+EXTERNAL_LOG = os.path.join(HERE, "logs", "external_calls.jsonl")
+EXTERNAL_PICTURES = os.path.join(HERE, "logs", "external_pictures")
+
+
+def confidential(on=None):
+    """Read or switch the confidential mode: while it is on, no text and no picture goes to an external model.
+
+    The switch is the line '"confidential": true/false' in the config file, so it survives a restart. An unreadable
+    config counts as on.
+
+    Args:
+        on (bool | None, optional): new state. Defaults to None (only read).
+
+    Returns:
+        bool: state after the call.
+
+    Raises:
+        RuntimeError: if the line could not be changed."""
+    import re
+    if on is not None:
+        with open(CONFIG_FILE) as f:
+            old = f.read()
+        txt, n = re.subn(r'("confidential"\s*:\s*)(true|false)', lambda m: m[1] + ("true" if on else "false"), old)
+        if n == 0:
+            txt, n = old.replace("{", '{\n  "confidential": ' + ("true" if on else "false") + ",", 1), 1
+        if n != 1 or json.loads(txt).get("confidential") is not bool(on):
+            raise RuntimeError("could not change 'confidential' in the config file; nothing changed")
+        if txt != old:
+            with open(CONFIG_FILE + ".tmp", "w") as f:
+                f.write(txt)
+            os.replace(CONFIG_FILE + ".tmp", CONFIG_FILE)
+    try:
+        with open(CONFIG_FILE) as f:
+            return bool(json.load(f).get("confidential"))
+    except (OSError, ValueError):
+        return True
+
+
+def external_log(what, prompt, images=()):
+    """Write down what is about to be sent to the external model, with copies of the pictures.
+
+    Called before every external call; if it cannot write, the call does not happen.
+
+    Args:
+        what (str): purpose (e.g. 'job 20270101_120000: no_rings', 'discussion').
+        prompt (str): text that is sent.
+        images (Iterable[str], optional): pictures that are sent. Defaults to ().
+
+    Returns:
+        None.
+
+    Raises:
+        OSError: if the log or a copy cannot be written."""
+    import shutil
+    now = dt.datetime.now()
+    pics = []
+    os.makedirs(EXTERNAL_PICTURES, exist_ok=True)
+    for i, p in enumerate(p for p in images if p and os.path.exists(p)):
+        q = os.path.join(EXTERNAL_PICTURES, f"{now.strftime('%Y%m%d_%H%M%S_%f')}_{i + 1}{os.path.splitext(p)[1]}")
+        shutil.copy(p, q)
+        pics.append({"file": os.path.basename(q), "from": p})
+    with open(EXTERNAL_LOG, "a") as f:
+        f.write(json.dumps({"t": now.isoformat(timespec="seconds"), "what": what, "chars": len(prompt), "pictures": pics,
+                            "prompt": prompt}) + "\n")
+
+
+def external_summary(n=5):
+    """What was sent to the external model, for the GUI.
+
+    Args:
+        n (int, optional): newest calls listed. Defaults to 5.
+
+    Returns:
+        str: Markdown: mode, counts of today and in total, the newest calls."""
+    L = []
+    if os.path.exists(EXTERNAL_LOG):
+        with open(EXTERNAL_LOG) as f:
+            for ln in f:
+                try:
+                    L.append(json.loads(ln))
+                except ValueError:
+                    continue
+    day = [x for x in L if x["t"][:10] == dt.date.today().isoformat()]
+    c = [f"{len(X)} question(s), {sum(len(x['pictures']) for x in X)} picture(s)" for X in (day, L)]
+    return "\n".join([f"**Confidential mode is {'ON: nothing leaves the lab' if confidential() else 'off'}.** Sent to the external "
+                      f"model today: {c[0]}; in total: {c[1]}.", "",
+                      *(f"- {x['t'].replace('T', ' ')} {x['what']}: {x['chars']} characters, {len(x['pictures'])} picture(s)"
+                        for x in L[:-n - 1:-1])])
+
+
 SECRETS_FILE = os.path.expanduser("~/.config/microscope-copilot/secrets.env")
 
 
@@ -3336,8 +3447,11 @@ def large_model_status():
 
     Returns:
         tuple: (config (dict | None), key (str | None), reason (str, 'ok' or why it is off))."""
-    cfg = json.load(open(os.path.join(HERE, "local_microscope_copilot_config.json")))
+    with open(CONFIG_FILE) as f:
+        cfg = json.load(f)
     lm = cfg.get("large_model") or {}
+    if cfg.get("confidential"):
+        return None, None, "confidential mode is on: nothing is sent outside the lab"
     if lm.get("backend") == "claude-code":
         if not lm.get("enabled"):
             return None, None, "large_model.enabled is false in local_microscope_copilot_config.json"
@@ -3382,7 +3496,7 @@ def claude_cli(lm=None):
     return max(c, key=os.path.getmtime) if c else None
 
 
-def _claude_code_llm(lm, prompt, images=(), timeout=900):
+def _claude_code_llm(lm, prompt, images=(), timeout=900, isolated=None, what="question"):
     """One headless Claude Code turn.
 
     One headless Claude Code turn (claude -p): read-only (Read tool only, for the attached images), no session
@@ -3393,6 +3507,9 @@ def _claude_code_llm(lm, prompt, images=(), timeout=900):
         prompt (str): the prompt (image paths are appended).
         images (Iterable[str], optional): image paths the model may read. Defaults to ().
         timeout (float, optional): subprocess timeout (s). Defaults to 900.
+        isolated (str | None, optional): empty folder to run in, without project files, memory, settings, MCP servers
+            or (without images) tools; for the automatic questions of a job. Defaults to None.
+        what (str, optional): purpose, for external_log(). Defaults to "question".
 
     Returns:
         tuple: (answer (str), info (str, 'Claude Code <model>, <n> s')).
@@ -3400,7 +3517,10 @@ def _claude_code_llm(lm, prompt, images=(), timeout=900):
     Raises:
         RuntimeError: if the output is not JSON or the result is an error."""
     import subprocess
+    if confidential():
+        raise RuntimeError("confidential mode is on: nothing is sent outside the lab")
     imgs = [os.path.abspath(p) for p in images if p and os.path.exists(p)]
+    external_log(what, prompt, imgs)
     if imgs:
         prompt += "\n\n## Attached images (look at them with the Read tool before answering)\n" + \
                   "\n".join(f"- {p}" for p in imgs)
@@ -3409,6 +3529,11 @@ def _claude_code_llm(lm, prompt, images=(), timeout=900):
            "--tools", "Read", "--allowedTools", "Read", "--no-session-persistence"]
     for d in {os.path.dirname(p) for p in imgs}:
         cmd += ["--add-dir", d]
+    if isolated:
+        cwd = isolated
+        cmd += ["--safe-mode", "--strict-mcp-config", "--disable-slash-commands"]
+        if not imgs:
+            cmd[cmd.index("--tools") + 1] = ""
     env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY",)}    # use the login, not a key
     t0 = time.time()
     r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env)
@@ -3432,13 +3557,13 @@ def test_large_model():
     if not lm:
         return False, why
     try:
-        txt, info = _large_llm("Connection test. Reply with the single word OK.", max_tokens=10)
+        txt, info = _large_llm("Connection test. Reply with the single word OK.", max_tokens=10, what="connection test")
         return True, f"{info}: {txt[:40]}"
     except Exception as e:
         return False, f"{lm.get('base_url')} / {lm.get('model')}: {e}"
 
 
-def _large_llm(prompt, images=(), max_tokens=4000):
+def _large_llm(prompt, images=(), max_tokens=4000, what="question"):
     """One call to the large model (Anthropic Messages API or Claude Code CLI).
 
     Args:
@@ -3446,6 +3571,7 @@ def _large_llm(prompt, images=(), max_tokens=4000):
         images (Iterable[str], optional): image paths, sent base64-encoded (or named for Claude Code).
             Defaults to ().
         max_tokens (int, optional): answer length limit (API only). Defaults to 4000.
+        what (str, optional): purpose, for external_log(). Defaults to "question".
 
     Returns:
         tuple: (answer (str), info (str, '<model>, <n> s')).
@@ -3457,7 +3583,8 @@ def _large_llm(prompt, images=(), max_tokens=4000):
     if not lm:
         raise RuntimeError("no online large model: " + large_model_status()[2])
     if lm.get("backend") == "claude-code":
-        return _claude_code_llm(lm, prompt, images)
+        return _claude_code_llm(lm, prompt, images, what=what)
+    external_log(what, prompt, images)
     content = []
     for p in images:
         ext = os.path.splitext(p)[1].lower().lstrip(".").replace("jpg", "jpeg")
@@ -3484,14 +3611,14 @@ CHAT_ROLE = ("You are the SPM agent's planning partner in a discussion with the 
              "tip, arm, pause or wait for anything -- only the executor does that, step by step, after the operator "
              "confirms in the GUI. Never claim or imply that you are doing or will do something yourself; say what "
              "the next plan step is and what the operator can confirm. No JSON in the discussion. If the operator tells you a lasting, general SPM fact "
-             "(not specific to this discussion), end your answer with a line 'KNOWLEDGE: <the fact>'; the operator "
-             "reviews it before it becomes shared knowledge.")
+             "(not specific to this discussion), end your answer with a line 'KNOWLEDGE: <the fact>'; it goes into "
+             "your own notes, and the operator confirms or rejects it there.")
 
 
 def chat(name, message, who="local", gpu=True, disc=None):
     """One discussion turn.
 
-    One discussion turn: the operator's message, then the answer of the local or the large model. Both go
+    The local model first chooses what it reads from the library (spm_library.consult), then answers. One discussion turn: the operator's message, then the answer of the local or the large model. Both go
     into the discussion; KNOWLEDGE lines of the answer are collected for review. For the local model the
     discussion part is shortened to fit the context; an HTTP 400 is retried once with a short prompt and no
     images. Model errors become the answer text.
@@ -3507,6 +3634,8 @@ def chat(name, message, who="local", gpu=True, disc=None):
         str: the model's answer (or an error note)."""
     if (message or "").strip():
         discussion_add(name, "operator", message, disc)
+    kn, looked = None, ""
+
     def _prompt(max_disc):
         """Build the chat prompt with a given discussion length.
 
@@ -3516,8 +3645,18 @@ def chat(name, message, who="local", gpu=True, disc=None):
         Returns:
             str: CHAT_ROLE + goal context + the answer instruction."""
         return "\n".join([CHAT_ROLE, "", goal_context(name, max_disc=max_disc, all_discussions=False,
-                                                       knowledge="full" if who == "large" else "compact"), "",
+                                                       knowledge="full" if who == "large" else "compact", kn=kn), "",
                            "Answer the operator's last message (Markdown, at most ~250 words for the local model)."])
+    if who != "large":
+        kn = ""
+        meta = load_goal(name)[0]
+        room = local_prompt_budget(16384) - len(_prompt(4000)) - len(LIB.select((), 0))
+        q = message if (message or "").strip() else discussion_text(name, 800, disc)
+        q = f"{q}\n(Last lines of the discussion: {discussion_text(name, 700, disc)})"
+        kw = {"samples": meta.get("knowledge"), "substrate": meta.get("substrate")}
+        kn, looked = LIB.consult(lambda p: _ollama(p, cpu_only=not gpu), q, LIB.guess_topics(message), max(3000, min(18000, room)),
+                                 goal=name, **kw)
+        LIB.log_read("discussion", looked)
     prompt = _prompt(12000)
     if who != "large":                      # the local model has a small context: shorten the discussion part
         budget = local_prompt_budget(16384)
@@ -3528,7 +3667,7 @@ def chat(name, message, who="local", gpu=True, disc=None):
     imgs = _chat_images(name)
     try:
         if who == "large":
-            ans, info = _large_llm(prompt, imgs)
+            ans, info = _large_llm(prompt, imgs, what="discussion (asked by the operator)")
             label = f"large model ({info})"
         else:
             try:
@@ -3542,9 +3681,10 @@ def chat(name, message, who="local", gpu=True, disc=None):
     except Exception as e:
         ans, label = f"({who} model not available: {e})", f"{who} model"
     discussion_add(name, label, ans, disc)
-    n = knowledge_propose(ans, label)
-    if n:
-        discussion_add(name, "system", f"{n} KNOWLEDGE line(s) added to agent/knowledge/proposed.md for review", disc)
+    n = knowledge_propose(ans, label, prompt)
+    if looked or n:
+        discussion_add(name, "system", "; ".join([f"({looked})"] * bool(looked) + [
+            "own note " + ", ".join(f"n{i}" for i in n) + " written (`note ok n..` / `note wrong n..`)"] * bool(n)), disc)
     return ans
 
 
@@ -3572,7 +3712,7 @@ def draft_plan(name, who="local", gpu=True):
         "## Revise this plan" if cur else "## There is no plan yet: write the first one", cur[:8000]])
     try:
         if who == "large":
-            txt, info = _large_llm(prompt, _chat_images(name), max_tokens=6000)
+            txt, info = _large_llm(prompt, _chat_images(name), max_tokens=6000, what="plan draft (asked by the operator)")
         else:
             txt, info = _local_llm(prompt, _chat_images(name), gpu=gpu, num_ctx=24576)
     except Exception as e:
@@ -3712,8 +3852,8 @@ def briefing(name, folder=None):
          f"Folder: agent/goals/{name}/ -- goal.md, plan.md, discussions/, refs/ (+ index.json), notebook.md, ledger.jsonl",
          "", "## Plan format", PLAN_FORMAT, "", "## Candidate pictures"] + [f"- `{p}`" for p in figs] + [
          "", goal_context(name, max_disc=40000, knowledge="full"),
-         "", "## Proposed knowledge awaiting operator review", open(os.path.join(KNOWLEDGE_DIR, "proposed.md")).read()
-         if os.path.exists(os.path.join(KNOWLEDGE_DIR, "proposed.md")) else "none"]
+         "", "## Own notes of the agent (new = not confirmed by the operator)",
+         "\n".join(LIB.note_line(n) for n in LIB.read_notes() if n["status"] != "wrong") or "none"]
     p = goal_path(name, "briefing.md")
     open(p, "w").write("\n".join(L))
     return p

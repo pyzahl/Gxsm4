@@ -1,6 +1,7 @@
 ---
 title: Instrument facts (4 K LT-STM/qPlus-AFM, GXSM4 + RPSPMC)
 compact: false
+topics: [afm]
 ---
 # Instrument facts
 

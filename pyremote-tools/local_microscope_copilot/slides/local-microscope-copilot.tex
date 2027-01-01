@@ -29,6 +29,16 @@
 \usebackgroundtemplate{%
   \includegraphics[width=\paperwidth,height=\paperheight]{backgrounds/content-background.jpeg}}
 
+% ---- code references: \codeline{...} with \coderef entries (file, symbols) at the start of a frame prints one small
+% line at the bottom; the file name links to the public repository. tests/check_docs.py checks that every name exists.
+\newcommand{\repourl}{https://github.com/pyzahl/Gxsm4/blob/master/pyremote-tools/local_microscope_copilot/}
+\newcommand{\coderef}[2]{\href{\repourl#1}{\textcolor{gxsmblue}{\texttt{\detokenize{#1}}}}\if\relax\detokenize{#2}\relax\else
+  \textcolor{black!65}{:\,\texttt{\detokenize{#2}}}\fi}
+\newcommand{\codesep}{\textcolor{black!40}{$\,\cdot\,$}}
+\newcommand{\codeline}[1]{\begin{tikzpicture}[remember picture,overlay]
+  \node[anchor=south east,align=right,text width=10.6cm,inner sep=0pt,font=\fontsize{4.6}{5.4}\selectfont]
+    at ([xshift=-1.25cm,yshift=0.16cm]current page.south east) {\raggedleft #1};\end{tikzpicture}\ignorespaces}
+
 \begin{document}
 
 {\usebackgroundtemplate{%
@@ -376,7 +386,7 @@
 
 % ======================================================================================================
 \setbeamerfont{block title}{size=\scriptsize\bfseries}
-% Under the hood: the SPM agent (work in progress, December 2026)
+% Under the hood: the SPM agent (work in progress, 1 January 2027)
 % ======================================================================================================
 {\usebackgroundtemplate{%
   \includegraphics[width=\paperwidth,height=\paperheight]{backgrounds/dark-background.jpeg}}
@@ -384,28 +394,31 @@
 \begin{frame}[plain]
   \usebeamercolor[fg]{normal text}
   \centering
-  \vspace{1.2cm}
+  \vspace{0.7cm}
   {\LARGE\bfseries Under the hood: the SPM agent\par}
   \vspace{0.15cm}
-  {\large\color{gxsmlime} work in progress --- status December 2026\par}
-  \vspace{0.7cm}
-  \begin{minipage}{0.7\textwidth}
-    \small
+  {\large\color{gxsmlime} work in progress --- status 1 January 2027\par}
+  \vspace{0.35cm}
+  \begin{minipage}{0.84\textwidth}
+    \footnotesize
     \begin{itemize}
       \setlength{\itemsep}{3pt}
       \item[\color{gxsmlime}1] The key elements and how they connect
-      \item[\color{gxsmlime}2] The \texttt{.md} inputs: who writes them, who reads them
+      \item[\color{gxsmlime}2] The \texttt{.md} inputs: who writes them, who reads them, and at which step
       \item[\color{gxsmlime}3] How the local and the large model use them --- and what the code decides
       \item[\color{gxsmlime}4] From the operator's goal text to the exact plan the local agent follows
       \item[\color{gxsmlime}5] One cycle of the agent: exploring, finding and ranking targets, tip-action sites, memory
-      \item[\color{gxsmlime}6] Operator know-how as executable \texttt{.md}; status and next steps
+      \item[\color{gxsmlime}6] Operator know-how as executable \texttt{.md}
+      \item[\color{gxsmlime}7] New: AFM that adapts, jobs in plain words, who answers a hard question
+      \item[\color{gxsmlime}8] Test case, status, and where to find it in the code
     \end{itemize}
   \end{minipage}
   \note{\footnotesize
     \textbf{Talk track, about 30 s}
     The following slides show how the agent is built today. It runs on the LT-STM/qPlus-AFM with GXSM4 and the
     RPSPMC controller and has done supervised night runs on Au(111). Everything here is work in progress; the
-    numbers and thresholds come from the operator and from the session history.
+    numbers and thresholds come from the operator and from the session history. Each technical slide names its code at the
+    bottom; the file names are links.
   }
 \end{frame}
 }
@@ -427,6 +440,7 @@
       lab/.style={font=\tiny\itshape,text=black!70}}
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}{Key elements of the agent}
+  \codeline{\coderef{copilot_agent/__init__.py}{AgentExecutorMixin} \codesep \coderef{spm_observers.py}{} \codesep \coderef{spm_goals.py}{playbook_state} \codesep \coderef{spm_scan_watch.py}{ScanWatch} \codesep \coderef{microscope_actions.py}{MicroscopeActionRunner}}
   \centering
   \begin{tikzpicture}[font=\tiny,agentkeys]
     % row 1: act        row 2: measure and decide        row 3: live
@@ -441,7 +455,7 @@
     \node[op=2.85cm]   (gui)   at (7.7,0)    {\textbf{Operator (GUI)}\\goal, approve, pause, steer, answer, edit .md};
     \node[blk=2.85cm]  (kn)    at (11.55,3.0){\textbf{Knowledge (.md)}\\rules, memory, know-how, procedures, goal, plan};
     \node[llm=2.85cm]  (loc)   at (11.55,1.5){\textbf{Local model}\\gemma3:12b (Ollama) on the instrument PC};
-    \node[llm=2.85cm]  (lrg)   at (11.55,0)  {\textbf{Large model}\\Claude Opus (Claude Code login), opt-in};
+    \node[llm=2.85cm]  (lrg)   at (11.55,0)  {\textbf{Large model}\\Claude Opus (Claude Code login): planning, hard questions of a job};
     \draw[ar,dashed] (gx) -- (files);
     \draw[ar] (files) -- (obs);
     \draw[ar] (obs) -- (state);
@@ -485,6 +499,7 @@
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}{The \texttt{.md} inputs: sources and readers}
+  \codeline{\coderef{spm_goals.py}{goal_context, knowledge_text, briefing} \codesep \coderef{spm_library.py}{sections, read_notes} \codesep \coderef{spm_scan_policy.py}{parse_co_pick, parse_co_rules}}
   \tiny
   \renewcommand{\arraystretch}{1.12}
   \setlength{\tabcolsep}{3pt}
@@ -494,10 +509,10 @@
       \textcolor{white}{\textbf{Code}} \\
     \texttt{instructions.md} & operator & every prompt, in full & in full & limits enforced separately in code \\
     \rowcolor{gxsmhighlightbody}\texttt{memory.md} & agent proposes, operator approves & every prompt, in full & in full & --- \\
-    \texttt{knowledge/*.md} & curated: operator + Claude Code (from sessions and corrections) & ``Key points'' of files marked \texttt{compact: true} & all files in full & --- \\
-    \rowcolor{gxsmhighlightbody}\texttt{knowledge/procedures/*.md} (e.g.\ \texttt{co\_tip.md}) & operator & key points + the section of the goal's substrate & in full & parses \texttt{co\_pick} and rule blocks into steps \\
+    \texttt{knowledge/*.md} & curated: operator + Claude Code (from sessions and corrections) & the sections of the topic asked for, plus what it looks up & all files in full & --- \\
+    \rowcolor{gxsmhighlightbody}\texttt{knowledge/procedures/*.md} (e.g.\ \texttt{co\_tip.md}) & operator & the same + the section of the goal's substrate & in full & parses \texttt{co\_pick} and rule blocks into steps \\
     \texttt{knowledge/samples/*.md} & curated (private) & when listed in goal.md & in full & --- \\
-    \rowcolor{gxsmhighlightbody}\texttt{knowledge/proposed.md} & models (\texttt{KNOWLEDGE:} lines) & --- & in the briefing & operator moves or deletes \\
+    \rowcolor{gxsmhighlightbody}\texttt{notes/olli.md} (private) & the agent itself & by topic, marked ``not confirmed'' until the operator says ok & in the briefing & counts how often a remedy helped \\
     \texttt{scenarios/*.md} & operator & advisor prompt & --- & allowed actions per scenario \\
     \rowcolor{gxsmhighlightbody}\texttt{goals/<g>/goal.md} & operator (+ discussion) & cut to 4\,k chars & 6\,k chars & front matter: substrate, knowledge, hypotheses, signatures, success \\
     \texttt{goals/<g>/plan.md} & large model drafts, operator edits and saves & cut to 4\,k chars & 6\,k chars & YAML runs the playbook \\
@@ -515,18 +530,82 @@
       \item All know-how is plain Markdown in the repository: the operator can read and edit every word the agent
         gets.
       \item Two files are always in every prompt: the binding rules (instructions.md) and the approved memory.
-      \item Topic files carry a ``Key points'' section. The small local model only gets those; the large model gets
-        everything.
+      \item Topic files are cut into sections with a topic tag. The small local model gets the sections it needs; the large
+        model gets everything.
       \item Procedures such as co\_tip.md are special: they hold small machine-readable blocks the code executes,
         with a substrate section chosen by the goal.
-      \item Models can only \emph{propose} knowledge (KNOWLEDGE: lines); the operator decides what is kept.
+      \item The agent writes its own notes. They are advice; the operator confirms or rejects them, and they never change a limit.
       \item Goal files hold unpublished science and stay out of the public repository.
     \end{enumerate}
   }
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{At which step is the \texttt{.md} knowledge used?}
+  \codeline{\coderef{spm_library.py}{select, consult, add_note} \codesep \coderef{spm_goals.py}{goal_context, draft_plan, build_prompt} \codesep
+    \coderef{copilot_agent/sequence.py}{sequence_commands, sequence_guards}\\
+    \coderef{spm_advisor.py}{ShadowAdvisor} \codesep \coderef{copilot_agent/job.py}{card_prompt, choice_prompt}}
+  \tiny\renewcommand{\arraystretch}{1.16}\setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}p{2.9cm}p{1.5cm}p{5.1cm}p{4.5cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{Step}} & \textcolor{white}{\textbf{Who reads}} &
+      \textcolor{white}{\textbf{What it gets from the files}} & \textcolor{white}{\textbf{Result}} \\
+    \colorbox{gxsmlime!20}{Discussion, plan draft} & model & rules in full, \textbf{the sections it looked up itself} (plan draft: all key points; large model: full text), goal, plan, discussion & an answer, or a draft of \texttt{plan.md} that the operator saves \\
+    \rowcolor{gxsmhighlightbody}\colorbox{gxsmblue!10}{Next move, after each scan} & code & \texttt{plan.md}: steps, tests, interrupts & one action \\
+    \colorbox{gxsmlime!20}{Next move, second opinion} & model & rules, the topics of the offered moves, \textbf{what it looks up} & a comment; the plan wins \\
+    \rowcolor{gxsmhighlightbody}\colorbox{gxsmblue!10}{CO pickup} & code & \texttt{co\_tip.md}: the \texttt{co\_pick} blocks & gap, frame, when to dip or ask \\
+    \colorbox{gxsmlime!20}{CO check of a scan} & model & the picture, rules, all sections on CO and the key points on the tip that fit & yes / no / unsure, logged only \\
+    \rowcolor{gxsmhighlightbody}\colorbox{gxsmblue!10}{Typed command, AFM} & code & \texttt{sequence\_commands.md}: command names, limits, guard values & checked steps \\
+    \colorbox{gxsmlime!20}{A job is stuck} & model & the facts, the options, the topic of the failure, \textbf{what it looks up} & one option of the list \\
+    \rowcolor{gxsmhighlightbody}\colorbox{orange!12}{Learning} & agent & what helped or failed in a job, lessons of the local model, \texttt{KNOWLEDGE:} lines & own notes; the operator confirms or rejects \\
+  \end{tabular}
+  \par\vspace{5pt}\scriptsize
+  The files are read again each time, so an edit works at the next step.
+  \textbf{Four topics} tag every section: \texttt{tip}, \texttt{co}, \texttt{afm}, \texttt{explore}. A section is given whole or not at all.
+  \textbf{Look-up:} the local model first sees the list of all sections and its own notes, names what it wants to read, and can
+  search notebook, discussions and job reports. If that fails, the topic decides.
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}\par
+    Blue rows: code reads exact values from the files. No model is involved, and this is the part that moves the microscope.
+    Green rows: a model gets text from the files in its prompt. The model has no other access to them. A lesson from
+    1 January 2027: before, short prompts were simply cut at 7\,000 characters and never reached the chapter on CO. Now whole
+    sections are chosen by topic, and the model can look things up. It is tested offline; first use on the instrument is open.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{How does an AI ``remember''? Claude Code and the local agent}
+  \codeline{\coderef{spm_goals.py}{load_state, ledger_add, discussion_add} \codesep \coderef{spm_library.py}{consult, search, add_note} \codesep
+    \coderef{spm_agent.py}{similar_cases}}
+  \scriptsize
+  No model here learns by itself: its weights never change. Memory is text in files, and a model knows only what is in its prompt.
+  \par\vspace{4pt}
+  \tiny\renewcommand{\arraystretch}{1.2}\setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}p{2.5cm}p{5.7cm}p{5.8cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{} & \textcolor{white}{\textbf{Claude Code (online, used for development and special sessions)}} &
+      \textcolor{white}{\textbf{Olli, the local agent (gemma3:12b)}} \\
+    Always in the prompt & project rules and a short index of its memory files & rules and \texttt{memory.md} \\
+    \rowcolor{gxsmhighlightbody}Finds more & by itself: opens files, code, logs and scans when it needs them & looks through a list of all sections, its notes and records, and picks what to read (at most two rounds) \\
+    Current session & the whole conversation; older parts become a summary & a new prompt for every question; the code adds state and the last discussion \\
+    \rowcolor{gxsmhighlightbody}Room for text & very large & 12\,000--24\,000 tokens, rules included \\
+    Writes memory & by itself, the operator corrects & own notes by itself, marked as not confirmed; rules and topic files stay with the operator \\
+    \rowcolor{gxsmhighlightbody}Exact history & reads the logs when asked & kept by code: \texttt{state.json}, \texttt{ledger.jsonl}, past dips with their result \\
+  \end{tabular}
+  \par\vspace{6pt}\scriptsize
+  \textbf{The bridge:} what Claude Code learns with the operator is written into the agent's \texttt{.md} files. Its own memory is not visible to Olli.
+  \par\vspace{3pt}
+  \textbf{What a larger local model changes:} more room, so whole files fit; better reasoning. It still needs the right files in the prompt.
+  \textbf{Own notes stay advice:} numbers that are not in the facts are refused, and no note can change a limit.
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}\par
+    The principle is the same for both: fixed model, memory in files. The difference is how far they can look. Claude Code opens
+    files and logs over many steps. The small model now gets a table of contents and may ask for sections twice. The
+    exact facts, such as positions, dips and limits, are still kept and checked by code and not by a model.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Two models, one knowledge base --- the code has the last word}
+  \codeline{\coderef{spm_goals.py}{chat, _local_llm, _large_llm, local_prompt_budget, validate_choice}}
   \scriptsize
   \begin{columns}[T,onlytextwidth]
     \column{0.32\textwidth}
@@ -536,7 +615,7 @@
           \setlength{\itemsep}{1pt}
           \item gemma3:12b via Ollama on the instrument PC; nothing leaves the lab.
           \item Context 16\,k tokens: prompt budget $\approx$ (16\,384 $-$ 2\,500) $\times$ 3 chars.
-          \item Gets: rules + memory in full, \emph{key points} of the know-how, the substrate section, goal and plan
+          \item Discussion gets: rules in full, the know-how it looked up, the substrate section, goal and plan
             cut short, the discussion shortened step by step until it fits.
           \item Uses: discussion partner; at each decision it may pick \emph{one} of the moves the code offers
             (strict JSON, validated). If it disagrees with the plan, the plan wins and the disagreement goes into
@@ -544,17 +623,17 @@
         \end{itemize}
       \end{block}
     \column{0.32\textwidth}
-      \begin{block}{Large model --- operator opt-in}
+      \begin{block}{Large model --- operator's setting}
         \tiny
         \begin{itemize}
           \setlength{\itemsep}{1pt}
-          \item Claude Opus via the Claude Code CLI under the operator's login (read-only, only for reading images),
-            or the API with a key from the environment or a chmod-600 file.
-          \item Off by default: sending goal data publishes it outside the lab.
-          \item Gets: \emph{all} knowledge files in full, all discussions, reference images and structures,
-            candidate pictures.
-          \item Uses: drafting and revising plan.md, deeper discussion, review. \texttt{briefing.md} packs the same
-            for an interactive Claude Code session.
+          \item Claude Opus via the Claude Code CLI under the operator's login (read-only), or the API with a key.
+          \item Discussion: only on a click. Jobs: asked automatically
+            (\texttt{external.auto}) with numbers, the job sentence and one grey picture; names and paths removed.
+          \item \textbf{Confidential mode} stops all of it. Everything sent is kept in a log.
+          \item Discussion and planning get \emph{all} knowledge files, discussions, reference images and structures.
+          \item Uses: drafting plan.md, deeper discussion, review, hard questions of a job. \texttt{briefing.md} packs the
+            same for Claude Code.
         \end{itemize}
       \end{block}
     \column{0.32\textwidth}
@@ -571,7 +650,7 @@
         \end{itemize}
       \end{block}
   \end{columns}
-  \vspace{3pt}
+  \vspace{-5pt}
   \begin{block}{Shared rules for both models}
     \tiny
     Use only the data given --- never invent measurements or positions. You cannot act: only the executor runs
@@ -582,8 +661,8 @@
     \textbf{Talk track, about 2 min}
     \begin{enumerate}
       \item Why two models: the local one is private and always there, but small; the large one reasons much
-        better and sees images, but only with the operator's consent.
-      \item The same knowledge files feed both; only the amount differs (key points vs.\ full text).
+        better and sees images, but its use is the operator's setting. The slide ``Who answers a hard question'' has the order.
+      \item The same knowledge files feed both; only the amount differs (chosen sections vs.\ full text).
       \item Important design choice: numbers come from code, not from a model. A model may say ``zoom on P75'';
         the frame size, pixel size, speed and the limits are computed and checked by code.
       \item The run-time decisions are mostly rule-based (baseline). The local model's choice is validated and
@@ -594,6 +673,7 @@
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}{From the goal text to the plan the local agent follows}
+  \codeline{\coderef{spm_goals.py}{create_goal, chat, draft_plan, check_plan_text, save_plan} \codesep \coderef{copilot_agent/gui/goals_tab.py}{GoalGuiMixin}}
   \centering
   \begin{tikzpicture}[
       font=\tiny,
@@ -608,7 +688,7 @@
       refs/: model image, structure files.};
     \node[stp] (s2) at (4.75,1.2) {\textbf{Discussion} (discussions/NNN.md)\\
       Operator $\leftrightarrow$ local or large model: sharpen the signatures, choose the method, learn the
-      operator's way of working. Answers may end with \texttt{KNOWLEDGE:} lines $\rightarrow$ proposed.md.};
+      operator's way of working. Answers may end with \texttt{KNOWLEDGE:} lines $\rightarrow$ own notes.};
     \node[stp] (s3) at (9.5,1.2) {\textbf{Draft the plan} (draft\_plan)\\
       Prompt = plan format + goal context (full knowledge for the large model) + the current plan.
       Output: a complete plan.md. Alternative: Claude Code reads briefing.md and writes plan.md.};
@@ -648,6 +728,7 @@
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[fragile,t]{plan.md: the contract between planner and local agent}
+  \codeline{\coderef{spm_goals.py}{load_playbook, playbook_state, _interrupt, _tests, _pick, _action}}
   \begin{columns}[T,onlytextwidth]
     \column{0.55\textwidth}
 \begin{semiverbatim}\fontsize{5.2}{5.9}\selectfont
@@ -708,6 +789,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}{One cycle of the local agent}
+  \codeline{\coderef{spm_goals.py}{update, assess, playbook_state, deliberate} \codesep \coderef{copilot_agent/loop.py}{_ag_continue, goal_plan_next, agent_live_tick} \codesep \coderef{copilot_agent/tasks/scan_frame.py}{agent_plan}}
   \begin{columns}[T,onlytextwidth]
     \column{0.62\textwidth}
       \tiny
@@ -776,6 +858,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Exploring and navigation: where to scan next}
+  \codeline{\coderef{spm_navigation.py}{coverage, next_survey_frame, zoom_frame} \codesep \coderef{spm_scan_policy.py}{scan_setup}}
   \begin{columns}[T,onlytextwidth]
     \column{0.40\textwidth}
       \centering
@@ -839,6 +922,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Example: one sample site, 3.5 days of scan frames}
+  \codeline{\coderef{slides/make_site_scan_map.py}{} \codesep \coderef{spm_site_map.py}{}}
   \vspace{-4pt}
   \centering
   \includegraphics[width=\textwidth,height=0.66\textheight,keepaspectratio]{figures/site-scan-map.png}
@@ -878,6 +962,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Finding, labelling and ranking features of interest}
+  \codeline{\coderef{spm_observers.py}{feature_map} \codesep \coderef{spm_goals.py}{score_pair_contact, _pick} \codesep \coderef{copilot_agent/live_view.py}{AgentLiveViewMixin}}
   \begin{columns}[T,onlytextwidth]
     \column{0.49\textwidth}
       \begin{block}{1. Detect and label (every scan, also live)}
@@ -936,6 +1021,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Tip actions: choosing the site --- and remembering it}
+  \codeline{\coderef{spm_goals.py}{choose_dip_site, record_tip_dip, DIP_RULES} \codesep \coderef{copilot_agent/tasks/tip.py}{agent_plan_tip_tune} \codesep \coderef{copilot_agent/skills/tip.py}{_ag_step_exec_dip}}
   \begin{columns}[T,onlytextwidth]
     \column{0.40\textwidth}
       \centering
@@ -1006,6 +1092,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Memory: what the agent remembers, and for how long}
+  \codeline{\coderef{spm_goals.py}{load_state, save_state, ledger_add, ledger, new_site}}
   \tiny
   \renewcommand{\arraystretch}{1.15}
   \setlength{\tabcolsep}{3pt}
@@ -1047,6 +1134,7 @@ Notes: the reasoning behind each step.
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[fragile]{Operator know-how as executable \texttt{.md}: CO pickup}
+  \codeline{\coderef{agent/knowledge/procedures/co_tip.md}{} \codesep \coderef{spm_scan_policy.py}{parse_co_pick, check_co_pick, parse_co_rules} \codesep \coderef{copilot_agent/tasks/co_pick.py}{agent_plan_co_pick}}
   \begin{columns}[T,onlytextwidth]
     \column{0.44\textwidth}
       \scriptsize\textbf{knowledge/procedures/co\_tip.md} (section Au(111))
@@ -1104,6 +1192,7 @@ after 8 scans: ask_operator
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{When the operator acts, the agent lets go}
+  \codeline{\coderef{copilot_agent/handover.py}{HandoverMixin, label_scan_events} \codesep \coderef{own_actions.py}{OwnActions} \codesep \coderef{copilot_agent/skills/tip.py}{_ag_move_result} \codesep \coderef{tests/test_safe_moves.py}{}}
 \scriptsize\begin{columns}[T,onlytextwidth]
 \column{0.48\textwidth}
 \begin{block}{The operator takes over}\begin{itemize}\setlength{\itemsep}{3pt}
@@ -1120,15 +1209,16 @@ after 8 scans: ask_operator
   \item Only dips that really ran are recorded.
 \end{itemize}
 \end{block}
-\end{columns}\par\vspace{6pt}\textbf{Status:} 26 offline tests pass; the supervised test on the instrument is still open. Both rules come from mistakes in the HR-AFM test case that follows.
+\end{columns}\par\vspace{6pt}\textbf{Status:} active in the agent since 27 December, tested offline; the supervised check on the instrument is still open. Both rules come from mistakes in the HR-AFM test case that follows.
   \note{\footnotesize
     \textbf{Talk track}\par
-    These rules are from 27 December. In that session a refused tip move put a dip next to the molecule, and a script stopped a scan the operator had just started. Say clearly that the new code is tested offline only.
+    These rules are from 27 December. In that session a refused tip move put a dip next to the molecule, and a script stopped a scan the operator had just started. Say clearly that the supervised check of these rules on the instrument is still to be done.
   }
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{New commands and helpers since mid-December}
+  \codeline{\coderef{copilot_agent/sequence.py}{parse_sequence} \codesep \coderef{copilot_agent/skills/afm_z.py}{agent_autoz, agent_afm_hold} \codesep \coderef{copilot_agent/tasks/afm_here.py}{agent_afm_here} \codesep \coderef{spm_goals.py}{curious_candidates}}
   \scriptsize\renewcommand{\arraystretch}{1.35}
   \begin{tabular}{@{}p{3.2cm}p{10.6cm}@{}}
     \rowcolor{gxsmblue}\textcolor{white}{\textbf{Feature}} & \textcolor{white}{\textbf{What it does}} \\
@@ -1136,8 +1226,10 @@ after 8 scans: ask_operator
     \rowcolor{gxsmhighlightbody}Auto Z by image & Judges about 70 AFM lines as far, close or good, and moves Z by 30\,pm or less until the image is good. \\
     AFM hold & Keeps the height in long scans: 1\,pm steps against the background $\Delta f$, stops after 50\,pm. \\
     \rowcolor{gxsmhighlightbody}Level check & Measures and corrects the slope of the running STM scan; turns the scan for the other axis. \\
-    Curiosity & A short look at an interesting structure off the plan: 3 per day, 45\,min each. Off by default. \\
+    Curiosity & A short look at an interesting structure off the plan, now also imperfect pairs: 3 per day, 45\,min each. Off by default. \\
     \rowcolor{gxsmhighlightbody}AFM here & Keeps the operator's AFM settings and works at this frame only. \\
+    \texttt{quiet}, \texttt{creep}, \texttt{ringtest}, \texttt{afmimage} & AFM that adapts to what it measures (next slide). Tested offline. \\
+    \rowcolor{gxsmhighlightbody}\texttt{job} \emph{sentence} & One sentence, one image: the agent works on it alone and reports. Tested offline. \\
   \end{tabular}
   \note{\footnotesize
     \textbf{Talk track}\par
@@ -1146,7 +1238,135 @@ after 8 scans: ask_operator
 \end{frame}
 
 % ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{AFM that adapts: measure first, then decide}
+  \codeline{\coderef{copilot_agent/skills/adaptive.py}{AdaptiveSkillMixin, minimum_passed, ring_choice, creep_between} \codesep
+    \coderef{copilot_agent/skills/afm.py}{_ag_step_z_approach}\\
+    \coderef{copilot_agent/sequence.py}{SequenceMixin} \codesep \coderef{agent/knowledge/sequence_commands.md}{}}
+  \centering
+  \begin{tikzpicture}[font=\tiny,agentkeys,node distance=0.32cm]
+    \node[code=1.75cm] (c) {\textbf{creep}\\two STM frames compared; go below 10\,pm/h};
+    \node[code=1.75cm,right=of c] (q) {\textbf{quiet}\\parked tip, Z noise below 0.35\,\AA};
+    \node[code=1.75cm,right=of q] (a) {\textbf{afm}\\lower Z through the $\Delta f$ minimum, back to it};
+    \node[code=1.75cm,right=of a] (r) {\textbf{ringtest}\\28\,\AA{} windows, 0.15\,\AA{} closer each};
+    \node[code=1.75cm,right=of r] (i) {\textbf{afmimage}\\20--80\,\AA{} at the height with the best rings};
+    \node[hw=1.75cm,right=of i] (s) {\textbf{stm}\\always the end, also after a failure};
+    \foreach \x/\y in {c/q,q/a,a/r,r/i,i/s} \draw[ar] (\x) -- (\y);
+  \end{tikzpicture}
+  \par\vspace{7pt}\scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.48\textwidth}
+      \begin{block}{Rules}
+        \begin{itemize}\setlength{\itemsep}{2pt}
+          \item The height reference is the $\Delta f$ minimum, not the STM height or a current.
+          \item Never more than 0.45\,\AA{} below it, whatever an image judge says.
+          \item No rings in the test: no long image. Try once more, then a new CO.
+          \item The limits are a table in the \texttt{.md} file; the code keeps hard bounds.
+        \end{itemize}
+      \end{block}
+    \column{0.48\textwidth}
+      \begin{block}{Guard during every AFM window}
+        \begin{itemize}\setlength{\itemsep}{2pt}
+          \item Reads the current every 50\,ms. Above 330\,pA it lifts the tip by 0.1\,\AA.
+          \item The scan stops after 4 lifts, or when no current reading arrives for 3\,s.
+          \item If the operator acts, it sends nothing more.
+        \end{itemize}
+      \end{block}
+  \end{columns}
+  \par\vspace{4pt}\raggedright\textbf{Status:} tested offline on recorded scans. The first supervised run is open.
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}\par
+    These four commands replace fixed settings by measurements. Drift, noise and the tip differ every day, so a recipe with
+    fixed numbers fails. Walk along the chain: is the scanner at rest, is it quiet, where is the minimum, at which height do
+    the rings show, and only then the long image. The chain comes from AFM sessions that Claude ran by hand through scripts
+    at the end of December; the thresholds were checked against those scans.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Jobs in plain words: one sentence, one image}
+  \codeline{\coderef{copilot_agent/job.py}{rule_card, check_card, classify, JobMixin} \codesep
+    \coderef{copilot_agent/job.py}{FAILURES, OPTIONS} \codesep \coderef{tests/test_job.py}{}}
+  \scriptsize
+  \colorbox{orange!12}{\parbox{0.97\textwidth}{\strut\texttt{job see the marked spot, get a CO tip and make the best AFM image}}}
+  \par\vspace{6pt}\centering
+  \begin{tikzpicture}[font=\tiny,agentkeys,node distance=0.45cm]
+    \node[code=2.3cm] (card) {\textbf{Job card}\\what, where, size. The place comes from a mark, an object number or x, y};
+    \node[op=1.9cm,right=of card] (go) {\textbf{Operator: \texttt{job go}}\\consent for the AFM steps of this job};
+    \node[code=2.6cm,right=of go] (run) {\textbf{Agent works}\\CO pickup, zoom, creep, quiet, AFM, ring test, image; progress lines};
+    \node[code=2.3cm,right=of run] (end) {\textbf{Report}\\best image, back in STM};
+    \node[code=2.6cm,below=0.6cm of run] (f) {\textbf{A step failed}\\reason $\rightarrow$ class $\rightarrow$ short list of safe options};
+    \node[llm=2.3cm,right=of f] (m) {\textbf{Choice}\\coded rule first; if it did not help, a model};
+    \node[op=1.9cm,left=of f] (h) {\textbf{Hold}\\operator acted: nothing is sent until \texttt{job resume}};
+    \draw[ar] (card) -- (go); \draw[ar] (go) -- (run); \draw[ar] (run) -- (end);
+    \draw[ar] ([xshift=-3mm]run.south) -- ([xshift=-3mm]f.north); \draw[ar] (f) -- (m);
+    \draw[ar] (m.north west) -- ([xshift=6mm]run.south);
+    \draw[gate] (run.south west) -- (h.north east);
+  \end{tikzpicture}
+  \par\vspace{5pt}\raggedright
+  \begin{itemize}\setlength{\itemsep}{2pt}
+    \item \textbf{Options} after a failure: try again, wait 20 minutes, new CO, gentle tip work, smaller image, go on. Nothing else.
+    \item It stops only when no safe option is left. No pulses and no coarse moves; dips keep their own switch.
+    \item \texttt{job watch my scan}: looks at a scan the operator runs and reports. It never touches anything.
+  \end{itemize}
+  \textbf{Status:} tested offline (22 tests). The first supervised job is open.
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}\par
+    This is the way an operator talks to a colleague. The agent repeats what it understood, waits for the go, and then works
+    alone. The important part is the lower row: each failure reason belongs to a class with a short list of safe answers.
+    A model may choose from that list, but it cannot add to it.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Who answers a hard question?}
+  \codeline{\coderef{copilot_agent/model_router.py}{ModelRouter, ask_local, ask_external, clean} \codesep
+    \coderef{tests/replay_models.py}{}\\
+    \coderef{local_microscope_copilot_config.json}{} (\texttt{job\_models})}
+  \centering
+  \begin{tikzpicture}[font=\tiny,agentkeys,node distance=1.45cm]
+    \node[code=2.0cm] (q) {\textbf{Question}\\facts + the short list of options};
+    \node[llm=2.3cm,right=of q] (l) {\textbf{Local model}\\this PC or a lab box; asked twice, options in reverse order};
+    \node[llm=2.2cm,right=of l] (x) {\textbf{External model}\\Claude, only the cleaned text};
+    \node[code=2.0cm,right=of x] (c) {\textbf{Coded rule}\\first option of the list};
+    \draw[ar] (q) -- (l); \draw[ar] (l) -- node[above,lab] {not enough} (x); \draw[ar] (x) -- node[above,lab] {no answer} (c);
+    \draw[ar,dashed] (q.north) to[bend left=18] node[above,lab] {two attempts already failed} (x.north);
+  \end{tikzpicture}
+  \par\vspace{6pt}\scriptsize
+  \begin{columns}[T,onlytextwidth]
+    \column{0.48\textwidth}
+      \begin{block}{A local answer is ``not enough'' when}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item the model cannot be reached, or the PC has no memory free;
+          \item the choice is not on the list;
+          \item it asks for help, or its confidence is below 0.6;
+          \item it chooses differently when the list is reversed.
+        \end{itemize}
+      \end{block}
+    \column{0.48\textwidth}
+      \begin{block}{What a job sends outside}
+        \begin{itemize}\setlength{\itemsep}{1pt}
+          \item Numbers, the job sentence, general knowledge, one grey picture. Paths, addresses and the goal name are removed; own notes
+            and sample files never go out.
+          \item Everything sent is logged first, with the picture.
+          \item \texttt{confidential on}: nothing leaves the lab.
+        \end{itemize}
+      \end{block}
+  \end{columns}
+  \par\vspace{4pt}\raggedright
+  \textbf{Next:} a larger local model on a lab box (about 30B parameters). \texttt{replay\_models.py} gives it recorded decisions and
+  compares its choices, before it advises a live job.
+  \note{\footnotesize
+    \textbf{Talk track, about 2 min}\par
+    A small model often sounds sure. So we do not trust its word: we ask twice with the options in reverse order. If the
+    answer depends on the order, it was a guess. The external model only helps when the local one is not good enough, and the
+    operator can stop it with one command, the confidential mode. In the end there is always a coded rule, so a missing network never
+    blocks the microscope.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{Test case: HR-AFM of a chevron double row, 27 December 2026}
+  \codeline{\coderef{slides/make_hr_afm_session_figs.py}{} (figures of the following slides)}
 \scriptsize\begin{columns}[T,onlytextwidth]
 \column{0.4\textwidth}
 \textbf{The task} (operator, 12:47)\begin{itemize}\setlength{\itemsep}{3pt}
@@ -1305,19 +1525,48 @@ after 8 scans: ask_operator
 % ------------------------------------------------------------------------------------------------------
 \begin{frame}[t]{What the local agent has to learn from this}
   \scriptsize\renewcommand{\arraystretch}{1.3}
-  \begin{tabular}{@{}p{5.3cm}p{6.3cm}p{2.2cm}@{}}
+  \begin{tabular}{@{}p{4.9cm}p{5.6cm}p{3.3cm}@{}}
     \rowcolor{gxsmblue}\textcolor{white}{\textbf{Seen in the session}} & \textcolor{white}{\textbf{Work package}} & \textcolor{white}{\textbf{State}} \\
-    Refused move, dip beside the target; operator's scan stopped & P1: safe moves and hand-over & coded, tested offline \\
-    \rowcolor{gxsmhighlightbody}CO contrast tells three tips apart & P2: CO check by numbers, with ``unclear'' as an answer & open \\
-    60 passes without pickup & P3: CO hunt, fresh ground after three passes, no dip with a sharp tip & open \\
-    \rowcolor{gxsmhighlightbody}$\Delta f(z)$ and the small patch & P4: approach in 0.1\,\AA{} steps, then a height test & open \\
-    Guard lift left a band; filter 18 & P5: final image with finer lifts and the right filter & open \\
-    \rowcolor{gxsmhighlightbody}Many judgement calls & P6: a larger model plans from measured facts; limits stay in code & open \\
+    Refused move, dip beside the target; operator's scan stopped & P1: safe moves and hand-over & active, check open \\
+    \rowcolor{gxsmhighlightbody}CO contrast tells three tips apart & P2: CO check by numbers, with ``unclear'' as an answer & open; ring test decides \\
+    60 passes without pickup & P3: CO hunt, fresh ground after three passes, no dip with a sharp tip & partly in \texttt{co\_tip.md} \\
+    \rowcolor{gxsmhighlightbody}$\Delta f(z)$ and the small patch & P4: approach in 0.1\,\AA{} steps, then a height test & coded, tested offline \\
+    Guard lift left a band; filter 18 & P5: final image with finer lifts and the right filter & lifts coded; filter by hand \\
+    \rowcolor{gxsmhighlightbody}Many judgement calls & P6: a larger model plans from measured facts; limits stay in code & coded, tested offline \\
   \end{tabular}\par\vspace{6pt}
   Every package is tested on the recorded data first, then in a dry run, then on the instrument with the operator present.
   \note{\footnotesize
     \textbf{Talk track}\par
-    This is the bridge to the project: each row is a task with recorded data to test against. P2 and P4 are good first projects, because they can be developed entirely offline.
+    This is the bridge to the project: each row is a task with recorded data to test against. P2, the CO check by numbers, is a good first project, because it can be developed entirely offline.
+  }
+\end{frame}
+
+% ------------------------------------------------------------------------------------------------------
+\begin{frame}[t]{Where to find it in the code}
+  \tiny\renewcommand{\arraystretch}{1.1}\setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}p{3.1cm}p{5.0cm}p{5.9cm}@{}}
+    \rowcolor{gxsmblue}\textcolor{white}{\textbf{Part}} & \textcolor{white}{\textbf{File}} & \textcolor{white}{\textbf{Start reading at}} \\
+    Connection to GXSM4 & \coderef{gxsm4process.py}{} & \texttt{gxsm\_process}: \texttt{set}, \texttt{get}, \texttt{get\_slice}, \dots \\
+    \rowcolor{gxsmhighlightbody}Actions and hard limits & \coderef{microscope_actions.py}{} & \texttt{MicroscopeActionRunner} \\
+    Observers & \coderef{spm_observers.py}{} & \texttt{feature\_map}, \texttt{scan\_tip\_state}, \texttt{dip\_sites} \\
+    \rowcolor{gxsmhighlightbody}Navigation, scan geometry & \coderef{spm_navigation.py}{}, \coderef{spm_scan_policy.py}{} & \texttt{next\_survey\_frame}, \texttt{scan\_setup} \\
+    Goals, plan, ledger, models & \coderef{spm_goals.py}{} & \texttt{playbook\_state}, \texttt{update}, \texttt{draft\_plan} \\
+    \rowcolor{gxsmhighlightbody}Main loop & \coderef{copilot_agent/loop.py}{} & \texttt{AgentLoopMixin.agent\_live\_tick}, \texttt{\_ag\_continue} \\
+    Typed commands & \coderef{copilot_agent/sequence.py}{} & \texttt{parse\_sequence}, \texttt{SequenceMixin} \\
+    \rowcolor{gxsmhighlightbody}Single steps & \texttt{copilot\_agent/skills/} & \coderef{copilot_agent/skills/scan.py}{}, \texttt{tip.py}, \texttt{co.py}, \texttt{afm.py}, \texttt{adaptive.py} \\
+    Plans made of steps & \texttt{copilot\_agent/tasks/} & \coderef{copilot_agent/tasks/scan_frame.py}{}, \texttt{co\_pick.py}, \texttt{tip.py} \\
+    \rowcolor{gxsmhighlightbody}Jobs and models & \coderef{copilot_agent/job.py}{}, \coderef{copilot_agent/model_router.py}{} & \texttt{JobMixin}, \texttt{ModelRouter.ask} \\
+    Hand-over to the operator & \coderef{copilot_agent/handover.py}{}, \coderef{own_actions.py}{} & \texttt{HandoverMixin}, \texttt{OwnActions} \\
+    \rowcolor{gxsmhighlightbody}Image recognition & \coderef{recognition/__init__.py}{} & \texttt{get}, \texttt{run}: one registry for all recognisers \\
+    Tests & \texttt{tests/} & \coderef{tests/test_job.py}{}, \texttt{test\_adaptive.py}, \texttt{test\_safe\_moves.py} \\
+  \end{tabular}
+  \par\vspace{6pt}\scriptsize
+  Every function has a docstring that lists its inputs (\texttt{Args}, with units) and its result (\texttt{Returns}).
+  \coderef{tests/check_docs.py}{} checks this, and that every code reference in the slides and the manual exists.
+  \note{\footnotesize
+    \textbf{Talk track, about 1 min}\par
+    A map for the first day. Start with one path: a typed command goes from sequence.py to a step in skills, and from there
+    through the action runner to GXSM4. The package documentation in copilot\_agent/\_\_init\_\_.py describes the layout.
   }
 \end{frame}
 
@@ -1326,7 +1575,7 @@ after 8 scans: ask_operator
   \scriptsize
   \begin{columns}[T,onlytextwidth]
     \column{0.32\textwidth}
-      \begin{block}{Working (Dec 2026)}
+      \begin{block}{Working (1 January 2027)}
         \tiny
         \begin{itemize}
           \setlength{\itemsep}{1pt}
@@ -1336,7 +1585,7 @@ after 8 scans: ask_operator
           \item Checkpoints with verdicts; pause and steering by object numbers; new-site memory after coarse moves.
           \item CO pickup driven by co\_tip.md; constant-height AFM watch on Z, current and $\Delta f$.
           \item Command sequences, Auto Z by image, AFM hold, level check.
-          \item Safe tip moves and hand-over to the operator: tested offline, instrument test open.
+          \item Coded, tested offline (69 tests), supervised runs open: adaptive AFM, jobs in plain words, model router, tip-move check.
           \item History view: what the agent did, why, and why it waits.
         \end{itemize}
       \end{block}
@@ -1351,6 +1600,8 @@ after 8 scans: ask_operator
             band, the operator's flag wins.
           \item A coarse move changes the map, not the tip.
           \item A failed tip move must stop the plan (HR-AFM test case).
+          \item Fixed AFM settings fail from day to day: measure creep, noise and the $\Delta f$ minimum first.
+          \item An image judge is an opinion: it called two of the best images ``far''.
         \end{itemize}
       \end{block}
     \column{0.32\textwidth}
@@ -1358,8 +1609,9 @@ after 8 scans: ask_operator
         \tiny
         \begin{itemize}
           \setlength{\itemsep}{1pt}
-          \item HR-AFM by the agent itself: CO check by numbers, CO hunt on fresh ground, $\Delta f(z)$ approach, height
-            patch, live guard.
+          \item First supervised runs: one AFM chain, then one complete job.
+          \item A larger local model on a lab box, compared on recorded decisions.
+          \item CO check by numbers.
           \item Use the experience dataset (dip outcomes) to choose dip depth and site.
           \item More goal types: statistics, spectroscopy, mixtures.
           \item Longer supervised night runs with clear stop conditions.
@@ -1370,8 +1622,8 @@ after 8 scans: ask_operator
   \note{\footnotesize
     \textbf{Talk track, about 2 min}
     Summarise: the agent already runs the boring parts of a session under supervision. Each lesson came from a real
-    run and changed the code or the knowledge files the same day. The next steps are where a new contributor can
-    start: image-based detection, learning from the 300-session dataset, new goal types, and the tests that make
+    run and changed the code or the knowledge files the same day. The new functions are tested offline only; say so. The next steps are where a new contributor can
+    start: the CO check, learning from the 300-session dataset, new goal types, and the tests that make
     each step trustworthy.
   }
 \end{frame}

@@ -383,6 +383,7 @@ class AgentLoopMixin:
             self._ag_autoz["on"] = False                             # operator takes over: no more Z steps
         if (getattr(self, "_ag_hold", None) or {}).get("on"):
             self._ag_hold["on"] = False
+        self._ag_job_off()
         self._ag_live_state()["user_stopped"] = time.time()        # holds until Start / continue plan
         owner = getattr(self, "microscope_operation_owner", None)
         pl = getattr(self, "_agent_plan", None) or {}
@@ -455,6 +456,40 @@ class AgentLoopMixin:
                 break
         return "\n".join(out) or "_Nothing recorded yet._"
 
+    @staticmethod
+    def agent_library_command(text):
+        """Commands about the agent's own notes and about what may leave the lab. No instrument access.
+
+        Args:
+            text (str): 'notes', 'note ok|wrong|new n3', 'note [topic:] <text>' (the operator's own words, so it counts as
+                confirmed), 'confidential [on|off]'.
+
+        Returns:
+            str: Markdown reply; "" if the text is no such command.
+        """
+        import spm_goals as G
+        import spm_library as LIB
+        t, low = text.strip(), text.strip().lower()
+        if low in ("notes", "note"):
+            return LIB.notes_md()
+        m = re.fullmatch(r"notes? (ok|wrong|new) n?(\d+)", low)
+        if m:
+            return LIB.set_note(int(m.group(2)), m.group(1))
+        m = re.fullmatch(r"note:? (?:(" + "|".join(LIB.TOPICS) + r"): *)?(.+)", t, re.I | re.S)
+        if m:
+            topic = (m.group(1) or LIB.guess_topics(m.group(2))[0]).lower()
+            n, how = LIB.add_note(m.group(2), topic, "operator", status="ok")
+            return f"Noted as n{n} under '{topic}'." if n else f"Not noted ({how})."
+        m = re.fullmatch(r"confidential(?: (on|off))?", low)
+        if m:
+            try:
+                if m.group(1):
+                    G.confidential(m.group(1) == "on")
+            except (OSError, RuntimeError, ValueError) as e:
+                return f"**Not switched:** {e}"
+            return G.external_summary()
+        return ""
+
     def agent_steer(self, goal, text):
         """One entry to steer the agent. '#3 zoom [len]' / '#3 afm' / '#3 avoid' (numbers of the live scan picture),
         'P75 zoom|afm|focus', 'zoom x y [len]', 'afm x y' (world A); anything else = advice for the planner.
@@ -462,7 +497,8 @@ class AgentLoopMixin:
         Further commands: 'O2 afm' / 'o# afm' (operator targets, latest one without a number), 'afm here',
         'new site [scan#]', 'advisor good|bad', 'co on|off', 'co reset'. Lengths / positions are in A (world).
         Sequences (copilot_agent/sequence.py): 'stop; tune; hyperjump; continue' (also ',', 'then', '->'),
-        'seq' (status), 'seq resume', 'seq cancel'.
+        'seq' (status), 'seq resume', 'seq cancel'. Own notes: 'notes', 'note <text>', 'note ok n3', 'note wrong n3';
+        'confidential on' / 'off'.
 
         Args:
             goal (str): selected goal; "(none)" or empty = no goal.
@@ -481,6 +517,12 @@ class AgentLoopMixin:
             return "Choose a goal first (Job planning).", text
         self._ag_goal_cache = None
         low = t.lower()
+        r = self.agent_library_command(t)                                      # notes, library, confidential mode
+        if r:
+            return r, ""
+        if low.split()[0].rstrip(":") == "job":                                # a job in plain words (job.py)
+            msg, ok = self.agent_job_command(goal, t)
+            return msg, ("" if ok else text)
         if ";" in t or "->" in t or low.split()[0] in ("seq", "sequence"):     # operator sequence
             msg, ok = self.agent_seq_command(goal, t)
             return msg, ("" if ok else text)
@@ -1052,7 +1094,7 @@ class AgentLoopMixin:
         if cm:
             res["msg"] = cm
         if not self.runner.dry_run and not getattr(self, "microscope_operation_owner", None):
-            tk = self._ag_takeover_tick(bool((arm and auto) or self._ag_seq_active()))   # event log only (no PySHM)
+            tk = self._ag_takeover_tick(bool((arm and auto) or self._ag_seq_active() or self._ag_order_active()))   # event log only (no PySHM)
             if tk:
                 res["msg"] = tk
             try:
@@ -1081,7 +1123,7 @@ class AgentLoopMixin:
                     st["map_due"] = time.time() + MAP_REFRESH_AFTER_S
                     self._ag_live_analyse(st)
                     res["fig"] = st["fig"]
-                    if self._ag_scan_interrupted() and not self._ag_seq_active():   # a sequence stops on purpose
+                    if self._ag_scan_interrupted() and not (self._ag_seq_active() or self._ag_order_active()):   # those stop on purpose
                         # the operator stopped the scan on purpose (manual work, coarse move, ...): do NOT continue
                         st["finished_t"], st["user_stopped"] = None, time.time()
                         res["msg"] = ("**You stopped the scan -> the plan is paused** (no automatic next step). "
@@ -1090,6 +1132,14 @@ class AgentLoopMixin:
                 st["msg"] = f"live view: {str(e)[:120]}"
             if st.get("user_stopped"):
                 st["finished_t"] = None                  # paused by the operator: no automatic continuation at all
+            try:
+                jm = self._ag_order_tick()               # a job (job.py) starts the sequences it needs
+                if jm:
+                    res["msg"] = jm
+            except Exception as e:
+                res["msg"] = f"job failed: {e}"
+            if self._ag_order_active():
+                st["finished_t"] = None                  # the goal plan does not continue meanwhile
             if self._ag_seq_active():                    # an operator sequence drives the agent meanwhile
                 st["finished_t"] = None
                 try:

@@ -25,6 +25,9 @@
 ## * along with this program; if not, write to the Free Software
 ## * Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA 02111-1307, USA.
 
+"""Client of a running gxsm4: remote calls over the PySHM block and the RPSPMC monitor block (shared memory).
+
+gxsm4 owns both blocks: clients map them and never close them. Used by the local microscope copilot and by scripts."""
 import types
 import faulthandler; faulthandler.enable()
 
@@ -58,6 +61,7 @@ METH_ERR_CODE = ['OK', 'E:RESULT EXCEEDS SHM SIZE', 'E:PySHM Init Error', 'E:PyS
 PYSHM_GXSM_PROCESS_VERSION = '1.0.1'
 
 class gxsm_process():
+        """Connection to one running gxsm4: set / get, scan control, image data and live monitors (parameters: __init__)."""
         # verbose = 0: no messages but startup
         # verbose = 1: basic messages, timing perf info
         # verbose = 2: all messages

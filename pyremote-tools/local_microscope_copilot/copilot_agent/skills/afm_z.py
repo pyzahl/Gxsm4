@@ -253,6 +253,8 @@ class AfmZSkillMixin:
         floor = z - AUTOZ_MAX_DOWN_A
         if pl.get("z_start") is not None:
             floor = max(floor, float(pl["z_start"]) - APPROACH_MAX_PM / 100.0)
+        if pl.get("z_dfmin") is not None:                         # the image judge never goes deeper than the ring test may
+            floor = max(floor, float(pl["z_dfmin"]) - self._ag_rules()["max_below_min_A"])
         st = getattr(self, "_ag_live", None) or {}
         self._ag_autoz = {"on": True, "z0": z, "z": z, "floor": round(floor, 3), "step": AUTOZ_STEP_A, "dir": 0,
                           "z_row": int(st.get("y", 0) or 0), "on_row": int(st.get("y", 0) or 0), "agent_rows": [],

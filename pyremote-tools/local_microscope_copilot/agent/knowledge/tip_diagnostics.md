@@ -1,10 +1,12 @@
 ---
 title: Tip diagnostics
 compact: true
+topics: [tip]
 ---
 # Tip diagnostics
 
 ## Key points
+- What to do with a bad tip, step by step: procedures/tip_recovery.md (tests, double-tip check, when to go one level up).
 - Base dF only at the reference gap (100 mV / 10 pA) on flat terrace. Over a dip mound the sample geometry adds to
   the signal (e.g. -2 Hz on the pile vs -6..-8 Hz beside it). (2026-12-03)
 - Abrupt, persistent row-to-row step in Z together with a dF step = tip change candidate (validated: scan 337 row
@@ -51,6 +53,26 @@ compact: true
 - dF near -70 Hz in bad episodes = likely PLL rail / out of lock, not physical. dF frozen during contact = PLL unlocked.
 - Tip outcome judgement needs image inspection (doubling, shadows, noise) plus dF; a simple rule disagreed with the
   operator ("much improved by image and noise" while dF said worse). Imprint shape != tip outcome.
+
+## Where does dF noise come from? (measured, 2026-12-31)
+<!-- topics: afm, tip -->
+- Compare the noise on bare metal with the noise over the molecule in the SAME image. Same everywhere = instrument
+  (amplitude, PLL filters, external). Much stronger over the molecule = apex or loose CO.
+- Compare settings with the last good image first: amplitude setpoint, dF filter, PLL filters, pixel time. dF noise
+  goes as 1/amplitude (5 -> 3 mV: x1.7). Base dF values are only comparable at the same amplitude.
+- Spectrum along the lines on bare metal: a bump at one frequency = electronic or mechanical source (mind aliasing at
+  1/(2 x pixel time)); flat and higher = amplitude or filter bandwidth.
+
+**LN2 shield just filled?** The microscope is usually noisier after a top-off until equilibrium, most of all with the
+level near the top. That is why the operator stops at about 80 %. From there it should stay quiet down to empty. So:
+streaks in the first hours after a fill = wait, no tip work. Streaks at a low level have another cause. (operator,
+2026-12-31; one case measured: fill to 91 %, streaks for about 7 h, then calm.)
+
+**Outside or tip? Camera check.** Watch the tip in the live camera view. Outside pulses start a slow swing (below 1 Hz)
+of the suspended stage that is visible there. Camera picture still + unstable STM = suspect the tip itself: loose
+"fuzz", a larger particle, or a molecule fragment hanging on it. The camera only sees about 1 um, so a still picture
+does not exclude picometre vibration; compare bare metal and molecule too (noise only on the molecule = tip). All this
+is indirect evidence: say how sure you are and do not claim a cause as proven. (operator, 2026-12-31)
 
 ## Z-dip imprints (Au(111), metal tip)
 - 5-7 A dips at 0 V (peak current at the 9.9 nA amplifier limit): mounds about 2.5 A high, 20-30 A wide in 3 of 4

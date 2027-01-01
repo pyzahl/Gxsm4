@@ -10,6 +10,8 @@ from ..constants import (
     APPROACH_PEAK_N, APPROACH_PEAK_PA, APPROACH_STEP_PM, I_MON_GAIN_DEFAULT, I_MON_GAIN_RANGE,
 )
 
+from .adaptive import df_minimum, minimum_passed
+
 
 class AfmSkillMixin:
     """AFM skills: STM<->AFM mode changes with safety guards, windows, pixels, Z reference, current-gain calibration,
@@ -32,6 +34,7 @@ class AfmSkillMixin:
             self._ag_autoz["on"] = False                             # back to STM: auto Z ends
         if (getattr(self, "_ag_hold", None) or {}).get("on"):
             self._ag_hold["on"] = False
+        self._ag_job_off()
         out = {}
         try:
             self.runner.call_gxsm("stopscan", name="agent_abort_stopscan")
@@ -311,6 +314,29 @@ class AfmSkillMixin:
             time.sleep(dt_s)
         return v
 
+    def _ag_df_now(self, n=20, dt_s=0.02):
+        """Median dF from the monitor block (passive shared-memory reads).
+
+        Args:
+            n (int, optional): samples. Defaults to 20.
+            dt_s (float, optional): time between samples in s. Defaults to 0.02.
+
+        Returns:
+            float | None: dF in Hz, None when not readable.
+        """
+        import statistics
+        import struct
+        import spm_observers as O
+        v = []
+        for _ in range(n):
+            try:
+                with open(O.SHM_MONITORS, "rb") as f:
+                    v.append(struct.unpack("<101d", f.read(808))[43])
+            except Exception:
+                pass
+            time.sleep(dt_s)
+        return statistics.median(v) if v else None
+
     def _ag_calibrate_current_gain(self):
         """Calibrate the current monitor gain in STM with feedback on.
 
@@ -342,7 +368,7 @@ class AfmSkillMixin:
 
         Calibrates the current monitor gain (still STM), averages Z over 11 readings (~1 s), checks it against the STM
         Topo-Z of the target (the tip must be over the molecule, not the substrate), then sets Z ref = averaged Z,
-        fast-return 3, current level 0.1 nA, bias 1 mV and the default AFM speed. Stores "z_start" and "i_gain" in the
+        fast-return 3, current level and bias of the guard table (afm_level_nA, afm_bias_mV) and the default AFM speed. Stores "z_start" and "i_gain" in the
         plan.
 
         Instrument: changes Z reference, fast return, current level, bias and scan speed (STM -> constant-height AFM).
@@ -360,6 +386,10 @@ class AfmSkillMixin:
             zs.append(self._ag_get("dsp-adv-dsp-zpos-mon"))
             time.sleep(0.1)
         z = float(sum(zs) / len(zs))
+        rules = self._ag_rules()
+        if max(zs) - min(zs) > rules["max_z_noise_A"]:            # 2027-01-01: noisy Z -> wrong start height, risk for the CO
+            return {"stop": f"Z is not quiet: {max(zs) - min(zs):.2f} A between readings (gate "
+                            f"{rules['max_z_noise_A']:.2f} A) -- wait (`quiet`), then again"}
         # sf4 must run with the tip ON the molecule (still STM 100 mV / 10 pA): the averaged Z must match the STM
         # Topo-Z over the molecule, not the substrate (operator, 2026-12-12). Checked against the scan image.
         ref = self._ag_stm_z_reference((getattr(self, "_agent_plan", None) or {}).get("target"))
@@ -378,10 +408,13 @@ class AfmSkillMixin:
         # 15 A/s is normally fine (20 fast, 8 very slow for noise; operator 2026-12-11)
         # start with the 0.1 nA current level as sf4.py; raised to 0.25 nA only when needed (follow-up button;
         # operator 2026-12-12: "I usually start with 0.1 and increase as required")
-        for ref, v in (("dsp-adv-scan-fast-return", 3), ("dsp-fbs-mx0-current-level", 0.1), ("dsp-fbs-bias", 0.001),
+        for ref, v in (("dsp-adv-scan-fast-return", 3), ("dsp-fbs-mx0-current-level", min(0.1, rules["afm_level_nA"])),
+                       ("dsp-fbs-bias", rules["afm_bias_mV"] / 1000.0),       # above 0.1 nA only after the bias is low
+                       ("dsp-fbs-mx0-current-level", rules["afm_level_nA"]),
                        ("dsp-fbs-scan-speed-scan", AFM_SPEED_DEFAULT_A_S)):
             out.update(self._ag_set(ref, v))
-        K.AFM_CURRENT_LEVEL_PA = 100.0
+        K.AFM_CURRENT_LEVEL_PA = rules["afm_level_nA"] * 1000.0
+        self._agent_plan.update(z_dfmin=None, ring_h=None)        # a new start height: old references are void
         out["z_ref_A"] = round(z, 2)
         if getattr(self, "_ag_scanwatch", None) is not None:
             self._ag_scanwatch.afm_mode = True
@@ -391,7 +424,10 @@ class AfmSkillMixin:
         return out
 
     def _ag_step_z_approach(self):
-        """Lower the Z reference stepwise in constant height until the current shows contact peaks.
+        """Lower the Z reference stepwise in constant height through the dF minimum, then back to it.
+
+        The dF minimum (attractive -> repulsive) is the height reference for the ring test and the image; its Z is kept
+        in the plan as "z_dfmin". Current peaks stay as the safety stop:
 
         Lower the Z ref in APPROACH_STEP_PM steps until >= APPROACH_PEAK_N peak current readings (scaled by the plan's
         "i_gain") exceed APPROACH_PEAK_PA, or the current stops rising (current-level limiter holds Z) -> back to the
@@ -417,13 +453,27 @@ class AfmSkillMixin:
             return {"stop": f"Z ref {z0:.2f} A is already at the approach floor ({floor:.2f} A = Shift-F4 start - "
                             f"{APPROACH_MAX_PM:.0f} pm): no further Z down. Check the image / current first.",
                     "z_ref_A": round(z0, 2)}
-        z, trace, meds = z0, [], []
+        z, trace, meds, curve = z0, [], [], []
+        zs0 = float(z_start) if z_start is not None else z0
         while True:
             v = [x * gain for x in self._ag_current_samples(40, 0.02)]
             med = float(np.median(v)) if v else None
             npk = sum(1 for x in v if x > APPROACH_PEAK_PA)
             trace.append([round(z - z0, 2), round(med, 1) if med is not None else None, npk])
             meds.append(med)
+            df = self._ag_df_now()
+            if df is not None:
+                curve.append((round(z - zs0, 3), df))
+                trace[-1].append(round(df, 2))
+            if npk < APPROACH_PEAK_N and minimum_passed(curve):
+                zm, fm = df_minimum(curve)
+                res = self._ag_set("dsp-adv-dsp-zpos-ref", round(zs0 + zm, 3))
+                if not self._ag_res_ok(res):
+                    return {"stop": f"step back to the dF minimum failed: {res}", "trace_dz_med_npeaks": trace}
+                pl["z_dfmin"] = zs0 + zm
+                return {"reached": f"dF minimum {fm:.2f} Hz at {zm:+.2f} A, tip set back to it",
+                        "dz_pm": round((zs0 + zm - z0) * 100, 1), "z_ref_A": round(zs0 + zm, 2),
+                        "trace_dz_med_npeaks": trace}
             if npk >= APPROACH_PEAK_N:
                 return {"reached": f"{npk} peak readings > {APPROACH_PEAK_PA:.0f} pA (gain {gain:.2f})",
                         "dz_pm": round((z - z0) * 100, 1), "z_ref_A": round(z, 2), "trace_dz_med_npeaks": trace}
@@ -444,4 +494,4 @@ class AfmSkillMixin:
                         "dz_pm": round((z - z0) * 100, 1), "z_ref_A": round(z, 2), "trace_dz_med_npeaks": trace}
             z = zn
             self._ag_set("dsp-adv-dsp-zpos-ref", round(z, 3))
-            time.sleep(0.3)
+            time.sleep(0.8)                           # the slow dF filter needs the time

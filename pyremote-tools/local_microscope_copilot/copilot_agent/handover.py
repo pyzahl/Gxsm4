@@ -74,7 +74,16 @@ def label_scan_events(events, starts, stops):
     starts, stops, out, last_start, last_end = sorted(starts), sorted(stops), [], None, None
 
     def take(calls, t, window):
-        """Use up the first own call that explains an event logged at t."""
+        """Use up the first own call that explains an event logged at t.
+
+        Args:
+            calls (list[float]): epoch s of own calls, sorted; the call used is removed.
+            t (float): epoch s of the event.
+            window (float): longest time from the call to its event (s).
+
+        Returns:
+            bool: True if an own call explains the event.
+        """
         for c in calls:
             if -OWN_CLOCK_SLACK_S <= t - c <= window:
                 calls.remove(c)
@@ -117,7 +126,14 @@ def parse_session_end(text, now=None):
     lt = time.localtime(now)
 
     def at(day):
-        """Epoch s of HH:MM, day days from today (mktime handles month ends and daylight saving)."""
+        """Epoch s of HH:MM on a day (mktime handles month ends and daylight saving).
+
+        Args:
+            day (int): days from today.
+
+        Returns:
+            float: epoch s.
+        """
         return time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + day, hm.tm_hour, hm.tm_min, 0, 0, 0, -1))
     return at(0) if at(0) > now else at(1)
 
@@ -234,6 +250,7 @@ class HandoverMixin:
             d = getattr(self, name, None) or {}
             if d.get("on"):
                 d["on"] = False
+        self._ag_job_off()
         st = self._ag_live_state()
         st["user_stopped"], st["finished_t"] = time.time(), None
         self._ag_ledger({"kind": "operator_pause", "why": why,

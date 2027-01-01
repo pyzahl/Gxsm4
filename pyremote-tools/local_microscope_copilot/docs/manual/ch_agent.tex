@@ -60,6 +60,7 @@ its persistent id.
   \cmd{co reset} & start the CO-pickup counter again (section~\ref{sec:corules}) \\
   \cmd{advisor good}, \cmd{advisor bad} & rate the last advice of the shadow advisor (chapter~\ref{ch:advisor}) \\
   \cmd{new site [scan\#]} & coarse move done: clear the map memory; the new site starts with that scan \\
+  \cmd{job \textit{sentence}} & a whole AFM job, or watching your scan (section~\ref{sec:jobs}) \\
   anything else & advice: it goes to the goal discussion and the ledger. The next plan draft and the models read
     it; it does not change the running steps. \\
   \bottomrule
@@ -105,8 +106,15 @@ they are: a step that needs your click waits for \gui{Execute next step}, and th
   \cmd{copick} & one CO pickup round (section~\ref{sec:corules}) \\
   \cmd{level} & checks and corrects the leveling of the running scan (section~\ref{sec:level}); \cmd{level y} does the
     other axis \\
+  \cmd{quiet} & waits in STM until the parked tip is quiet: Z noise below 0.35\,\AA\ three times in a row. Stops after
+    60 minutes. \\
+  \cmd{creep} & compares the last two scans of the same frame and repeats the frame until Z creeps by less than 10\,pm/h.
+    Stops after 6 frames. \\
   \cmd{afm} & from STM to constant-height AFM, then the Z approach. Both steps wait for your click. The tip must
     be on the molecule, for example after \cmd{zoom}. \\
+  \cmd{ringtest} & short AFM windows from the dF minimum inward; keeps the height with the clearest rings. No rings: back
+    to STM, and the sequence stops. \\
+  \cmd{afmimage} & \cmd{afmimage 50}: the AFM image at that height, 20--80\,\AA\ wide, 50\,\AA\ without a number \\
   \cmd{stm} & back to STM with the safe retract, as Shift-F3 \\
   \cmd{autoz} & Auto Z by image (section~\ref{sec:autoz}); done when Auto Z has stopped \\
   \cmd{bias}, \cmd{current} & set the STM gap, with a unit: \cmd{bias 80 mV}, \cmd{current 10 pA}. Refused in AFM. \\
@@ -128,6 +136,62 @@ also stops the sequence.
   table in \file{agent/knowledge/sequence\_commands.md} holds the names and these values; you can edit both there, but
   no edit can switch a guard off.
 \end{note}
+
+\code{\coderef{copilot_agent/sequence.py}{parse_sequence, SequenceMixin}}
+
+\section{Jobs in plain words}
+\label{sec:jobs}
+Write \cmd{job} and then what you want. Tested offline; the first supervised job is still open.
+\begin{lstlisting}
+job see the marked spot, get a CO tip and make the best AFM image
+\end{lstlisting}
+
+\begin{enumerate}
+  \item \textbf{Say where.} Draw a rectangle in GXSM4, or give an object number (\cmd{\#3}, \cmd{P12}, \cmd{O4}) or
+    \cmd{x, y} in \AA. Olli never takes a place from a model; without one it asks.
+  \item \textbf{Read the job card.} It shows the task, the place and the image size.
+  \item \textbf{Type \cmd{job go}.} This starts the work. It is also your consent for the AFM mode and the Z approach of this
+    job. \cmd{job cancel} drops the card.
+  \item \textbf{Let it work.} Olli does the CO pickup, zoom, creep and quiet checks, AFM, ring test and image, and writes
+    progress lines. At the end the tip is back in STM and the report lies in \file{gui\_outputs/jobs/}.
+\end{enumerate}
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Type} & \textbf{Effect} \\
+  \midrule
+  \cmd{job} & shows the state and the last progress lines \\
+  \cmd{job go}, \cmd{job cancel} & start the card, or drop the job \\
+  \cmd{job resume} & go on after a hold; it starts again with the overview \\
+  \cmd{job watch my scan} & only looks at a scan that you run, and reports. It changes nothing and works while the agent is
+    paused. \\
+  \bottomrule
+\end{tabularx}
+
+\subsection*{When a step fails}
+Olli sorts the reason into a class, and each class has a short list of safe answers:
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{What happened} & \textbf{Possible answers, first choice first} \\
+  \midrule
+  Z not quiet, or creep too high & wait 20 minutes in STM; try again \\
+  no rings in the ring test & try again; pick up a new CO; gentle tip work \\
+  no dF minimum found & try again; gentle tip work; new CO \\
+  too much current & smaller image; new CO; gentle tip work \\
+  unclear CO pickup & go on, the ring test decides; gentle tip work \\
+  \bottomrule
+\end{tabularx}
+
+The first time it takes the first answer. If that did not help, it asks a model to choose from what is left
+(section~\ref{sec:jobmodels}). It stops and tells you why when no answer is left.
+
+\begin{note}[What a job does not do]
+  No pulses and no coarse moves. Tip work needs \gui{Auto-approve fine-tune dips} and the word ``tip'' in your sentence. When
+  you start a scan, change a setting or press \gui{PAUSE -- I take over}, the job holds and sends nothing until
+  \cmd{job resume}.
+\end{note}
+\code{\coderef{copilot_agent/job.py}{JobMixin, rule_card, classify, FAILURES, OPTIONS}}
 
 \section{The scan watch}
 \gui{Scan watch and plan continuation} shows the running scan live, every few seconds as the lines come in, with
@@ -205,9 +269,10 @@ around the target. Then:
 \begin{enumerate}
   \item The frame gets the AFM pixel size, 0.125\,\AA\ (200\,\AA\ = 1600 points). The STM image stays visible
         as context.
-  \item The tip moves onto the molecule. \gui{AFM mode} follows (as Shift-F4, current level 0.1\,nA). It first checks
+  \item The tip moves onto the molecule. \gui{AFM mode} follows (as Shift-F4, bias $-7$\,mV, current level 0.3\,nA). It first checks
         that the averaged Z matches the STM Z over the molecule in the image; at the substrate level it stops. The
-        Z approach then steps down until the current reaches 50--60\,pA, usually more than 1\,\AA.
+        Z approach then goes down in 0.1\,\AA\ steps, through the dF minimum and back to it. It stops earlier when three
+        readings exceed 70\,pA.
   \item \textbf{Z adjust}: an SLS window over the molecule core only, 20\,\AA/s. Scanning only where it matters
         keeps each Z step short. Use \gui{Only dark: Z 15 pm closer} while it scans until the bonds show. The live
         AFM view shows the actual height (Topo-Z) and how far it is below the Shift-F4 start; less than 0.7\,\AA\
@@ -216,6 +281,12 @@ around the target. Then:
         when it looks right.
   \item \textbf{Final image}: the same window at 15\,\AA/s.
 \end{enumerate}
+
+\begin{note}[Why $-7$\,mV]
+  At this junction the real bias was about 10\,mV higher than the set value. With $-7$\,mV set, the current at the same height
+  was about a third. Measure the offset at the start of an AFM session; \key{afm\_bias\_mV} in
+  \file{sequence\_commands.md} sets the value.
+\end{note}
 
 \textbf{Contact (gap) between two units.} When the target is a touching pair (\emph{merged} in the pair
 detector), the plan frames the contact the way an operator does: an STM overview of at least 160\,\AA\ with the
@@ -259,7 +330,7 @@ After a constant-height pass three follow-ups are offered; they need control lev
   \gui{Noisy: slow pass (8 A/s)} & the image is noisy. 15\,\AA/s is the normal speed, 20\,\AA/s is fast. \\
   \gui{Only dark: Z 15 pm closer} & no bond contrast yet, only the dark outline \\
   \gui{Poor contrast, Z responds at 100 pA: current level 0.25 nA} & the current safety level stops the approach
-    too early. Raises it to 0.25\,nA, only at a bias of about 1\,mV (refused above 5\,mV). \\
+    too early. Raises it to 0.25\,nA, only at a bias of about 1\,mV (refused above 10\,mV). \\
   \bottomrule
 \end{tabularx}
 
@@ -275,7 +346,8 @@ lines since the last Z change, about 70 at 0.125\,\AA/pixel, and decides:
   \item \emph{close}: back up by half a step; each change of direction halves the step;
   \item \emph{good}, or a step below 10\,pm: done.
 \end{itemize}
-It never goes more than 1.9\,\AA\ below the height where you switched it on. If the image is \emph{far} but the current
+It never goes more than 1.9\,\AA\ below the height where you switched it on, and never more than 0.45\,\AA\ below the dF
+minimum when the approach has found one. If the image is \emph{far} but the current
 limit already lifts the tip, it leaves Z alone and raises the current level by 0.1\,nA, up to 0.3\,nA and only at about
 1\,mV.
 
@@ -287,6 +359,41 @@ starts to lift the tip, it moves up. After 50\,pm in total it stops and warns yo
   Auto Z in the Z-adjust window first. When the height is right, switch it off, start the final image and switch on AFM
   hold.
 \end{tip}
+
+\section{AFM that adapts}
+\label{sec:adaptive}
+Creep, noise and the tip differ from day to day, so fixed AFM settings fail. This chain measures first and then decides. Tested
+offline; the first supervised run is still open.
+\begin{lstlisting}
+zoom 310 -45 50; creep; quiet; afm; ringtest; afmimage 50; stm
+\end{lstlisting}
+
+\begin{enumerate}
+  \item \cmd{creep} and \cmd{quiet} check that the scanner is at rest.
+  \item \cmd{afm} finds the dF minimum over the molecule. This is the height reference for all that follows.
+  \item \cmd{ringtest} scans windows of 28\,\AA\ at 10\,\AA/s, each 0.15\,\AA\ closer, and compares the rings. It stops when the
+    image gets too close, and never goes more than 0.45\,\AA\ below the dF minimum.
+  \item \cmd{afmimage} takes the image at the best height.
+\end{enumerate}
+
+While an AFM window runs, a guard reads the current every 50\,ms. Above 330\,pA it lifts the tip by 0.1\,\AA. After 4 lifts, or
+when it gets no reading for 3\,s, it stops the scan. After any failure the tip goes back to STM, except when you have taken over:
+then nothing is sent.
+
+\begin{tabularx}{\linewidth}{@{}l L@{}}
+  \toprule
+  \textbf{Result} & \textbf{What to do} \\
+  \midrule
+  \cmd{quiet} does not end & look for noise from outside; do not work on the tip \\
+  \cmd{creep} stays too high & scan something else in STM and try later \\
+  no dF minimum & the spot conducts strongly, or the tip is blunt: try another piece of ribbon, then check the tip \\
+  no rings & try once more on a single clean ribbon; then pick up a new CO \\
+  lifts in the image & a bright joint or tall spot is in the frame: take a smaller window beside it \\
+  \bottomrule
+\end{tabularx}
+
+The limits are the last rows of the guard table in \file{agent/knowledge/sequence\_commands.md}.
+\code{\coderef{copilot_agent/skills/adaptive.py}{AdaptiveSkillMixin, minimum_passed, ring_choice, creep_between}}
 
 \section{Level check}
 \label{sec:level}

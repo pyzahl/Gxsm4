@@ -17,6 +17,8 @@ agent/sessions/*.md
 # goals hold unpublished science (goal, plan, discussions, reference images) plus runtime state:
 # kept local by default; to share one goal deliberately use `git add -f agent/goals/<name>/{goal,plan}.md ...`
 agent/goals/
+# the agent's own notes (may mention unpublished samples)
+agent/notes/
 
 # slides: LaTeX/beamer build products and generated files
 slides/*.aux

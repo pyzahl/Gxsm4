@@ -25,7 +25,7 @@ AFM_ZADJ_FRAC, AFM_ZADJ_MIN_A = 0.6, 30.0       # Z-adjust SLS window: the molec
 AFM_JUNCTION_FRAME_A = 160.0        # STM context frame around a contact (operator: 165 A overview, neighbours visible)
 AFM_JUNCTION_EXT_A = (30.0, 38.0)  # -> final window 46..54 A incl. the 8 A border
 AFM_LEVEL_RAISED_NA = 0.25           # fuzzy level may go up to 0.25 nA at 1 mV (poor contrast, Z responds at 100 pA)
-AFM_LEVEL_MAX_BIAS_V = 0.005         # ... only at constant-height AFM bias (~1 mV)
+AFM_LEVEL_MAX_BIAS_V = 0.010         # ... only at constant-height AFM bias (1 mV, or -7 mV against the junction offset)
 # AFM-mode safety (operator, 2026-12-14): in AFM (constant height: current level > 0 or bias ~1 mV) the agent changes
 # back to STM (safe retract as Shift-F3) before any larger frame / range / tip move, any STM scan start, dip or coarse
 # move. Inside an AFM plan, SLS windows and tip moves up to AFM_MOVE_OK_A stay in AFM (same object).

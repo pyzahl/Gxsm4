@@ -1,6 +1,7 @@
 ---
 title: Getting and keeping a CO tip (procedure, by substrate)
 compact: true
+topics: [co]
 ---
 # CO tip procedure
 
@@ -79,6 +80,20 @@ after 8 scans: ask_operator
   from the target molecules and objects of interest (>= 150-300 A), and mostly avoid molecules while scanning for
   pickup.
 
+## Constant-height AFM with the CO tip: measured facts
+<!-- topics: afm, co -->
+(measured, Claude Code, 2026-12-30, Au(111), 1 image pixel 0.1-0.25 A)
+- CO check only on STM images with 1 A/px or finer: dark ring with a bright centre on every CO = CO tip. At 2.25 A/px
+  the same tip showed only plain dark dots. Coarser than 1 A/px: "cannot tell", never "metal tip". Check before any dip.
+- Height reference: the dF minimum over the molecule, not the STM height (it differed by 0.2 A between two spots). Bond
+  contrast starts at the minimum; rings are clear about 0.6 A below it. Change the height in 0.1 A steps.
+- Junction bias offset: about +10 mV more than set. Current unchanged between +1 and -1 mV, about a third at -7 mV, dF
+  unchanged. Cause open; measure it at the start of each AFM session.
+- High current over fused or crossing ribbons (up to about 350 pA at -7 mV) with normal dF is electronic, not a contact.
+- Slow dF filter (17): delay about 35 ms, so scan at 8-12 A/s.
+- After a move the frame creeps by 7-12 A: take a short STM image and correct the frame before each AFM image.
+- A dF step or a current spike does not prove that the CO is lost: go to STM and look at a known CO (2 min).
+
 ## Substrate: Au(111)
 (operator, 2026-12-03 .. 12-08)
 - Pickup often happens by itself on a good tip while scanning at 10 pA / 100 mV, scan speed about 380 A/s, over
@@ -119,3 +134,24 @@ after 8 scans: ask_operator
 ## Other substrates
 Not yet written: Ag(111), Cu(111), NaCl/Cu(111), ... have somewhat different strategies and options -- to be added
 by the operator (one '## Substrate: <name>' section each).
+
+## Z creep before constant-height AFM
+<!-- topics: afm -->
+- **Creep for constant height: below 10 pm per hour is enough to start, below 1 pm per hour is the goal for long images.**
+  More than that needs a constant Z adjustment during the scan.
+  (operator, 2026-12-31)
+- After a coarse move, a large offset change or an LN2/LHe fill, Z creeps for hours. Repeat the same STM frame and compare
+  absolute Z at the same spot from run to run. A few A per restart is good enough to move on in STM, NOT for AFM.
+- Hours-long constant-height image: note the median current on Au and the highest current on the GNR at the start (example
+  2027-01-01, 1 mV: about 2 pA and 120 pA). They must stay constant within the noise and the Au modulation. More than 25 % up
+  or down = creep or drift: follow slowly with the Z setpoint. (operator, 2027-01-01) A sudden change is not creep.
+- A line profile along the slow axis shows creep and tilt mixed. Only the run-to-run difference at the same spot is creep.
+
+
+## Going close over an unknown joint or cluster (2027-01-01)
+<!-- topics: afm -->
+- A bright bump in STM may be electronic and not a real height. Check first with a fast, coarse constant-height frame only about 0.2 A inside the dF minimum: strong current without a repulsive dF spot = electronic.
+- Take the highest current of that frame and expect it to grow about threefold over the next 0.25 A. Set the current guard for that before the slow image.
+- A guard lift in the middle of a frame changes the contrast from that line on. Note the line and do not compare both parts directly.
+- Before each approach check the parked Z noise in STM. Above 0.35 A peak to peak: do not approach. Check on bare metal too: the same noise there means it is not the molecule.
+- After a disturbance or a spontaneous retraction, repeat an earlier STM frame and compare topo and dF before assuming that the CO is lost.

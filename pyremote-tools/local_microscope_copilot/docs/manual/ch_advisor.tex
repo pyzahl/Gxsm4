@@ -16,6 +16,11 @@ the rules allow.
   discussion; you decide.
 \end{note}
 
+\begin{note}[Advisor and job models are different things]
+  The advisor only comments. In a job (section~\ref{sec:jobs}) a model may choose, but only from the short list of safe
+  steps that the code offers, and only after the coded first choice did not help.
+\end{note}
+
 \section{When it is asked}
 The advisor is not called on every scan. It takes two kinds of decisions:
 
@@ -34,9 +39,10 @@ The advisor is not called on every scan. It takes two kinds of decisions:
 \end{tabularx}
 
 For a CO check the model gets the image of the scan that just ended (gray scale, dF for constant-height AFM, else
-the STM topography), its scan parameters, the measured tip state, the key points of the knowledge base with the
+the STM topography), its scan parameters, the measured tip state, the knowledge sections on CO and on the tip with the
 substrate and sample sections of the goal, and the decision the rules made. For a next step it gets the same
 assessment and list of moves that the rules work from.
+For a next step it also looks up what it wants to read first; see section~\ref{sec:whenused}.
 
 \section{How it runs}
 \begin{center}

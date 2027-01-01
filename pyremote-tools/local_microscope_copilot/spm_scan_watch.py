@@ -126,6 +126,8 @@ def sev_tag(ev):
 
 
 class ScanWatch:
+    """Passive scan watcher: crash, Z jump, current and dF events from the monitors and autosaves (parameters: __init__)."""
+
     def __init__(self, folder=None, on_event=None, z_jump_A=4.0, current_abs_pA=90.0, dF_step_Hz=2.0,
                  period_s=0.5, autosave_check_s=20.0, repeat_s=60.0):
         """Create the watcher (not started; call start()).

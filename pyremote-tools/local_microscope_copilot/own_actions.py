@@ -35,13 +35,29 @@ class OwnActions:
             object: the same instance.
         """
         def wrap(name, note):
-            """Replace gxsm.<name> by a recording version (note is called before the original)."""
+            """Replace gxsm.<name> by a recording version.
+
+            Args:
+                name (str): method name; ignored if the object has none.
+                note (Callable): called with the same positional arguments before the original method.
+
+            Returns:
+                None.
+            """
             fn = getattr(gxsm, name, None)
             if fn is None:
                 return
 
             def call(*a, **k):
-                """Record, then call the original method."""
+                """Record, then call the original method.
+
+                Args:
+                    *a: positional arguments of the original method.
+                    **k: its keyword arguments.
+
+                Returns:
+                    Any: result of the original method.
+                """
                 note(*a)
                 return fn(*a, **k)
             setattr(gxsm, name, call)
@@ -51,7 +67,16 @@ class OwnActions:
         return gxsm
 
     def _note_set(self, ref=None, value=None, *_):
-        """Remember a watched setting the copilot writes (non-numeric values are forgotten, not guessed)."""
+        """Remember a watched setting the copilot writes (non-numeric values are forgotten, not guessed).
+
+        Args:
+            ref (str | None, optional): remote id (see WATCHED_SETTINGS). Defaults to None.
+            value (Any, optional): value written. Defaults to None.
+            *_: further arguments of set(), ignored.
+
+        Returns:
+            None.
+        """
         if ref in WATCHED_SETTINGS:
             try:
                 self.settings[ref] = float(value)

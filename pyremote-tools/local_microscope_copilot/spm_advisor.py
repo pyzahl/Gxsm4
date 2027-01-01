@@ -121,6 +121,8 @@ def scan_png(folder, key_name=None, maxpix=600):
 
 
 class ShadowAdvisor:
+    """Second opinion of the vision model on dips and candidates; logged and shown, never acting (parameters: __init__)."""
+
     def __init__(self, vram_fn=None, vram_need_mb=9500, vram_limit_mb=15000):
         """Create the advisor (idle, enabled, no worker thread yet).
 
@@ -275,6 +277,7 @@ class ShadowAdvisor:
             "goal", "error": "no scan image"}.
         """
         import spm_goals as G
+        import spm_library as LIB
         goal, folder, det = job["goal"], job["folder"], job["det"]
         png, info = scan_png(folder, job.get("scan"))
         if not png:
@@ -289,7 +292,7 @@ class ShadowAdvisor:
             "deterministic decision and does NOT execute; the operator compares both later. Be honest about "
             "uncertainty -- 'unsure' is a good answer when the image does not show it.",
             "", "## Knowledge (key points)",
-            G.knowledge_text("compact", samples=meta.get("knowledge"), max_chars=7000, substrate=meta.get("substrate")),
+            LIB.select(("co", "tip"), 15000, samples=meta.get("knowledge"), substrate=meta.get("substrate")),
             "", "## The attached image", json.dumps(info),
             "It is the scan that just finished (grey scale, fresh rows only; dF if constant-height AFM, else STM Z).",
             f"Previous plan: {job.get('prev_plan')}",
@@ -316,6 +319,7 @@ class ShadowAdvisor:
             "question_for_operator"), "backend" (str), "latency_s" (float, s), "raw".
         """
         import spm_goals as G
+        import spm_library as LIB
         goal, det = job["goal"], job["det"]
         A = G.assess(goal)
         try:
@@ -327,7 +331,9 @@ class ShadowAdvisor:
                  "regardless. Give your own choice from the offered moves, and add two keys to your JSON: "
                  "'agree_with_deterministic' (true/false) and 'confidence' (0..1).\nDeterministic choice: "
                  + json.dumps(det, default=str)[:1200])
-        out = G._ollama(G.build_prompt(goal, A, opts, tip, extra=extra), cpu_only=False, timeout=CALL_TIMEOUT_S)
+        prompt = G.build_prompt(goal, A, opts, tip, extra=extra, ask=lambda p: G._ollama(p, timeout=CALL_TIMEOUT_S))
+        out = G._ollama(prompt, cpu_only=False, timeout=CALL_TIMEOUT_S)
+        LIB.note_from_answer(out, prompt, f"{out.get('_backend')}, next move")
         ok, why = G.validate_choice(out, opts)
         return {"kind": "next_step", "goal": goal, "det": det, "valid": ok, "invalid_why": why,
                 "advice": {"choice": out.get("choice"), "agree_with_deterministic": out.get("agree_with_deterministic"),
